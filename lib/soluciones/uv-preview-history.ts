@@ -2,7 +2,7 @@ import type { MetUvSeries } from "./met-uv";
 import history from "./uv-preview-history.json";
 
 export const historicalCompanyId = "smartnfc-uv-historical-pilot";
-export const historicalLabel = "27/11/2026 � Demostraci�n hist�rica";
+export const historicalLabel = "27/11/2026 · Demostración histórica";
 export const historicalInstant = "2026-11-27T16:05:00Z";
 
 export function isUvPreview() {

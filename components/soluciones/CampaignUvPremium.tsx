@@ -22,15 +22,15 @@ const bands = [
   { label: "Extremo", color: "#793CB5", ink: "#fff" },
 ];
 const messages = {
-  idle: "Usa tu ubicaci�n solo si lo autorizas.",
-  locating: "Obteniendo ubicaci�n.",
-  located: "Ubicaci�n obtenida. El pron�stico para el tel�fono a�n no est� disponible.",
-  blocked: "La pol�tica de esta p�gina bloquea la ubicaci�n.",
-  denied: "No se concedi� permiso para usar la ubicaci�n.",
-  timeout: "El tel�fono tard� demasiado en entregar su ubicaci�n.",
-  inaccurate: "La ubicaci�n recibida no tiene suficiente precisi�n.",
-  unsupported: "Este navegador o conexi�n no admite la ubicaci�n.",
-  unavailable: "El tel�fono no pudo determinar su ubicaci�n.",
+  idle: "Usa tu ubicación solo si lo autorizas.",
+  locating: "Obteniendo ubicación.",
+  located: "Ubicación obtenida. El pronóstico para el teléfono aún no está disponible.",
+  blocked: "La política de esta página bloquea la ubicación.",
+  denied: "No se concedió permiso para usar la ubicación.",
+  timeout: "El teléfono tardó demasiado en entregar su ubicación.",
+  inaccurate: "La ubicación recibida no tiene suficiente precisión.",
+  unsupported: "Este navegador o conexión no admite la ubicación.",
+  unavailable: "El teléfono no pudo determinar su ubicación.",
 };
 const format = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 1 });
 const point = (angle: number) => [
@@ -85,9 +85,9 @@ export default function CampaignUvPremium({ title, mode, reading: initialReading
   const band = bands[level];
   const [x, y] = point(Math.PI * (.09 + .2 * level));
   const mobile = mode !== "fixed";
-  const tip = level >= 3 ? "Reduce la exposici�n directa y coordina las tareas seg�n el protocolo del centro."
-    : level >= 1 ? "Usa la protecci�n indicada para tu tarea y toma las pausas bajo sombra."
-    : "Sigue las medidas preventivas de tu centro, incluso en d�as nublados.";
+  const tip = level >= 3 ? "Reduce la exposición directa y coordina las tareas según el protocolo del centro."
+    : level >= 1 ? "Usa la protección indicada para tu tarea y toma las pausas bajo sombra."
+    : "Sigue las medidas preventivas de tu centro, incluso en días nublados.";
   async function locate() {
     setStatus("locating");
     // Keep exact coordinates out of React state, logging, requests and storage.
@@ -99,10 +99,10 @@ export default function CampaignUvPremium({ title, mode, reading: initialReading
     }
     setStatus(result.status);
   }
-  return <section className={styles.card} aria-label="Pron�stico UV">
+  return <section className={styles.card} aria-label="Pronóstico UV">
     <div className={styles.top}>
-      <div><h2>�ndice UV</h2><small>{title} � {phoneReading || mode === "mobile" ? "Tel�fono" : mode === "hybrid" ? "Centro de respaldo" : "Ubicaci�n del centro"}</small></div>
-      <span>{simulated ? "SIMULADO" : reading ? "PRON�STICO" : "SIN DATOS"}</span>
+      <div><h2>Índice UV</h2><small>{title} · {phoneReading || mode === "mobile" ? "Teléfono" : mode === "hybrid" ? "Centro de respaldo" : "Ubicación del centro"}</small></div>
+      <span>{simulated ? "SIMULADO" : reading ? "PRONÓSTICO" : "SIN DATOS"}</span>
     </div>
     <div className={styles.gauge}>
       <svg viewBox="0 0 240 116" aria-hidden="true">
@@ -115,22 +115,22 @@ export default function CampaignUvPremium({ title, mode, reading: initialReading
       </svg>
       <div><strong>{value === null ? "-" : format.format(value)}</strong><small>UV para esta hora</small></div>
     </div>
-    <p className={styles.risk} style={{ "--risk": band?.color, "--risk-ink": band?.ink } as CSSProperties}>{band ? `Riesgo ${band.label.toLowerCase()}` : mode === "mobile" ? "Pron�stico UV del tel�fono no disponible." : "Pron�stico UV no disponible para este centro."}</p>
+    <p className={styles.risk} style={{ "--risk": band?.color, "--risk-ink": band?.ink } as CSSProperties}>{band ? `Riesgo ${band.label.toLowerCase()}` : mode === "mobile" ? "Pronóstico UV del teléfono no disponible." : "Pronóstico UV no disponible para este centro."}</p>
     <dl className={styles.values}>
       <div><dt>Hora local de referencia</dt><dd>{reading?.hour ?? "-"}</dd></div>
-      <div><dt>M�ximo diario previsto</dt><dd>{reading?.max == null ? "-" : format.format(reading.max)}</dd></div>
+      <div><dt>Máximo diario previsto</dt><dd>{reading?.max == null ? "-" : format.format(reading.max)}</dd></div>
     </dl>
-    {!!reading?.chart.length && <ul className={styles.chart} aria-label="Pron�stico horario">{reading.chart.map(sample =>
+    {!!reading?.chart.length && <ul className={styles.chart} aria-label="Pronóstico horario">{reading.chart.map(sample =>
       <li key={sample.at}><strong>{format.format(sample.value)}</strong><i aria-hidden="true" style={{ height: Math.min(40, Math.max(2, sample.value * 3)) }} /><span>{sample.hour}</span></li>
     )}</ul>}
     {mobile && <><button type="button" disabled={status === "locating" || preview} onClick={locate}>
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2" /><path d="M12 1v4m0 14v4M1 12h4m14 0h4" /></svg>
-      {status === "located" ? "Actualizar mi ubicaci�n" : "Usar mi ubicaci�n"}
-    </button><p role="status">{preview ? "La ubicaci�n se solicita en la landing p�blica." : phoneReading ? "Pron�stico para la zona aproximada del tel�fono." : messages[status]}</p></>}
+      {status === "located" ? "Actualizar mi ubicación" : "Usar mi ubicación"}
+    </button><p role="status">{preview ? "La ubicación se solicita en la landing pública." : phoneReading ? "Pronóstico para la zona aproximada del teléfono." : messages[status]}</p></>}
     <p className={styles.tip}>{tip}</p>
-    <p className={styles.legal}>{simulated ? "Origen: datos simulados para demostraci�n." : reading ? <>
-      Cielo despejado � Pron�stico, no medici�n real. {reading.updated && `Actualizaci�n: ${reading.updated}. `}
-      Fuente: <a href="https://www.met.no/en" rel="noreferrer">MET Norway</a> � <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a>.
-    </> : "Sin datos de pron�stico para mostrar."}</p>
+    <p className={styles.legal}>{simulated ? "Origen: datos simulados para demostración." : reading ? <>
+      Cielo despejado · Pronóstico, no medición real. {reading.updated && `Actualización: ${reading.updated}. `}
+      Fuente: <a href="https://www.met.no/en" rel="noreferrer">MET Norway</a> · <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a>.
+    </> : "Sin datos de pronóstico para mostrar."}</p>
   </section>;
 }

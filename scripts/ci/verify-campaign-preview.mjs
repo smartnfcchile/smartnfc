@@ -70,7 +70,13 @@ async function diagnose() {
 const disabled = ["RESEND_API_KEY", "EMAIL_FROM", "BLOB_READ_WRITE_TOKEN", "BLOB_STORE_ID", "BLOB_WEBHOOK_PUBLIC_KEY"];
 if (uvPreview) disabled.push("NEXT_PUBLIC_SALES_WHATSAPP");
 const failed = disabled.filter(key => process.env[key] !== "");
-if (uvPreview && process.env.SMARTNFC_MET_UV_ENABLED !== "0") failed.push("SMARTNFC_MET_UV_ENABLED");
+const liveRequested = process.env.SMARTNFC_UV_LIVE_PILOT === "1";
+const livePilot = uvPreview && process.env.VERCEL_ENV === "preview" && liveRequested &&
+  origin === "https://smartnfc-git-feature-uv-2-2-smar-68ac5a-smartnfcchiles-projects.vercel.app" &&
+  process.env.SMARTNFC_UV_HISTORY === "0" &&
+  process.env.SMARTNFC_MET_UV_ENABLED === "1";
+if (uvPreview && liveRequested && !livePilot) failed.push("SMARTNFC_UV_LIVE_PILOT configuration");
+if (uvPreview && !livePilot && process.env.SMARTNFC_MET_UV_ENABLED !== "0") failed.push("SMARTNFC_MET_UV_ENABLED");
 if (process.env.LOCAL_REPORT_EMAIL_MODE !== "disabled") failed.push("LOCAL_REPORT_EMAIL_MODE");
 if (!/^[A-Za-z0-9_-]{64}$/.test(process.env.NEXTAUTH_SECRET ?? "")) failed.push("NEXTAUTH_SECRET");
 if (!origin) failed.push("VERCEL_BRANCH_URL");
@@ -85,7 +91,7 @@ if (!await diagnose()) throw new Error("Campaign Preview: laboratory verificatio
 console.log("Campaign Preview: isolated authentication, email and storage configuration verified");
 if (uvPreview) {
   console.log("LAB_DIAGNOSTIC official-origin " + origin);
-  if (process.env.SMARTNFC_UV_HISTORY !== "1") {
+  if (!livePilot && process.env.SMARTNFC_UV_HISTORY !== "1") {
     console.log("LAB_DIAGNOSTIC completed; diagnostic build intentionally stopped before serving");
     process.exitCode = 42;
   }

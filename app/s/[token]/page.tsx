@@ -1,4 +1,4 @@
-import { historicalCompanyId, historicalLabel, historicalPreviewEnabled, isUvPreview } from "../../../lib/soluciones/uv-preview-history";
+import { historicalCompanyId, historicalLabel, historicalPreviewEnabled, isUvPreview, livePilotEnabled, livePilotLabel } from "../../../lib/soluciones/uv-preview-history";
 import CampaignLandingContent from "../../../components/soluciones/CampaignLandingContent";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
@@ -19,9 +19,10 @@ export default async function PublicSolutionPage({ params }: {
   if (record.kind === "campaign") redirect(record.destination);
   if (record.kind === "campaignLanding") {
     const historical = historicalPreviewEnabled() && record.companyId === historicalCompanyId;
-    const uvEnabled = isUvPreview() ? historical : process.env.SMARTNFC_MET_UV_ENABLED === "1";
+    const livePilot = livePilotEnabled() && record.companyId === historicalCompanyId;
+    const uvEnabled = isUvPreview() ? historical || livePilot : process.env.SMARTNFC_MET_UV_ENABLED === "1";
     return <main className="min-h-screen bg-slate-50 p-4 sm:p-8">
-    <div className="mx-auto max-w-xl">{historical && <p className="mb-3 rounded bg-amber-100 p-3 font-semibold text-amber-950">{historicalLabel}</p>}<CampaignLandingContent design={record.design} blocks={record.blocks} uvToken={uvEnabled ? token : undefined} /></div>
+    <div className="mx-auto max-w-xl">{(historical || livePilot) && <p className="mb-3 rounded bg-amber-100 p-3 font-semibold text-amber-950">{livePilot ? livePilotLabel : historicalLabel}</p>}<CampaignLandingContent design={record.design} blocks={record.blocks} uvToken={uvEnabled ? token : undefined} /></div>
   </main>;
   }
   return <main className="min-h-screen bg-slate-50 dark:bg-slate-950 p-4 sm:p-8">

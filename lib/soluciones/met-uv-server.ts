@@ -1,3 +1,4 @@
+import { isUvPreview, livePilotEnabled } from "./uv-preview-history";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../prisma";
 import { parseForecastCell } from "./forecast-cell";
@@ -158,7 +159,8 @@ export async function forecastForCell(key: string, mobile: boolean): Promise<Met
 }
 
 async function forecast(latitude: number, longitude: number, cell?: { key: string; mobile: boolean }): Promise<MetUvSeries | null> {
-  if (process.env.SMARTNFC_MET_UV_ENABLED !== "1") return null;
+  if (process.env.SMARTNFC_MET_UV_ENABLED !== "1" ||
+      (isUvPreview() && !livePilotEnabled())) return null;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {

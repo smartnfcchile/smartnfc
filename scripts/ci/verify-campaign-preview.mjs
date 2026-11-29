@@ -69,13 +69,24 @@ async function diagnose() {
 
 const disabled = ["RESEND_API_KEY", "EMAIL_FROM", "BLOB_READ_WRITE_TOKEN", "BLOB_STORE_ID", "BLOB_WEBHOOK_PUBLIC_KEY"];
 if (uvPreview) disabled.push("NEXT_PUBLIC_SALES_WHATSAPP");
-if ((uvPreview && process.env.SMARTNFC_MET_UV_ENABLED !== "0") ||
-    disabled.some(key => process.env[key] !== "") ||
-    process.env.LOCAL_REPORT_EMAIL_MODE !== "disabled" ||
-    !/^[A-Za-z0-9_-]{64}$/.test(process.env.NEXTAUTH_SECRET ?? "") ||
-    !origin || process.env.NEXTAUTH_URL !== origin ||
-    process.env.NEXT_PUBLIC_APP_URL !== process.env.NEXTAUTH_URL) {
+const failed = disabled.filter(key => process.env[key] !== "");
+if (uvPreview && process.env.SMARTNFC_MET_UV_ENABLED !== "0") failed.push("SMARTNFC_MET_UV_ENABLED");
+if (process.env.LOCAL_REPORT_EMAIL_MODE !== "disabled") failed.push("LOCAL_REPORT_EMAIL_MODE");
+if (!/^[A-Za-z0-9_-]{64}$/.test(process.env.NEXTAUTH_SECRET ?? "")) failed.push("NEXTAUTH_SECRET");
+if (!origin) failed.push("VERCEL_BRANCH_URL");
+if (!origin || process.env.NEXTAUTH_URL !== origin) failed.push("NEXTAUTH_URL");
+if (!origin || process.env.NEXT_PUBLIC_APP_URL !== origin) failed.push("NEXT_PUBLIC_APP_URL");
+if (failed.length) {
+  console.log("LAB_DIAGNOSTIC auxiliary-rejected " + failed.join(", "));
   throw new Error("Campaign Preview: auxiliary isolation verification failed");
 }
+console.log("LAB_DIAGNOSTIC auxiliary-verified");
 if (!await diagnose()) throw new Error("Campaign Preview: laboratory verification failed");
 console.log("Campaign Preview: isolated authentication, email and storage configuration verified");
+if (uvPreview) {
+  console.log("LAB_DIAGNOSTIC official-origin " + origin);
+  if (process.env.SMARTNFC_UV_HISTORY !== "1") {
+    console.log("LAB_DIAGNOSTIC completed; diagnostic build intentionally stopped before serving");
+    process.exitCode = 42;
+  }
+}

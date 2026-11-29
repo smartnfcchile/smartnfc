@@ -1,3 +1,4 @@
+import { historicalCompanyId, historicalForecast, historicalInstant, historicalPreviewEnabled, isUvPreview } from "../../../../lib/soluciones/uv-preview-history";
 import { createHash, randomUUID } from "node:crypto";
 import { prisma } from "../../../../lib/prisma";
 import { forecastCell, parseForecastCell } from "../../../../lib/soluciones/forecast-cell";
@@ -81,11 +82,14 @@ export async function POST(request: Request) {
   const cell = mobile ? parseForecastCell(input.cell) : null;
   if (mobile && !cell) return reply(400, "invalid_cell");
 
-  if (process.env.SMARTNFC_MET_UV_ENABLED !== "1") return reply(503, "disabled");
+  const uvPreview = isUvPreview();
+  const historical = historicalPreviewEnabled();
+  if (uvPreview ? !historical : process.env.SMARTNFC_MET_UV_ENABLED !== "1") return reply(503, "disabled");
 
   try {
     const record = await resolvePublicSolutionTag(input.token);
     if (record?.kind !== "campaignLanding") return reply(404, "unavailable");
+    if (historical && record.companyId !== historicalCompanyId) return reply(404, "unavailable");
     const block = record.blocks.find(block => block.type === "uv-forecast" && !block.hidden);
     if (!block || block.type !== "uv-forecast") return reply(404, "unavailable");
     const mode = block.locationMode ?? "fixed";
@@ -104,10 +108,11 @@ export async function POST(request: Request) {
     if (!await takeRequestSlot(owner, companyLimit) || !await takeRequestSlot("shared", requestLimit)) {
       return reply(429, "rate_limited", 60);
     }
-    const series = await forecastForCell(key, mobile);
+    const series = uvPreview ? historicalForecast(key) : await forecastForCell(key, mobile);
     if (!series) return reply(503, "unavailable");
     return Response.json({
       status: "available", source: mobile ? "phone" : "center", series,
+      ...(historical ? { asOf: historicalInstant } : {}),
     }, { headers });
   } catch {
     return reply(503, "unavailable");

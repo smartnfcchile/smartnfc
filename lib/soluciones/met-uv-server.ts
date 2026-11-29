@@ -48,6 +48,21 @@ async function readMetResponse(response: Response) {
   }
 }
 
+// Keep this fixed window beyond the ordinary rate-limit cleanup cutoff.
+// The reservation must commit independently of the forecast transaction.
+async function reservePilotAttempt(): Promise<boolean> {
+  const [reserved] = await prisma.$queryRaw<{ count: number }[]>`
+    INSERT INTO "PublicRateLimit" ("id", "keyHash", "action", "windowStart", "count", "updatedAt")
+    VALUES ('smartnfc-uv-pilot-met-budget', 'smartnfc-uv-pilot', 'uv-pilot-met-external',
+      TIMESTAMP '9999-01-01 00:00:00', 1, now())
+    ON CONFLICT ("keyHash", "action", "windowStart") DO UPDATE
+    SET "count" = "PublicRateLimit"."count" + 1, "updatedAt" = now()
+    WHERE "PublicRateLimit"."count" BETWEEN 1 AND 3
+    RETURNING "count"
+  `;
+  return reserved !== undefined;
+}
+
 async function lookup(latitude: number, longitude: number, signal: AbortSignal, cell?: { key: string; mobile: boolean }): Promise<MetUvSeries | null> {
   const lat = round(latitude), lon = round(longitude);
   const locationKey = cell?.key ?? lat + "," + lon;
@@ -103,13 +118,18 @@ async function lookup(latitude: number, longitude: number, signal: AbortSignal, 
       `)[0]?.slot;
       if (slot === undefined) return null;
 
+      const uvPreview = isUvPreview();
+      if (uvPreview && (!await reservePilotAttempt() || signal.aborted)) {
+        return usable(entry, Date.now());
+      }
+
       let response: Response | undefined;
       let model: MetUvSeries | null = null;
       try {
         const headers: Record<string, string> = { "User-Agent": contact };
         if (entry?.lastModified && entry.payload) headers["If-Modified-Since"] = entry.lastModified;
         response = await fetch("https://api.met.no/weatherapi/locationforecast/2.0/complete?" + new URLSearchParams({ lat, lon }), {
-          headers, cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]),
+          headers, cache: "no-store", ...(uvPreview ? { redirect: "error" as const } : {}), signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]),
         });
         if (response.status === 304 && entry?.payload) model = entry.payload as MetUvSeries;
         else if (response.ok) model = await readMetResponse(response);

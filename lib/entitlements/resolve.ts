@@ -1,5 +1,5 @@
 import type { CompanyProductLicense, CompanyCapabilityOverride, CompanyLimitOverride, CardProfileRight } from "@prisma/client";
-import { BASE, TEAM, LOCAL, CAPABILITIES, LIMITS, commercialOffer, type Capability, type Limit } from "./catalog";
+import { BASE, TEAM, LOCAL, PET, CAPABILITIES, LIMITS, commercialOffer, type Capability, type Limit } from "./catalog";
 
 export function licenseActive(license: Pick<CompanyProductLicense, "status" | "startsAt" | "expiresAt"> | null | undefined, now = new Date()) {
   return !!license && license.status === "ACTIVE" && (!license.startsAt || license.startsAt <= now) && (!license.expiresAt || license.expiresAt > now);
@@ -11,6 +11,8 @@ export function profileRightEffective(right: Pick<CardProfileRight, "revokedAt" 
 }
 export type EntitlementInput = {
   companyId: string; isActive: boolean; maxIdentities: number; profileRights: number;
+  // Derechos Pet vigentes (uno por chapita activada). Opcional: ausente equivale a 0.
+  petProfileRights?: number;
   licenses: CompanyProductLicense[]; capabilityOverrides: CompanyCapabilityOverride[]; limitOverrides: CompanyLimitOverride[];
 };
 export type Entitlements = {
@@ -33,6 +35,8 @@ export function resolveEntitlements(input: EntitlementInput, now = new Date()): 
   };
   if (input.isActive) {
     if (input.profileRights > 0) grant(BASE, "PERMANENT_PROFILE_RIGHT");
+    // Pet no depende de licencias: la activación de la chapita es el derecho (sin dependencia circular).
+    if ((input.petProfileRights ?? 0) > 0) { grant(PET, "PET_PROFILE_RIGHT"); limit("MAX_PETS", input.petProfileRights, "PET_PROFILE_RIGHT"); }
     for (const license of input.licenses) {
       if (license.companyId !== input.companyId || !licenseActive(license, now)) continue;
       const offer = commercialOffer(license.planCode);
@@ -72,15 +76,16 @@ export function resolveEntitlements(input: EntitlementInput, now = new Date()): 
       const key = o.capability as Capability;
       if (!CAPABILITIES.includes(key) || (BASE as readonly string[]).includes(key)) continue;
       // Overrides cannot reopen an explicitly inactive subscription or Local without a license.
-      const isLocal = key.startsWith("LOCAL_");
+      const isLocal = key.startsWith("LOCAL_"), isPet = key.startsWith("PET_");
       const explicitInactive = input.licenses.some(l => l.product === "EMPRESAS" && !licenseActive(l, now));
-      if (o.enabled && (isLocal ? !localOperational : explicitInactive)) continue;
+      // Pet es un eje propio: ni Local ni una licencia Empresas inactiva lo condicionan.
+      if (o.enabled && !isPet && (isLocal ? !localOperational : explicitInactive)) continue;
       if (o.enabled) capabilities.add(key); else capabilities.delete(key);
       sources[key] = "OVERRIDE:" + o.id;
     }
     for (const o of ordered(input.limitOverrides.filter(active))) {
       if (!LIMITS.includes(o.limit as Limit) || !Number.isSafeInteger(o.value) || o.value < 0) continue;
-      if (o.limit === "MAX_IDENTITIES" ? !empresasOperational : !localOperational) continue;
+      if (o.limit === "MAX_PETS" ? !capabilities.has("PET_PROFILES") : o.limit === "MAX_IDENTITIES" ? !empresasOperational : !localOperational) continue;
       limit(o.limit as Limit, o.value, "OVERRIDE:" + o.id);
     }
   }

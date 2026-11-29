@@ -70,6 +70,12 @@ model Company {
   physicalCardDesigns PhysicalCardDesign[]
   physicalCardOrders  PhysicalCardOrder[]
 
+  // SmartNFC Pet. null = sin clasificar: las cuentas existentes no se reclasifican.
+  accountKind      CompanyAccountKind?
+  pets             Pet[]
+  petTags          PetTag[]
+  petProfileRights PetProfileRight[]
+
   // Control de licencias y capacidades (Requisito 9)
   maxIdentities Int       @default(5)
   licenseStatus String    @default("ACTIVE") // ACTIVE, SUSPENDED, TRIAL, CANCELLED
@@ -105,8 +111,12 @@ model User {
   requestedRemovals LocalBroadcastRemoval[]     @relation("RemovalRequestedByUser")
   completedRemovals LocalBroadcastRemoval[]     @relation("RemovalCompletedByUser")
 
+  pets Pet[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@unique([id, companyId])
 }
 
 model Card {
@@ -1177,4 +1187,173 @@ model CampaignUvProviderState {
   nextCleanupAt   DateTime
   failures        Int      @default(0)
   paused          Boolean  @default(false)
+}
+
+// ─── SmartNFC Pet (V1) ───────────────────────────────────────────────
+// Aislamiento por relaciones compuestas (id, companyId). Restricciones adicionales
+// (CHECK, índice parcial, FK triple y triggers) viven en la migración 20261129200000_pet_v1.
+
+enum CompanyAccountKind {
+  ORGANIZATION
+  PERSONAL
+}
+
+enum PetTagStatus {
+  UNASSIGNED
+  ACTIVE
+  SUSPENDED
+  REPLACED
+  RETIRED
+}
+
+// QR y NFC comparten URL: no se afirma el soporte salvo que la URL lo marque.
+enum PetScanSource {
+  UNKNOWN
+  DIRECT
+  QR_MARKED
+  NFC_MARKED
+}
+
+enum PetContactConsent {
+  TUTOR_DECLARED
+}
+
+model Pet {
+  id           String    @id @default(cuid())
+  companyId    String
+  ownerUserId  String
+  company      Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  owner        User      @relation(fields: [ownerUserId, companyId], references: [id, companyId], onDelete: Restrict)
+  name         String
+  species      String
+  breed        String?
+  ageLabel     String?
+  photoUrl     String?
+  traits       String[]
+  approachTips String[]
+  showBreed    Boolean   @default(true)
+  showAge      Boolean   @default(true)
+  showTraits   Boolean   @default(true)
+  showApproach Boolean   @default(true)
+  isLost       Boolean   @default(false)
+  lostSince    DateTime?
+  lostPlace    String?
+  archivedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  contacts PetContact[]
+  tags     PetTag[]
+  scans    PetScan[]
+  daily    PetScanDaily[]
+
+  @@unique([id, companyId])
+  @@index([companyId, ownerUserId])
+}
+
+model PetContact {
+  id               String            @id @default(cuid())
+  petId            String
+  companyId        String
+  pet              Pet               @relation(fields: [petId, companyId], references: [id, companyId], onDelete: Cascade)
+  name             String
+  relation         String?
+  phone            String
+  showPublic       Boolean           @default(false)
+  allowWhatsapp    Boolean           @default(false)
+  allowCall        Boolean           @default(false)
+  consent          PetContactConsent
+  consentAt        DateTime
+  consentByUserId  String
+  consentRevokedAt DateTime?
+  position         Int               @default(0)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([petId, companyId])
+}
+
+model PetTagBatch {
+  id              String   @id @default(cuid())
+  label           String
+  quantity        Int
+  createdByUserId String?
+  createdAt       DateTime @default(now())
+  tags            PetTag[]
+}
+
+model PetTag {
+  id                   String       @id @default(cuid())
+  publicCode           String       @unique
+  activationCodeHash   String?      @unique
+  activationCodeUsedAt DateTime?
+  failedClaims         Int          @default(0)
+  batchId              String?
+  batch                PetTagBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  status               PetTagStatus @default(UNASSIGNED)
+  companyId            String?
+  petId                String?
+  company              Company?     @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  pet                  Pet?         @relation(fields: [petId, companyId], references: [id, companyId], onDelete: Restrict)
+  activatedAt          DateTime?
+  suspendedAt          DateTime?
+  replacedAt           DateTime?
+  replacedById         String?      @unique
+  // Reposición solo hacia una chapita de la misma mascota y tenant (FK triple).
+  replacedBy           PetTag?      @relation("PetTagReplacement", fields: [replacedById, petId, companyId], references: [id, petId, companyId], onDelete: Restrict, onUpdate: NoAction)
+  replaces             PetTag[]     @relation("PetTagReplacement")
+  // = petId solo mientras status = ACTIVE (CHECK en la migración); el índice único limita a una chapita activa por mascota (D5).
+  activePetId          String?      @unique
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  scans PetScan[]
+  right PetProfileRight?
+
+  @@unique([id, companyId])
+  @@unique([id, petId, companyId])
+  @@index([companyId, petId, status])
+}
+
+// Derecho permanente al perfil, otorgado por la activación de una chapita (D3). Sin caducidad.
+model PetProfileRight {
+  id              String             @id @default(cuid())
+  companyId       String
+  tagId           String             @unique
+  company         Company            @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  tag             PetTag             @relation(fields: [tagId, companyId], references: [id, companyId], onDelete: Restrict)
+  origin          ProfileRightOrigin
+  grantedByUserId String?
+  grantedAt       DateTime           @default(now())
+  revokedAt       DateTime?
+  revokedByUserId String?
+
+  @@unique([tagId, companyId])
+  @@index([companyId])
+}
+
+// Detalle de lecturas: retención 90 días (D6). Sin IP, user agent ni geolocalización.
+model PetScan {
+  id        String        @id @default(cuid())
+  tagId     String
+  petId     String
+  companyId String
+  tag       PetTag        @relation(fields: [tagId, petId, companyId], references: [id, petId, companyId], onDelete: Restrict)
+  pet       Pet           @relation(fields: [petId, companyId], references: [id, companyId], onDelete: Cascade)
+  source    PetScanSource @default(UNKNOWN)
+  createdAt DateTime      @default(now())
+
+  @@index([petId, createdAt])
+  @@index([createdAt])
+}
+
+model PetScanDaily {
+  petId     String
+  companyId String
+  pet       Pet      @relation(fields: [petId, companyId], references: [id, companyId], onDelete: Cascade)
+  day       DateTime @db.Date
+  count     Int      @default(0)
+
+  @@id([petId, day])
+  @@index([companyId])
 }

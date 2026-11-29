@@ -1,0 +1,307 @@
+import { Prisma, type PetScanSource, type PrismaClient } from "@prisma/client";
+import { prisma } from "../prisma";
+import { getCompanyEntitlements } from "../entitlements";
+import { ACTIVATION_CODE_LENGTH, PUBLIC_CODE_LENGTH, hashActivationCode, normalizeCode, randomCode } from "./codes";
+
+// Capa de datos interna de SmartNFC Pet. El actor debe provenir de getCurrentUserContext()
+// (sesión revalidada); nunca de datos enviados por el cliente. No exportar desde "use server".
+export type PetActor = { userId: string; companyId: string };
+type Db = PrismaClient;
+type Tx = Prisma.TransactionClient;
+
+export class PetError extends Error {}
+export const SCAN_RETENTION_DAYS = 90;
+const MAX_FAILED_CLAIMS = 10;
+
+const text = (value: unknown, max: number, field: string, required = false) => {
+  const v = typeof value === "string" ? value.trim() : "";
+  if (required && !v) throw new PetError(`${field} es obligatorio.`);
+  if (v.length > max) throw new PetError(`${field} supera ${max} caracteres.`);
+  return v || null;
+};
+const list = (value: unknown, maxItems: number, maxLen: number) =>
+  (Array.isArray(value) ? value : []).map(v => text(v, maxLen, "Elemento")).filter((v): v is string => !!v).slice(0, maxItems);
+
+export type PetInput = { name: string; species: string; breed?: string; ageLabel?: string; traits?: string[]; approachTips?: string[] };
+function cleanPet(input: Partial<PetInput>, partial: boolean) {
+  const data: Prisma.PetUncheckedUpdateInput = {};
+  if (!partial || input.name !== undefined) data.name = text(input.name, 60, "El nombre", true)!;
+  if (!partial || input.species !== undefined) data.species = text(input.species, 30, "La especie", true)!;
+  if (input.breed !== undefined) data.breed = text(input.breed, 60, "La raza");
+  if (input.ageLabel !== undefined) data.ageLabel = text(input.ageLabel, 30, "La edad");
+  if (input.traits !== undefined) data.traits = list(input.traits, 12, 60);
+  if (input.approachTips !== undefined) data.approachTips = list(input.approachTips, 8, 160);
+  return data;
+}
+
+async function assertTutor(tx: Tx, actor: PetActor) {
+  const user = await tx.user.findFirst({
+    where: { id: actor.userId, companyId: actor.companyId, isActive: true, status: "ACTIVE", company: { isActive: true, accountKind: "PERSONAL" } },
+    select: { id: true },
+  });
+  if (!user) throw new PetError("No autorizado.");
+}
+// Serializa altas, activaciones y reposiciones de un mismo tenant (cupos y cadena de chapitas).
+const lockTenant = (tx: Tx, companyId: string) => tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${"pet:" + companyId}))::text`;
+const ownedPet = (tx: Tx, actor: PetActor, petId: string) =>
+  tx.pet.findFirst({ where: { id: petId, companyId: actor.companyId, ownerUserId: actor.userId, archivedAt: null } });
+const isUnique = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002";
+
+async function assertPetSlot(tx: Tx, actor: PetActor, extraRights = 0) {
+  const entitlements = await getCompanyEntitlements(actor.companyId, tx);
+  const max = (entitlements.limits.MAX_PETS ?? 0) + extraRights;
+  if (!extraRights && !entitlements.capabilities.includes("PET_PROFILES")) throw new PetError("Activa una chapita para crear perfiles de mascota.");
+  const used = await tx.pet.count({ where: { companyId: actor.companyId, archivedAt: null } });
+  if (used >= max) throw new PetError("Alcanzaste el máximo de mascotas de tu cuenta.");
+}
+
+export async function createPet(actor: PetActor, input: PetInput, db: Db = prisma) {
+  return db.$transaction(async tx => {
+    await assertTutor(tx, actor);
+    await lockTenant(tx, actor.companyId);
+    await assertPetSlot(tx, actor);
+    return tx.pet.create({ data: { ...(cleanPet(input, false) as Prisma.PetUncheckedCreateInput), companyId: actor.companyId, ownerUserId: actor.userId } });
+  });
+}
+
+export async function listPets(actor: PetActor, db: Db = prisma) {
+  return db.$transaction(async tx => {
+    await assertTutor(tx, actor);
+    return tx.pet.findMany({
+      where: { companyId: actor.companyId, ownerUserId: actor.userId, archivedAt: null },
+      include: { contacts: { orderBy: { position: "asc" } }, tags: { where: { status: { in: ["ACTIVE", "SUSPENDED"] } } } },
+      orderBy: { createdAt: "asc" },
+    });
+  });
+}
+
+export async function getPet(actor: PetActor, petId: string, db: Db = prisma) {
+  return db.$transaction(async tx => { await assertTutor(tx, actor); return ownedPet(tx, actor, petId); });
+}
+
+async function updateOwnedPet(actor: PetActor, petId: string, data: Prisma.PetUncheckedUpdateManyInput, db: Db) {
+  return db.$transaction(async tx => {
+    await assertTutor(tx, actor);
+    const { count } = await tx.pet.updateMany({ where: { id: petId, companyId: actor.companyId, ownerUserId: actor.userId, archivedAt: null }, data });
+    if (count !== 1) throw new PetError("Mascota no encontrada.");
+  });
+}
+
+export type PetVisibility = { showBreed?: boolean; showAge?: boolean; showTraits?: boolean; showApproach?: boolean };
+export function updatePet(actor: PetActor, petId: string, input: Partial<PetInput> & PetVisibility, db: Db = prisma) {
+  const data = cleanPet(input, true) as Prisma.PetUncheckedUpdateManyInput;
+  for (const key of ["showBreed", "showAge", "showTraits", "showApproach"] as const) if (typeof input[key] === "boolean") data[key] = input[key];
+  return updateOwnedPet(actor, petId, data, db);
+}
+
+export function setLostMode(actor: PetActor, petId: string, lost: boolean, place?: string, db: Db = prisma) {
+  return updateOwnedPet(actor, petId, lost
+    ? { isLost: true, lostSince: new Date(), lostPlace: text(place, 120, "El lugar") }
+    : { isLost: false, lostSince: null, lostPlace: null }, db);
+}
+
+export type ContactInput = { name: string; relation?: string; phone: string; showPublic?: boolean; allowWhatsapp?: boolean; allowCall?: boolean; consentDeclared: boolean };
+export async function addContact(actor: PetActor, petId: string, input: ContactInput, db: Db = prisma) {
+  if (input.consentDeclared !== true) throw new PetError("Debes declarar el consentimiento del contacto.");
+  const phone = String(input.phone ?? "").replace(/[\s().-]/g, "");
+  if (!/^\+[1-9][0-9]{7,14}$/.test(phone)) throw new PetError("Teléfono inválido (formato internacional, ej.: +569…).");
+  return db.$transaction(async tx => {
+    await assertTutor(tx, actor);
+    const pet = await ownedPet(tx, actor, petId);
+    if (!pet) throw new PetError("Mascota no encontrada.");
+    const position = await tx.petContact.count({ where: { petId, companyId: actor.companyId } });
+    return tx.petContact.create({ data: {
+      petId, companyId: actor.companyId, name: text(input.name, 60, "El nombre", true)!, relation: text(input.relation, 40, "La relación"), phone,
+      showPublic: !!input.showPublic, allowWhatsapp: !!input.allowWhatsapp, allowCall: !!input.allowCall,
+      consent: "TUTOR_DECLARED", consentAt: new Date(), consentByUserId: actor.userId, position,
+    } });
+  });
+}
+
+async function updateOwnedContact(actor: PetActor, contactId: string, data: Prisma.PetContactUpdateManyMutationInput, db: Db) {
+  return db.$transaction(async tx => {
+    await assertTutor(tx, actor);
+    const { count } = await tx.petContact.updateMany({
+      where: { id: contactId, companyId: actor.companyId, consentRevokedAt: null, pet: { ownerUserId: actor.userId, archivedAt: null } }, data,
+    });
+    if (count !== 1) throw new PetError("Contacto no encontrado.");
+  });
+}
+export const setContactVisibility = (actor: PetActor, contactId: string, flags: { showPublic: boolean; allowWhatsapp: boolean; allowCall: boolean }, db: Db = prisma) =>
+  updateOwnedContact(actor, contactId, { showPublic: !!flags.showPublic, allowWhatsapp: !!flags.allowWhatsapp, allowCall: !!flags.allowCall }, db);
+export const revokeContactConsent = (actor: PetActor, contactId: string, db: Db = prisma) =>
+  updateOwnedContact(actor, contactId, { consentRevokedAt: new Date(), showPublic: false, allowWhatsapp: false, allowCall: false }, db);
+
+// Bloquea una chapita reclamable: exige a la vez código público y código privado vigente.
+async function lockClaimableTag(tx: Tx, publicCode: string, activationHash: string) {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "PetTag" WHERE "publicCode" = ${publicCode} AND "activationCodeHash" = ${activationHash}
+      AND status = 'UNASSIGNED' AND "failedClaims" < ${MAX_FAILED_CLAIMS} FOR UPDATE`;
+  if (rows.length !== 1) throw new PetError("Código de chapita inválido.");
+  return rows[0].id;
+}
+async function countFailedClaim(db: Db, publicCode: string) {
+  await db.petTag.updateMany({ where: { publicCode, status: "UNASSIGNED" }, data: { failedClaims: { increment: 1 } } });
+}
+
+export type ClaimInput = { publicCode: string; activationCode: string } & ({ petId: string; newPet?: never } | { newPet: PetInput; petId?: never });
+// Primera activación: otorga el derecho permanente (D3). No exige PET_PROFILES previo (sin dependencia circular).
+export async function claimTag(actor: PetActor, input: ClaimInput, db: Db = prisma) {
+  const publicCode = normalizeCode(input.publicCode);
+  const hash = hashActivationCode(input.activationCode);
+  try {
+    return await db.$transaction(async tx => {
+      await assertTutor(tx, actor);
+      await lockTenant(tx, actor.companyId);
+      const tagId = await lockClaimableTag(tx, publicCode, hash);
+      let petId: string;
+      if (input.petId) {
+        const pet = await ownedPet(tx, actor, input.petId);
+        if (!pet) throw new PetError("Mascota no encontrada.");
+        petId = pet.id;
+      } else {
+        await assertPetSlot(tx, actor, 1);
+        petId = (await tx.pet.create({ data: { ...(cleanPet(input.newPet!, false) as Prisma.PetUncheckedCreateInput), companyId: actor.companyId, ownerUserId: actor.userId } })).id;
+      }
+      const now = new Date();
+      await tx.petTag.update({ where: { id: tagId }, data: {
+        status: "ACTIVE", companyId: actor.companyId, petId, activePetId: petId,
+        activationCodeHash: null, activationCodeUsedAt: now, activatedAt: now,
+      } });
+      await tx.petProfileRight.create({ data: { companyId: actor.companyId, tagId, origin: "PURCHASE", grantedByUserId: actor.userId } });
+      return { tagId, petId };
+    });
+  } catch (e) {
+    if (e instanceof PetError && e.message === "Código de chapita inválido.") await countFailedClaim(db, publicCode);
+    if (isUnique(e)) throw new PetError("La mascota ya tiene una chapita activa; usa la reposición.");
+    throw e;
+  }
+}
+
+// Reposición atómica: la anterior queda REPLACED apuntando a la nueva (misma mascota y tenant por FK triple).
+// No otorga un derecho adicional: el cupo de mascotas no cambia.
+export async function replaceTag(actor: PetActor, oldTagId: string, input: { publicCode: string; activationCode: string }, db: Db = prisma) {
+  const publicCode = normalizeCode(input.publicCode);
+  const hash = hashActivationCode(input.activationCode);
+  try {
+    return await db.$transaction(async tx => {
+      await assertTutor(tx, actor);
+      await lockTenant(tx, actor.companyId);
+      const old = await tx.petTag.findFirst({ where: {
+        id: oldTagId, companyId: actor.companyId, status: { in: ["ACTIVE", "SUSPENDED"] }, pet: { ownerUserId: actor.userId, archivedAt: null },
+      } });
+      if (!old?.petId) throw new PetError("Chapita no encontrada.");
+      const newTagId = await lockClaimableTag(tx, publicCode, hash);
+      const now = new Date();
+      await tx.petTag.update({ where: { id: old.id }, data: { status: "REPLACED", activePetId: null, replacedAt: now } });
+      await tx.petTag.update({ where: { id: newTagId }, data: {
+        status: "ACTIVE", companyId: actor.companyId, petId: old.petId, activePetId: old.petId,
+        activationCodeHash: null, activationCodeUsedAt: now, activatedAt: now,
+      } });
+      await tx.petTag.update({ where: { id: old.id }, data: { replacedById: newTagId } });
+      return { oldTagId: old.id, newTagId, petId: old.petId };
+    });
+  } catch (e) {
+    if (e instanceof PetError && e.message === "Código de chapita inválido.") await countFailedClaim(db, publicCode);
+    throw e;
+  }
+}
+
+async function setTagStatus(actor: PetActor, tagId: string, from: "ACTIVE" | "SUSPENDED", db: Db) {
+  try {
+    return await db.$transaction(async tx => {
+      await assertTutor(tx, actor);
+      await lockTenant(tx, actor.companyId);
+      const tag = await tx.petTag.findFirst({ where: { id: tagId, companyId: actor.companyId, status: from, pet: { ownerUserId: actor.userId } } });
+      if (!tag?.petId) throw new PetError("Chapita no encontrada.");
+      await tx.petTag.update({ where: { id: tag.id }, data: from === "ACTIVE"
+        ? { status: "SUSPENDED", activePetId: null, suspendedAt: new Date() }
+        : { status: "ACTIVE", activePetId: tag.petId, suspendedAt: null } });
+    });
+  } catch (e) {
+    if (isUnique(e)) throw new PetError("La mascota ya tiene otra chapita activa.");
+    throw e;
+  }
+}
+export const suspendTag = (actor: PetActor, tagId: string, db: Db = prisma) => setTagStatus(actor, tagId, "ACTIVE", db);
+export const reactivateTag = (actor: PetActor, tagId: string, db: Db = prisma) => setTagStatus(actor, tagId, "SUSPENDED", db);
+
+// ─── Superficie pública ─────────────────────────────────────────────
+// Solo una chapita ACTIVE de una cuenta activa expone la ficha. Cualquier otro estado
+// responde un estado neutral sin datos del tutor, aunque la mascota esté extraviada.
+async function activeTag(db: Db, rawCode: string) {
+  const tag = await db.petTag.findUnique({ where: { publicCode: normalizeCode(rawCode) }, select: {
+    id: true, status: true, petId: true, companyId: true, company: { select: { isActive: true } }, pet: { select: { archivedAt: true } },
+  } });
+  return tag?.status === "ACTIVE" && tag.petId && tag.companyId && tag.company?.isActive && !tag.pet?.archivedAt ? tag as typeof tag & { petId: string; companyId: string } : null;
+}
+
+export async function getPublicProfile(rawCode: string, db: Db = prisma) {
+  const tag = await activeTag(db, rawCode);
+  if (!tag) return { state: "inactive" as const };
+  const pet = await db.pet.findUniqueOrThrow({ where: { id_companyId: { id: tag.petId, companyId: tag.companyId } }, include: {
+    contacts: { where: { consentRevokedAt: null, showPublic: true }, orderBy: { position: "asc" } },
+  } });
+  return { state: "active" as const, pet: {
+    name: pet.name, species: pet.species, photoUrl: pet.photoUrl,
+    breed: pet.showBreed ? pet.breed : null, ageLabel: pet.showAge ? pet.ageLabel : null,
+    traits: pet.showTraits ? pet.traits : [], approachTips: pet.showApproach ? pet.approachTips : [],
+    isLost: pet.isLost, lostSince: pet.isLost ? pet.lostSince : null, lostPlace: pet.isLost ? pet.lostPlace : null,
+    contacts: pet.contacts.map(c => ({ name: c.name, relation: c.relation, whatsapp: c.allowWhatsapp, call: c.allowCall, phone: c.allowWhatsapp || c.allowCall ? c.phone : null })),
+  } };
+}
+
+// Registra una lectura sin datos personales: solo chapita, mascota, tenant, origen y fecha.
+export async function recordScan(rawCode: string, source: PetScanSource = "UNKNOWN", db: Db = prisma) {
+  const tag = await activeTag(db, rawCode);
+  if (!tag) return false;
+  await db.$transaction([
+    db.petScan.create({ data: { tagId: tag.id, petId: tag.petId, companyId: tag.companyId, source } }),
+    db.$executeRaw`INSERT INTO "PetScanDaily" ("petId", "companyId", "day", "count") VALUES (${tag.petId}, ${tag.companyId}, CURRENT_DATE, 1)
+      ON CONFLICT ("petId", "day") DO UPDATE SET "count" = "PetScanDaily"."count" + 1`,
+  ]);
+  return true;
+}
+
+export async function getPetStats(actor: PetActor, petId: string, db: Db = prisma) {
+  return db.$transaction(async tx => {
+    await assertTutor(tx, actor);
+    if (!(await ownedPet(tx, actor, petId))) throw new PetError("Mascota no encontrada.");
+    const since = (days: number) => new Date(Date.now() - days * 86_400_000);
+    const sum = async (where: Prisma.PetScanDailyWhereInput) => (await tx.petScanDaily.aggregate({ where: { petId, companyId: actor.companyId, ...where }, _sum: { count: true } }))._sum.count ?? 0;
+    return { last7Days: await sum({ day: { gte: since(7) } }), last30Days: await sum({ day: { gte: since(30) } }), total: await sum({}) };
+  });
+}
+
+// Retención (D6): el detalle se elimina a los 90 días; los agregados diarios se conservan.
+export async function purgeExpiredScans(now = new Date(), db: Db = prisma) {
+  const { count } = await db.petScan.deleteMany({ where: { createdAt: { lt: new Date(+now - SCAN_RETENTION_DAYS * 86_400_000) } } });
+  return count;
+}
+
+// Eliminación de cuenta (D6): borra los datos Pet del tenant y retira sus chapitas de forma terminal.
+// Uso interno del flujo de eliminación de cuenta; nunca invocable con un companyId del cliente.
+export async function deletePetAccountData(companyId: string, db: Db = prisma) {
+  return db.$transaction(async tx => {
+    await lockTenant(tx, companyId);
+    await tx.petScan.deleteMany({ where: { companyId } });
+    await tx.petScanDaily.deleteMany({ where: { companyId } });
+    await tx.petContact.deleteMany({ where: { companyId } });
+    await tx.petProfileRight.deleteMany({ where: { companyId } });
+    await tx.petTag.updateMany({ where: { companyId }, data: {
+      status: "RETIRED", petId: null, companyId: null, activePetId: null, replacedById: null, activationCodeHash: null,
+    } });
+    return (await tx.pet.deleteMany({ where: { companyId } })).count;
+  });
+}
+
+// Generación de lotes (uso interno/Superadmin). Devuelve los códigos privados en claro UNA sola vez para imprimirlos.
+export async function createTagBatch(input: { label: string; quantity: number; createdByUserId?: string }, db: Db = prisma) {
+  if (!Number.isSafeInteger(input.quantity) || input.quantity < 1 || input.quantity > 5000) throw new PetError("Cantidad de lote inválida.");
+  const codes = Array.from({ length: input.quantity }, () => ({ publicCode: randomCode(PUBLIC_CODE_LENGTH), activationCode: randomCode(ACTIVATION_CODE_LENGTH) }));
+  await db.$transaction(async tx => {
+    const batch = await tx.petTagBatch.create({ data: { label: text(input.label, 80, "La etiqueta", true)!, quantity: input.quantity, createdByUserId: input.createdByUserId } });
+    await tx.petTag.createMany({ data: codes.map(c => ({ publicCode: c.publicCode, activationCodeHash: hashActivationCode(c.activationCode), batchId: batch.id })) });
+  });
+  return codes;
+}

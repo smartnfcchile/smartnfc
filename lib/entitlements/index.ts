@@ -10,11 +10,12 @@ export async function getCompanyEntitlements(companyId: string, db: EntitlementD
   const company = await db.company.findUnique({ where: { id: companyId }, include: {
     productLicenses: true, capabilityOverrides: true, limitOverrides: true,
     profileRights: { select: { expiresAt: true, revokedAt: true } },
+    _count: { select: { petProfileRights: { where: { revokedAt: null } } } },
   } });
   if (!company) throw new Error("Empresa no disponible.");
   const effectiveProfileRights = company.profileRights.filter(r => profileRightEffective(r, now)).length;
   return resolveEntitlements({ companyId, isActive: company.isActive, maxIdentities: company.maxIdentities,
-    profileRights: effectiveProfileRights, licenses: company.productLicenses,
+    profileRights: effectiveProfileRights, petProfileRights: company._count.petProfileRights, licenses: company.productLicenses,
     capabilityOverrides: company.capabilityOverrides, limitOverrides: company.limitOverrides });
 }
 export async function hasCapability(companyId: string, capability: Capability, db: EntitlementDb = prisma) {

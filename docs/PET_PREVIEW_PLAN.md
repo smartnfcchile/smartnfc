@@ -300,7 +300,12 @@ Solo el dueño de la base puede fijar cualquiera de los dos. El rol de aplicaci�
     - que no pueda crear objetos ni sea dueño de la base;
     - DML en todas las tablas, sin `TRUNCATE`, `REFERENCES` ni `TRIGGER`;
     - que no pueda escribir en el historial y que pueda usar las secuencias.
-- **`scripts/pet/seed-preview.ts`**: semilla ficticia (1 SUPERADMIN, 2 tutores, 3 mascotas y 1 lote LAB con 9 chapitas).
+- **`scripts/pet/seed-preview.ts`**: semilla ficticia (1 SUPERADMIN, 2 tutores, 3 mascotas y 1 lote LAB con 9 chapitas). Se ejecuta **una sola vez** (`aec6497`):
+  - toma un bloqueo consultivo de transacción, compatible con el pooler;
+  - comprueba que no haya datos preexistentes ni ejecuciones previas;
+  - registra `PET_PREVIEW_SEED_STARTED`/`COMPLETED` en `AdminAuditLog`.
+
+  Se rechaza ante datos, una semilla parcial o una ya completada. Nunca borra ni reintenta.
   - Antes de cargar Prisma verifica el archivo de variables y la identidad en vivo.
   - Usa el rol de aplicación y el pepper del Preview.
   - Se niega si hay usuarios fuera de `*.test`.
@@ -338,7 +343,33 @@ Estado del Preview, en orden:
    - TLS con certificado verificado;
    - archivos de variables protegidos.
 2. **Comprobaciones previas a migrar (solo lectura):** el verificador con `--check-db --migrate` y `migrate-preview --dry-run` pasan. `prisma migrate status` contra la conexión directa muestra 35 pendientes, idénticas en conjunto y orden al repositorio.
-3. **Pendiente:** migraciones, `finalize`, `verify` con drift y `seed-preview`, a la espera de confirmar el conteo de 35.
+3. **Migraciones (`aec6497`):** las 35 se aplicaron con `migrate-preview` solo por `DIRECT_URL` (`pet_lab_owner`). Antes se revalidaron la identidad en vivo y el conjunto exacto. `migrate status` queda al día.
+4. **`finalize`:** `pet_lab_app` queda sin privilegios sobre `_prisma_migrations`.
+5. **`verify`:**
+   - 35 migraciones completas;
+   - todas las tablas de `pet_lab_owner`;
+   - SELECT/INSERT/UPDATE/DELETE en las 56 tablas de datos, sin TRUNCATE/REFERENCES/TRIGGER;
+   - sin crear objetos ni membresías;
+   - secuencias utilizables.
+6. **Drift**, con una sombra local nueva y desechable (`pet_shadow93_disposable_*`, eliminada al terminar):
+   - migraciones contra Neon: sin diferencias;
+   - Neon contra `schema.prisma`: sin diferencias.
+7. **`seed-preview`**, una ejecución con el rol de aplicación por el pooler. Las credenciales quedan solo en `pet-preview-accounts.txt`, fuera del repositorio y con ACL protegida.
+8. **Verificación posterior**, con el entorno exacto del Preview y las funciones reales de la aplicación:
+   - guarda Pet: identidad verificada por el marcador persistente;
+   - 1 SUPERADMIN y 2 tutores en cuentas personales separadas; 3 usuarios y 3 empresas, todos `*.test`;
+   - mascotas Luna, Rocco y Simón;
+   - 9 chapitas en 1 lote LAB (3 activas y 6 disponibles) y 3 derechos de perfil;
+   - aislamiento: cada tutor ve solo sus mascotas y no accede a la ajena;
+   - `pet_lab_app` sin acceso al historial, sin crear objetos ni tablas, sin atributos ni membresías administrativas;
+   - buzón simulado: `.test` se guarda con 60 min de vigencia y otro dominio se rechaza; sin Resend;
+   - `DbPhotoStore`: escritura, lectura y borrado con cupo de 20 MB (20971520 bytes);
+   - contactos ficticios;
+   - sin variables de Resend, Blob ni de una integración Neon–Vercel.
+
+   Los datos de prueba del buzón y de las fotos se eliminaron. Tablas con filas: `AdminAuditLog`=2, `Company`=3, `Pet`=3, `PetContact`=3, `PetProfileRight`=3, `PetScan`=25, `PetScanDaily`=12, `PetTag`=9, `PetTagBatch`=1 y `User`=3. Costo: $0, plan Free.
+
+**Estado:** la etapa 9.3 está completa. La base del Preview está lista, pero el Preview no está desplegado ni conectado con Vercel (etapa 9.4, sin autorizar).
 
 ### Incidencias en observación
 

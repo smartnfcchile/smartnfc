@@ -1,3 +1,5 @@
+import { cermaqEnabled, isCermaqCampaign, isCermaqPreview } from "../../../../lib/soluciones/uv-cermaq-config";
+import { getCermaqSession } from "../../../../lib/soluciones/uv-cermaq-session";
 import { historicalCompanyId, historicalForecast, historicalInstant, historicalPreviewEnabled, isUvPreview, livePilotEnabled } from "../../../../lib/soluciones/uv-preview-history";
 import { createHash, randomUUID } from "node:crypto";
 import { prisma } from "../../../../lib/prisma";
@@ -44,13 +46,15 @@ async function readPayload(request: Request): Promise<unknown> {
   }
 }
 
-async function takeRequestSlot(key: string, limit: number) {
+async function takeRequestSlot(key: string, limit: number, action = "uv-forecast") {
   const now = Date.now();
   const start = new Date(Math.floor(now / minute) * minute);
-  // The only scoped identifier is a hash of the campaign owner.
+  const window = action === "uv-forecast" ? new Date(0) : start;
+  const bucket = action === "uv-forecast" ? window : window.toISOString().slice(0, -1);
+  // Company and session identifiers are hashes.
   const rows = await prisma.$queryRaw<{ count: number }[]>`
     INSERT INTO "PublicRateLimit" ("id", "keyHash", "action", "windowStart", "count", "updatedAt")
-    VALUES (${randomUUID()}, ${key}, 'uv-forecast', ${new Date(0)}, 1, ${start})
+    VALUES (${randomUUID()}, ${key}, ${action}, ${bucket}::timestamp, 1, ${start})
     ON CONFLICT ("keyHash", "action", "windowStart") DO UPDATE
     SET "count" = CASE WHEN "PublicRateLimit"."updatedAt" < ${start}
       THEN 1 ELSE "PublicRateLimit"."count" + 1 END,
@@ -84,11 +88,16 @@ export async function POST(request: Request) {
 
   const uvPreview = isUvPreview();
   const historical = historicalPreviewEnabled();
+  const commercial = isCermaqPreview();
+  if (commercial && !cermaqEnabled()) return reply(503, "disabled");
+  const session = commercial ? await getCermaqSession() : null;
+  if (commercial && !session) return reply(403, "forbidden");
   if (uvPreview ? !historical && !livePilotEnabled() : process.env.SMARTNFC_MET_UV_ENABLED !== "1") return reply(503, "disabled");
 
   try {
     const record = await resolvePublicSolutionTag(input.token);
     if (record?.kind !== "campaignLanding") return reply(404, "unavailable");
+    if (commercial && !isCermaqCampaign(record)) return reply(404, "unavailable");
     if (uvPreview && record.companyId !== historicalCompanyId) return reply(404, "unavailable");
     const block = record.blocks.find(block => block.type === "uv-forecast" && !block.hidden);
     if (!block || block.type !== "uv-forecast") return reply(404, "unavailable");
@@ -105,7 +114,12 @@ export async function POST(request: Request) {
     const key = forecastCell(latitude, longitude);
     if (!key) return reply(422, "outside_service_area");
     const owner = createHash("sha256").update(record.companyId).digest("hex");
-    if (!await takeRequestSlot(owner, companyLimit) || !await takeRequestSlot("shared", requestLimit)) {
+    const allowed = commercial
+      ? await takeRequestSlot(session!, 60, "uv23-read-session") &&
+        await takeRequestSlot(owner, 600, "uv23-read-company") &&
+        await takeRequestSlot("shared", 1800, "uv23-read-global")
+      : await takeRequestSlot(owner, companyLimit) && await takeRequestSlot("shared", requestLimit);
+    if (!allowed) {
       return reply(429, "rate_limited", 60);
     }
     const series = historical ? historicalForecast(key) : await forecastForCell(key, mobile);

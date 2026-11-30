@@ -1,5 +1,5 @@
 const branch = process.env.VERCEL_GIT_COMMIT_REF ?? "";
-if (branch === "feature/uv-2-2-smartnfc-geo" ||
+if (branch === "feature/uv-2-2-smartnfc-geo" || branch === "feature/uv-2-3-cermaq-pilot" ||
     (process.env.VERCEL_ENV === "preview" &&
       ["feature/campaign-landing-stage-1", "feature/campaign-landing-editor-v1"].includes(branch))) {
   await import("./verify-campaign-preview.mjs");

@@ -3,7 +3,8 @@ const origins = new Map([
   ["feature/campaign-landing-stage-1", "https://smartnfc-git-feature-campaign-la-eae2ec-smartnfcchiles-projects.vercel.app"],
   ["feature/campaign-landing-editor-v1", "https://smartnfc-git-feature-campaign-la-993022-smartnfcchiles-projects.vercel.app"],
 ]);
-const uvPreview = branch === "feature/uv-2-2-smartnfc-geo";
+const commercialBranch = branch === "feature/uv-2-3-cermaq-pilot";
+const uvPreview = commercialBranch || branch === "feature/uv-2-2-smartnfc-geo";
 const branchHost = process.env.VERCEL_BRANCH_URL ?? "";
 const uvOrigin = /^smartnfc-git-[a-z0-9-]+-smartnfcchiles-projects\.vercel\.app$/.test(branchHost)
   ? "https://" + branchHost
@@ -71,12 +72,18 @@ const disabled = ["RESEND_API_KEY", "EMAIL_FROM", "BLOB_READ_WRITE_TOKEN", "BLOB
 if (uvPreview) disabled.push("NEXT_PUBLIC_SALES_WHATSAPP");
 const failed = disabled.filter(key => process.env[key] !== "");
 const liveRequested = process.env.SMARTNFC_UV_LIVE_PILOT === "1";
-const livePilot = uvPreview && process.env.VERCEL_ENV === "preview" && liveRequested &&
+const commercial = commercialBranch && process.env.VERCEL_ENV === "preview" && !!origin &&
+  process.env.SMARTNFC_UV_CERMAQ === "1" && process.env.SMARTNFC_UV_HISTORY === "0" &&
+  process.env.SMARTNFC_MET_UV_ENABLED === "1" &&
+  /^20\d{2}-\d{2}-\d{2}$/.test(process.env.SMARTNFC_UV_CERMAQ_START ?? "") &&
+  /^[a-f0-9]{64}$/.test(process.env.SMARTNFC_UV_CERMAQ_CODE_SHA256 ?? "");
+const livePilot = !commercialBranch && uvPreview && process.env.VERCEL_ENV === "preview" && liveRequested &&
   origin === "https://smartnfc-git-feature-uv-2-2-smar-68ac5a-smartnfcchiles-projects.vercel.app" &&
   process.env.SMARTNFC_UV_HISTORY === "0" &&
   process.env.SMARTNFC_MET_UV_ENABLED === "1";
 if (uvPreview && liveRequested && !livePilot) failed.push("SMARTNFC_UV_LIVE_PILOT configuration");
-if (uvPreview && !livePilot && process.env.SMARTNFC_MET_UV_ENABLED !== "0") failed.push("SMARTNFC_MET_UV_ENABLED");
+if (commercialBranch && process.env.SMARTNFC_UV_CERMAQ === "1" && !commercial) failed.push("SMARTNFC_UV_CERMAQ configuration");
+if (uvPreview && !livePilot && !commercial && process.env.SMARTNFC_MET_UV_ENABLED !== "0") failed.push("SMARTNFC_MET_UV_ENABLED");
 if (process.env.LOCAL_REPORT_EMAIL_MODE !== "disabled") failed.push("LOCAL_REPORT_EMAIL_MODE");
 if (!/^[A-Za-z0-9_-]{64}$/.test(process.env.NEXTAUTH_SECRET ?? "")) failed.push("NEXTAUTH_SECRET");
 if (!origin) failed.push("VERCEL_BRANCH_URL");
@@ -91,7 +98,7 @@ if (!await diagnose()) throw new Error("Campaign Preview: laboratory verificatio
 console.log("Campaign Preview: isolated authentication, email and storage configuration verified");
 if (uvPreview) {
   console.log("LAB_DIAGNOSTIC official-origin " + origin);
-  if (!livePilot && process.env.SMARTNFC_UV_HISTORY !== "1") {
+  if (!livePilot && !commercial && (commercialBranch || process.env.SMARTNFC_UV_HISTORY !== "1")) {
     console.log("LAB_DIAGNOSTIC completed; diagnostic build intentionally stopped before serving");
     process.exitCode = 42;
   }

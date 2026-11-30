@@ -11,6 +11,7 @@ export type UvReading = {
   max: number | null;
   hour: string;
   updated: string;
+  expiresAt?: number;
   chart: { at: string; hour: string; value: number }[];
 };
 
@@ -46,7 +47,7 @@ async function requestReading(token: string, timezone: string, signal: AbortSign
       body: JSON.stringify(cell === undefined ? { token } : { token, cell }),
     });
     if (!response.ok) return null;
-    const data = await response.json() as { status: string; source: string; series: MetUvSeries; asOf?: string };
+    const data = await response.json() as { status: string; source: string; series: MetUvSeries & { expiresAt?: string }; asOf?: string };
     if (data.status !== "available" || data.source !== (cell === undefined ? "center" : "phone")) return null;
     const now = data.asOf ? new Date(data.asOf) : new Date();
     const view = summarizeMetUv(data.series, timezone, now);
@@ -57,6 +58,7 @@ async function requestReading(token: string, timezone: string, signal: AbortSign
       current: view.current, max: view.max,
       hour: view.current === null ? "-" : clock.format(now),
       updated: updated.format(new Date(data.series.updatedAt)),
+      expiresAt: data.series.expiresAt ? Date.parse(data.series.expiresAt) : undefined,
       chart: view.chart.map(sample => ({ ...sample, hour: clock.format(new Date(sample.at)) })),
     };
   } catch {
@@ -78,7 +80,19 @@ export default function CampaignUvPremium({ title, mode, reading: initialReading
     });
     return () => controller.abort();
   }, [token, timezone, preview, mode]);
-  const reading = phoneReading ?? centerReading ?? initialReading;
+  const [now, setNow] = useState(() => Date.now());
+  const result = phoneReading ?? centerReading ?? initialReading;
+  const expiry = result?.expiresAt;
+  const staleUntil = expiry === undefined ? undefined : expiry + 3 * 60 * 60 * 1000;
+  useEffect(() => {
+    if (expiry === undefined || staleUntil === undefined) return;
+    const refresh = () => setNow(Date.now());
+    refresh();
+    const timers = [expiry, staleUntil].map(at => setTimeout(refresh, Math.max(0, at - Date.now())));
+    return () => timers.forEach(clearTimeout);
+  }, [expiry, staleUntil]);
+  const reading = staleUntil !== undefined && now >= staleUntil ? undefined : result;
+  const staleMinutes = expiry !== undefined && now >= expiry ? Math.max(1, Math.ceil((now - expiry) / 60000)) : 0;
   const value = reading?.current ?? null;
   const rounded = value === null ? -1 : Math.round(value);
   const level = rounded < 0 ? -1 : rounded <= 2 ? 0 : rounded <= 5 ? 1 : rounded <= 7 ? 2 : rounded <= 10 ? 3 : 4;
@@ -102,7 +116,7 @@ export default function CampaignUvPremium({ title, mode, reading: initialReading
   return <section className={styles.card} aria-label="Pronóstico UV">
     <div className={styles.top}>
       <div><h2>Índice UV</h2><small>{title} · {phoneReading || mode === "mobile" ? "Teléfono" : mode === "hybrid" ? "Centro de respaldo" : "Ubicación del centro"}</small></div>
-      <span>{simulated ? "SIMULADO" : reading ? "PRONÓSTICO" : "SIN DATOS"}</span>
+      <span>{simulated ? "SIMULADO" : reading ? staleMinutes ? "VENCIDO" : "PRONÓSTICO" : "SIN DATOS"}</span>
     </div>
     <div className={styles.gauge}>
       <svg viewBox="0 0 240 116" aria-hidden="true">
@@ -113,7 +127,7 @@ export default function CampaignUvPremium({ title, mode, reading: initialReading
         })}
         {band && <circle cx={x} cy={y} r="7" fill="white" stroke="#102743" strokeWidth="2" />}
       </svg>
-      <div><strong>{value === null ? "-" : format.format(value)}</strong><small>UV para esta hora</small></div>
+      <div><strong>{value === null ? "-" : format.format(value)}</strong><small>{staleMinutes > 0 && reading ? "Último pronóstico disponible" : "UV para esta hora"}</small></div>
     </div>
     <p className={styles.risk} style={{ "--risk": band?.color, "--risk-ink": band?.ink } as CSSProperties}>{band ? `Riesgo ${band.label.toLowerCase()}` : mode === "mobile" ? "Pronóstico UV del teléfono no disponible." : "Pronóstico UV no disponible para este centro."}</p>
     <dl className={styles.values}>
@@ -129,8 +143,8 @@ export default function CampaignUvPremium({ title, mode, reading: initialReading
     </button><p role="status">{preview ? "La ubicación se solicita en la landing pública." : phoneReading ? "Pronóstico para la zona aproximada del teléfono." : messages[status]}</p></>}
     <p className={styles.tip}>{tip}</p>
     <p className={styles.legal}>{simulated ? "Origen: datos simulados para demostración." : reading ? <>
-      Cielo despejado · Pronóstico, no medición real. {reading.updated && `Actualización: ${reading.updated}. `}
+      {staleMinutes > 0 && `Dato vencido hace ${staleMinutes} min. `}Cielo despejado · Pronóstico complementario no oficial, no medición real. {reading.updated && `Actualización: ${reading.updated}. `}
       Fuente: <a href="https://www.met.no/en" rel="noreferrer">MET Norway</a> · <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a>.
-    </> : "Sin datos de pronóstico para mostrar."}</p>
+    </> : "Pronóstico temporalmente no disponible."}</p>
   </section>;
 }

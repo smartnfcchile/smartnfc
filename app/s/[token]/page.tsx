@@ -1,3 +1,6 @@
+import { cermaqEnabled, isCermaqCampaign, isCermaqPreview } from "../../../lib/soluciones/uv-cermaq-config";
+import { getCermaqSession } from "../../../lib/soluciones/uv-cermaq-session";
+import { openCermaqSession } from "./cermaq-session";
 import { historicalCompanyId, historicalLabel, historicalPreviewEnabled, isUvPreview, livePilotEnabled, livePilotLabel } from "../../../lib/soluciones/uv-preview-history";
 import CampaignLandingContent from "../../../components/soluciones/CampaignLandingContent";
 import type { Metadata } from "next";
@@ -10,8 +13,9 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false, noarchive: true, nosnippet: true }
 };
 
-export default async function PublicSolutionPage({ params }: {
-  params: Promise<{ token: string }>
+export default async function PublicSolutionPage({ params, searchParams }: {
+  params: Promise<{ token: string }>;
+  searchParams: Promise<{ access?: string }>
 }) {
   const { token } = await params;
   const record = await resolvePublicSolutionTag(token);
@@ -20,9 +24,17 @@ export default async function PublicSolutionPage({ params }: {
   if (record.kind === "campaignLanding") {
     const historical = historicalPreviewEnabled() && record.companyId === historicalCompanyId;
     const livePilot = livePilotEnabled() && record.companyId === historicalCompanyId;
-    const uvEnabled = isUvPreview() ? historical || livePilot : process.env.SMARTNFC_MET_UV_ENABLED === "1";
+    const commercial = cermaqEnabled() && isCermaqCampaign(record);
+    const session = commercial ? await getCermaqSession() : null;
+    const denied = commercial && !session && (await searchParams).access === "denied";
+    const uvEnabled = isCermaqPreview() ? commercial && !!session : isUvPreview() ? historical || livePilot : process.env.SMARTNFC_MET_UV_ENABLED === "1";
     return <main className="min-h-screen bg-slate-50 p-4 sm:p-8">
-    <div className="mx-auto max-w-xl">{(historical || livePilot) && <p className="mb-3 rounded bg-amber-100 p-3 font-semibold text-amber-950">{livePilot ? livePilotLabel : historicalLabel}</p>}<CampaignLandingContent design={record.design} blocks={record.blocks} uvToken={uvEnabled ? token : undefined} /></div>
+    <div className="mx-auto max-w-xl">{(historical || livePilot || commercial) && <p className="mb-3 rounded bg-amber-100 p-3 font-semibold text-amber-950">{livePilot || commercial ? livePilotLabel : historicalLabel}</p>}{commercial && !session && <form action={openCermaqSession.bind(null, token)} className="mb-3 rounded p-3">
+      <label htmlFor="cermaq-code">Código de acceso al pronóstico Cermaq</label>
+      <input id="cermaq-code" name="code" type="password" maxLength={128} required className="mx-2 rounded border px-2 py-1" />
+      <button type="submit">Activar pronóstico</button>
+      {denied && <p role="status">Acceso no disponible. Verifica el código o inténtalo más tarde.</p>}
+    </form>}<CampaignLandingContent design={record.design} blocks={record.blocks} uvToken={uvEnabled ? token : undefined} /></div>
   </main>;
   }
   return <main className="min-h-screen bg-slate-50 dark:bg-slate-950 p-4 sm:p-8">

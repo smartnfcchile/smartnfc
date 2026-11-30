@@ -1,3 +1,5 @@
+import { cermaqEnabled, isCermaqPreview } from "./uv-cermaq-config";
+import { reserveCermaqAttempt } from "./uv-cermaq-budget";
 import { isUvPreview, livePilotEnabled } from "./uv-preview-history";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../prisma";
@@ -13,9 +15,12 @@ const round = (value: number) => (Math.trunc(value * 10000) / 10000).toFixed(4);
 const payloadLimit = 16 * 1024;
 const responseLimit = 512 * 1024;
 
-function usable(row: { payload: unknown; expiresAt: Date | null } | null, now: number) {
+type Forecast = MetUvSeries & { expiresAt?: string };
+
+function usable(row: { payload: unknown; expiresAt: Date | null } | null, now: number): Forecast | null {
   if (!row?.payload || !row.expiresAt || row.expiresAt.getTime() + maxStale <= now) return null;
-  return row.payload as MetUvSeries;
+  const series = row.payload as MetUvSeries;
+  return isCermaqPreview() ? { ...series, expiresAt: row.expiresAt.toISOString() } : series;
 }
 
 function retryAt(header: string | null, now: number) {
@@ -63,7 +68,7 @@ async function reservePilotAttempt(): Promise<boolean> {
   return reserved !== undefined;
 }
 
-async function lookup(latitude: number, longitude: number, signal: AbortSignal, cell?: { key: string; mobile: boolean }): Promise<MetUvSeries | null> {
+async function lookup(latitude: number, longitude: number, signal: AbortSignal, cell?: { key: string; mobile: boolean }): Promise<Forecast | null> {
   const lat = round(latitude), lon = round(longitude);
   const locationKey = cell?.key ?? lat + "," + lon;
   const now = Date.now();
@@ -119,7 +124,9 @@ async function lookup(latitude: number, longitude: number, signal: AbortSignal, 
       if (slot === undefined) return null;
 
       const uvPreview = isUvPreview();
-      if (uvPreview && (!await reservePilotAttempt() || signal.aborted)) {
+      const commercial = isCermaqPreview();
+      if ((commercial && (!await reserveCermaqAttempt(locationKey) || signal.aborted)) ||
+          (uvPreview && (!await reservePilotAttempt() || signal.aborted))) {
         return usable(entry, Date.now());
       }
 
@@ -129,7 +136,7 @@ async function lookup(latitude: number, longitude: number, signal: AbortSignal, 
         const headers: Record<string, string> = { "User-Agent": contact };
         if (entry?.lastModified && entry.payload) headers["If-Modified-Since"] = entry.lastModified;
         response = await fetch("https://api.met.no/weatherapi/locationforecast/2.0/complete?" + new URLSearchParams({ lat, lon }), {
-          headers, cache: "no-store", ...(uvPreview ? { redirect: "error" as const } : {}), signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]),
+          headers, cache: "no-store", ...(uvPreview || commercial ? { redirect: "error" as const } : {}), signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]),
         });
         if (response.status === 304 && entry?.payload) model = entry.payload as MetUvSeries;
         else if (response.ok) model = await readMetResponse(response);
@@ -153,7 +160,7 @@ async function lookup(latitude: number, longitude: number, signal: AbortSignal, 
           await tx.campaignUvProviderState.update({
             where: { id: 1 }, data: { failures: 0, nextRequestAt: new Date(finished + 1000) },
           });
-          return model;
+          return commercial ? { ...model, expiresAt: data.expiresAt.toISOString() } : model;
         }
       }
       const failures = Math.min(state.failures + 1, 6);
@@ -169,18 +176,19 @@ async function lookup(latitude: number, longitude: number, signal: AbortSignal, 
   }
 }
 
-export function forecastForCenter(latitude: number, longitude: number): Promise<MetUvSeries | null> {
+export function forecastForCenter(latitude: number, longitude: number): Promise<Forecast | null> {
   return forecast(latitude, longitude);
 }
 
-export async function forecastForCell(key: string, mobile: boolean): Promise<MetUvSeries | null> {
+export async function forecastForCell(key: string, mobile: boolean): Promise<Forecast | null> {
   const point = parseForecastCell(key);
   return point ? forecast(point.latitude, point.longitude, { key, mobile }) : null;
 }
 
-async function forecast(latitude: number, longitude: number, cell?: { key: string; mobile: boolean }): Promise<MetUvSeries | null> {
+async function forecast(latitude: number, longitude: number, cell?: { key: string; mobile: boolean }): Promise<Forecast | null> {
   if (process.env.SMARTNFC_MET_UV_ENABLED !== "1" ||
-      (isUvPreview() && !livePilotEnabled())) return null;
+      (isUvPreview() && !livePilotEnabled()) ||
+      ((isCermaqPreview() || process.env.SMARTNFC_UV_CERMAQ === "1") && (!cermaqEnabled() || !cell))) return null;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {

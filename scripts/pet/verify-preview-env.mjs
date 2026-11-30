@@ -7,7 +7,7 @@
 //     En prebuild: sin efecto salvo en Vercel con PET_ENABLED=1; ahí exige la configuración completa del Preview.
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { PET_MARKER_SQL, parseEnvFile, verifyPreviewConfig } from "../../lib/pet/preview-config.mjs";
+import { PET_MARKER_SQL, petMarkerFrom, parseEnvFile, verifyPreviewConfig } from "../../lib/pet/preview-config.mjs";
 
 // Identidad declarada por la propia base: nombre y marcador (PET_MARKER_SQL). Solo lectura.
 export async function verifyLiveIdentity(env, keys = ["DATABASE_URL"]) {
@@ -18,7 +18,7 @@ export async function verifyLiveIdentity(env, keys = ["DATABASE_URL"]) {
     try {
       const [row] = await client.$queryRawUnsafe(PET_MARKER_SQL);
       if (row?.db !== env.PET_DB_EXPECTED_NAME) failures.push(`${key}: la base conectada no coincide`);
-      else if (row.marker !== env.PET_DB_MARKER) failures.push(`${key}: marcador de identidad ausente o distinto`);
+      else if (petMarkerFrom(row, new URL(env[key]).hostname) !== env.PET_DB_MARKER) failures.push(`${key}: marcador de identidad ausente o distinto`);
     } catch { failures.push(`${key}: no se pudo verificar la base`); }
     finally { await client.$disconnect().catch(() => undefined); }
   }

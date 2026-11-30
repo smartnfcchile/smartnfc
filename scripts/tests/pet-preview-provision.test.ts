@@ -100,8 +100,8 @@ test("Etapa 9.3: aprovisionamiento del Preview", { skip: !allowed }, async t => 
       assert.ok(s.appRoleExists && s.marker === marker);
       await assert.rejects(prov.applyPlan(fresh, plan(marker), names), /el rol de aplicación ya existe; la base ya tiene marcador/);
       const app = await connect(appUrl);
-      const [row] = await app.$queryRawUnsafe<{ db: string; marker: string }[]>(cfgMod.PET_MARKER_SQL);
-      assert.deepEqual([row.db, row.marker], [names.database, marker], "el rol de aplicación lee el marcador");
+      const [row] = await app.$queryRawUnsafe<{ db: string; setting: string | null; comment: string | null }[]>(cfgMod.PET_MARKER_SQL);
+      assert.deepEqual([row.db, row.setting, row.comment], [names.database, null, marker], "el rol de aplicación lee el marcador persistente (comentario)");
       assert.deepEqual(await app.$queryRawUnsafe(`SELECT current_user AS u`), [{ u: names.app }]);
       const wrong = await connect(urlFor(names.app, "incorrecta-" + sfx));
       await assert.rejects(wrong.$queryRawUnsafe("SELECT 1"), "la contraseña incorrecta no entra");

@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
-import { PET_MARKER_SQL } from "./preview-config.mjs";
+import { PET_MARKER_SQL, petMarkerFrom } from "./preview-config.mjs";
 
 // Guarda de conexión propia de SmartNFC Pet para un Preview con base independiente. No reemplaza ni
 // relaja las guardas generales: es una exigencia adicional. Falla cerrada ante cualquier duda.
@@ -36,9 +36,9 @@ export async function checkPetDatabaseIdentity(env: Env = process.env, db?: Pris
   if (!url.ok) return url;
   try {
     const client = db ?? (await import("../prisma")).prisma;
-    const [row] = await client.$queryRawUnsafe<{ db: string; marker: string | null }[]>(PET_MARKER_SQL);
+    const [row] = await client.$queryRawUnsafe<{ db: string; setting: string | null; comment: string | null }[]>(PET_MARKER_SQL);
     if (row?.db !== exp!.database) return { ok: false, reason: "la base conectada no coincide" };
-    if (row.marker !== exp!.marker) return { ok: false, reason: "marcador de identidad ausente o distinto" };
+    if (petMarkerFrom(row, exp!.host) !== exp!.marker) return { ok: false, reason: "marcador de identidad ausente o distinto" };
     return { ok: true };
   } catch {
     return { ok: false, reason: "no se pudo verificar la base" };

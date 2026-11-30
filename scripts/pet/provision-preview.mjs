@@ -3,15 +3,17 @@
 //   inspect  --owner-url <archivo> --expect-host <host directo>        Solo lectura: identidad y estado de la base.
 //   plan     --owner-url … --expect-host … --origin <https://….vercel.app>   Muestra el SQL previsto (sin contraseñas).
 //   apply    --owner-url … --expect-host … --origin … --out <dir> --confirm smartnfc_pet_lab
-//            Crea pet_lab_app (privilegios mínimos), fija el marcador (comentario de la base) y escribe los archivos de variables. Una sola
-//            transacción; si falla, no queda nada aplicado ni escrito.
+//            Crea pet_lab_app (privilegios mínimos), fija el marcador (comentario de la base) y escribe los archivos de
+//            variables. Las credenciales quedan en disco (*.pending, fsync y relectura) ANTES del commit; tras él se renombran.
+//   recover  --out <dir>   Si apply terminó con estado incierto o sin renombrar: según la base real, completa (identidad
+//            en vivo con las credenciales pendientes) o descarta (base sin cambios). Nunca regenera credenciales.
 //   finalize --vars <dir>/pet-preview-migrate.vars   Tras migrar: quita a pet_lab_app el acceso al historial.
 //   verify   --vars <dir>/pet-preview-migrate.vars   Solo lectura: identidad en vivo, historial, permisos.
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { PET_PREVIEW_DB_NAME, PET_PREVIEW_OWNER_ROLE, PET_PREVIEW_RUNTIME_ROLE, checkLabOrigin, verifyPreviewConfig } from "../../lib/pet/preview-config.mjs";
+import { PET_PREVIEW_DB_NAME, PET_PREVIEW_OWNER_ROLE, PET_PREVIEW_RUNTIME_ROLE, checkLabOrigin, parseEnvFile, verifyPreviewConfig } from "../../lib/pet/preview-config.mjs";
 import { verifyEnvFile, verifyLiveIdentity } from "./verify-preview-env.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -140,6 +142,76 @@ export function generateConfig({ ownerUrl, directHost, origin }) {
   return { ok: failures.length === 0, failures, marker, appPassword, vars, migrateVars };
 }
 
+export const VAR_FILES = ["pet-preview.vars", "pet-preview-migrate.vars"];
+const MIGRATE_FILE = VAR_FILES[1];
+
+/** Escritura durable: crea (sin sobrescribir), sincroniza a disco y relee para confirmar el contenido. */
+function writeDurable(path, text) {
+  const fd = openSync(path, "wx", 0o600);
+  try { writeSync(fd, text, null, "utf8"); fsyncSync(fd); } finally { closeSync(fd); }
+  if (readFileSync(path, "utf8") !== text) throw new Error("relectura distinta");
+}
+
+const rejected = (e) => e instanceof Error && e.message.startsWith("aprovisionamiento rechazado");
+
+/**
+ * Aplica el plan con recuperación segura. Orden: archivos *.pending durables → transacción → renombrar.
+ * - Fallo al escribir los pendientes: no se toca la base.
+ * - Fallo de la transacción: se consulta la base real con una conexión nueva; solo si está sin cambios se borran los
+ *   pendientes. Si el rol o el marcador existen (commit confirmado o incierto) se conservan para `recover`.
+ * - Fallo al renombrar tras el commit: los pendientes se conservan para `recover`.
+ */
+export async function provisionApply({ client: db, statements, expect = {}, out, texts, inspectAfter, fsx = { rename: renameSync } }) {
+  const paths = VAR_FILES.map(f => join(out, f));
+  if (paths.some(p => existsSync(p) || existsSync(`${p}.pending`))) return { ok: false, state: "sin cambios", failures: ["ya existen archivos de variables (finales o pendientes); usar recover o revisarlos"] };
+  const written = [];
+  try { for (const [i, p] of paths.entries()) { writeDurable(`${p}.pending`, texts[i]); written.push(`${p}.pending`); } }
+  catch {
+    for (const p of written) rmSync(p, { force: true });
+    return { ok: false, state: "sin cambios", failures: ["no se pudieron escribir las credenciales; la base no se modificó"] };
+  }
+  try { await applyPlan(db, statements, expect); }
+  catch (e) {
+    let st = null;
+    try { st = await inspectAfter(); } catch { /* estado desconocido */ }
+    if (rejected(e) || (st && !st.appRoleExists && !st.marker)) {
+      for (const p of written) rmSync(p, { force: true });
+      return { ok: false, state: "sin cambios", failures: [rejected(e) ? e.message : "la transacción falló y se revirtió (nada aplicado)"] };
+    }
+    return { ok: false, state: "incierto", failures: ["la transacción informó un error pero la base no está limpia o no se pudo consultar; credenciales conservadas como *.pending: ejecutar recover"] };
+  }
+  try { for (const p of paths) fsx.rename(`${p}.pending`, p); }
+  catch { return { ok: false, state: "confirmado", failures: ["la base quedó aprovisionada pero no se pudieron renombrar los archivos; credenciales conservadas como *.pending: ejecutar recover"] }; }
+  return { ok: true, state: "confirmado", failures: [] };
+}
+
+/**
+ * Recuperación sin regenerar credenciales. Con las credenciales pendientes: si ambas conexiones verifican identidad en
+ * vivo (la contraseña de la aplicación entra y el marcador coincide), completa los archivos; si la base está sin rol ni
+ * marcador, descarta los pendientes; cualquier otro estado se detiene sin tocar nada.
+ */
+export async function recoverProvision({ out, live = verifyLiveIdentity, inspectOwner, fsx = { rename: renameSync } }) {
+  const paths = VAR_FILES.map(f => join(out, f));
+  const pending = paths.filter(p => existsSync(`${p}.pending`)).map(p => `${p}.pending`);
+  if (!pending.length) return { ok: false, action: "nada", failures: ["no hay archivos pendientes"] };
+  const src = existsSync(`${paths[1]}.pending`) ? `${paths[1]}.pending` : paths[1];
+  let env;
+  try { env = parseEnvFile(readFileSync(src, "utf8")); } catch { return { ok: false, action: "nada", failures: ["no se pudo leer el archivo de migración"] }; }
+  const l = await live(env, ["DATABASE_URL", "DIRECT_URL"]);
+  if (l.ok) {
+    try { for (const p of pending) fsx.rename(p, p.slice(0, -".pending".length)); }
+    catch { return { ok: false, action: "nada", failures: ["no se pudieron renombrar los archivos pendientes"] }; }
+    return { ok: true, action: "completado", failures: [] };
+  }
+  let st = null;
+  try { st = await inspectOwner(env.DIRECT_URL); } catch { /* sin acceso */ }
+  if (st && !st.appRoleExists && !st.marker) {
+    for (const p of pending) rmSync(p, { force: true });
+    return { ok: true, action: "descartado", failures: [] };
+  }
+  return { ok: false, action: "nada", failures: ["estado inconsistente (identidad no verificada y base no limpia): intervención manual; no se modificó nada", ...l.failures] };
+}
+
 const serialize = (vars) => `# SmartNFC Pet · Preview de laboratorio. Secretos: no compartir ni versionar.\n${Object.entries(vars).map(([k, v]) => `${k}=${v}`).join("\n")}\n`;
 const outsideRepos = (p) => !/smartnfc-pet-lab|super-tarjetasnfc/i.test(resolve(p));
 
@@ -205,6 +277,18 @@ export async function finalizeProvisioned(env, { app = PET_PREVIEW_RUNTIME_ROLE,
 async function main(argv) {
   const a = args(argv);
   const fail = (msgs) => { console.error("[pet-provision] rechazado:"); for (const m of msgs) console.error(`  - ${m}`); return 1; };
+  const inspectUrl = async (url) => { const c = await client(url); try { return await inspectDatabase(c); } finally { await c.$disconnect().catch(() => undefined); } };
+  if (a.cmd === "recover") {
+    if (!a.out || !existsSync(a.out) || !outsideRepos(a.out)) return fail(["--out debe ser un directorio existente fuera de los repositorios"]);
+    const src = [join(a.out, `${MIGRATE_FILE}.pending`), join(a.out, MIGRATE_FILE)].find(p => existsSync(p));
+    if (!src) return fail(["no hay archivos pendientes"]);
+    const st = verifyPreviewConfig(parseEnvFile(readFileSync(src, "utf8")), { mode: "file", migrate: true });
+    if (!st.ok) return fail(st.failures);
+    const r = await recoverProvision({ out: a.out, inspectOwner: inspectUrl });
+    if (!r.ok) return fail(r.failures);
+    console.log(r.action === "completado" ? "[pet-provision] recuperado: identidad verificada y archivos completados" : "[pet-provision] base sin cambios: pendientes descartados");
+    return 0;
+  }
   if (a.cmd === "verify" || a.cmd === "finalize") {
     if (!a.vars) return fail(["Uso: verify|finalize --vars <pet-preview-migrate.vars>"]);
     const r = await verifyEnvFile(a.vars, { migrate: true });
@@ -226,7 +310,7 @@ async function main(argv) {
   if (a.cmd === "apply") {
     if (a.confirm !== PET_PREVIEW_DB_NAME) return fail([`falta --confirm ${PET_PREVIEW_DB_NAME}`]);
     if (!a.out || !existsSync(a.out) || !outsideRepos(a.out)) return fail(["--out debe ser un directorio existente fuera de los repositorios"]);
-    if (["pet-preview.vars", "pet-preview-migrate.vars"].some(f => existsSync(join(a.out, f)))) return fail(["los archivos de variables ya existen; no se sobrescriben"]);
+    if (VAR_FILES.some(f => existsSync(join(a.out, f)) || existsSync(join(a.out, `${f}.pending`)))) return fail(["ya existen archivos de variables (finales o pendientes); no se sobrescriben"]);
   }
 
   const db = await client(o.url);
@@ -252,16 +336,9 @@ async function main(argv) {
       return 0;
     }
 
-    // apply: archivos pendientes → transacción → renombrar. Si algo falla, se borran los pendientes.
-    const files = [["pet-preview.vars", cfg.vars], ["pet-preview-migrate.vars", cfg.migrateVars]].map(([f, v]) => [join(a.out, f), v]);
-    for (const [p, v] of files) writeFileSync(`${p}.pending`, serialize(v), { encoding: "utf8", mode: 0o600, flag: "wx" });
-    try {
-      await applyPlan(db, buildPlan({ marker: cfg.marker, verifier: scramVerifier(cfg.appPassword) }), {});
-    } catch (e) {
-      for (const [p] of files) rmSync(`${p}.pending`, { force: true });
-      return fail([e instanceof Error && e.message.startsWith("aprovisionamiento rechazado") ? e.message : "la transacción falló y se revirtió (nada aplicado)"]);
-    }
-    for (const [p] of files) renameSync(`${p}.pending`, p);
+    const ap = await provisionApply({ client: db, out: a.out, texts: [serialize(cfg.vars), serialize(cfg.migrateVars)],
+      statements: buildPlan({ marker: cfg.marker, verifier: scramVerifier(cfg.appPassword) }), inspectAfter: () => inspectUrl(o.url) });
+    if (!ap.ok) return fail([`estado: ${ap.state}`, ...ap.failures]);
     const live = await verifyLiveIdentity(cfg.migrateVars, ["DATABASE_URL", "DIRECT_URL"]);
     console.log(`[pet-provision] rol ${PET_PREVIEW_RUNTIME_ROLE} creado, marcador fijado y variables escritas en ${a.out}`);
     console.log(live.ok ? "[pet-provision] identidad en vivo verificada en ambas conexiones" : `[pet-provision] identidad NO verificada: ${live.failures.join("; ")}`);

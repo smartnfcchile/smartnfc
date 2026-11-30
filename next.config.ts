@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 /** Rutas que nunca deben indexarse. Se rastrean (no están bloqueadas en robots.txt) para que lean el noindex. */
-export const NOINDEX_PATHS = ["/c/:path*", "/l/:path*", "/p/:path*", "/q/:path*", "/t/:path*", "/pet/:path*", "/login", "/activar-cuenta", "/olvide-mi-contrasena", "/restablecer-contrasena"];
+export const NOINDEX_PATHS = ["/c/:path*", "/l/:path*", "/p/:path*", "/q/:path*", "/t/:path*", "/pet/:path*", "/activar-chapita", "/login", "/activar-cuenta", "/olvide-mi-contrasena", "/restablecer-contrasena"];
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
@@ -50,10 +50,10 @@ const nextConfig: NextConfig = {
     ];
     return [
       { source: "/:path*", headers: securityHeaders },
-      { source: "/pet/:path*", headers: [
+      ...["/pet/:path*", "/activar-chapita"].map(source => ({ source, headers: [
         { key: "Cache-Control", value: "private, no-store, max-age=0" },
         { key: "Referrer-Policy", value: "no-referrer" },
-      ] },
+      ] })),
       { source: "/s/:path*", headers: [
         { key: "Cache-Control", value: "private, no-store, max-age=0" },
         { key: "Referrer-Policy", value: "no-referrer" },

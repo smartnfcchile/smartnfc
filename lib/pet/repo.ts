@@ -153,34 +153,76 @@ async function countFailedClaim(db: Db, publicCode: string) {
 
 export type ClaimInput = { publicCode: string; activationCode: string } & ({ petId: string; newPet?: never } | { newPet: PetInput; petId?: never });
 // Primera activación: otorga el derecho permanente (D3). No exige PET_PROFILES previo (sin dependencia circular).
+// Núcleo transaccional de la activación: bloquea la chapita (ambos códigos), crea o valida la mascota,
+// invalida el código privado y otorga el derecho. Debe ejecutarse dentro de una transacción.
+async function claimTagTx(tx: Tx, actor: PetActor, publicCode: string, hash: string, input: ClaimInput) {
+  await assertTutor(tx, actor);
+  await lockTenant(tx, actor.companyId);
+  const tagId = await lockClaimableTag(tx, publicCode, hash);
+  let petId: string;
+  if (input.petId) {
+    const pet = await ownedPet(tx, actor, input.petId);
+    if (!pet) throw new PetError("Mascota no encontrada.");
+    petId = pet.id;
+  } else {
+    await assertPetSlot(tx, actor, 1);
+    petId = (await tx.pet.create({ data: { ...(cleanPet(input.newPet!, false) as Prisma.PetUncheckedCreateInput), companyId: actor.companyId, ownerUserId: actor.userId } })).id;
+  }
+  const now = new Date();
+  await tx.petTag.update({ where: { id: tagId }, data: {
+    status: "ACTIVE", companyId: actor.companyId, petId, activePetId: petId,
+    activationCodeHash: null, activationCodeUsedAt: now, activatedAt: now,
+  } });
+  await tx.petProfileRight.create({ data: { companyId: actor.companyId, tagId, origin: "PURCHASE", grantedByUserId: actor.userId } });
+  return { tagId, petId };
+}
+
 export async function claimTag(actor: PetActor, input: ClaimInput, db: Db = prisma) {
   const publicCode = normalizeCode(input.publicCode);
   const hash = hashActivationCode(input.activationCode);
   try {
-    return await db.$transaction(async tx => {
-      await assertTutor(tx, actor);
-      await lockTenant(tx, actor.companyId);
-      const tagId = await lockClaimableTag(tx, publicCode, hash);
-      let petId: string;
-      if (input.petId) {
-        const pet = await ownedPet(tx, actor, input.petId);
-        if (!pet) throw new PetError("Mascota no encontrada.");
-        petId = pet.id;
-      } else {
-        await assertPetSlot(tx, actor, 1);
-        petId = (await tx.pet.create({ data: { ...(cleanPet(input.newPet!, false) as Prisma.PetUncheckedCreateInput), companyId: actor.companyId, ownerUserId: actor.userId } })).id;
-      }
-      const now = new Date();
-      await tx.petTag.update({ where: { id: tagId }, data: {
-        status: "ACTIVE", companyId: actor.companyId, petId, activePetId: petId,
-        activationCodeHash: null, activationCodeUsedAt: now, activatedAt: now,
-      } });
-      await tx.petProfileRight.create({ data: { companyId: actor.companyId, tagId, origin: "PURCHASE", grantedByUserId: actor.userId } });
-      return { tagId, petId };
-    });
+    return await db.$transaction(tx => claimTagTx(tx, actor, publicCode, hash, input));
   } catch (e) {
     if (e instanceof PetError && e.message === "Código de chapita inválido.") await countFailedClaim(db, publicCode);
     if (isUnique(e)) throw new PetError("La mascota ya tiene una chapita activa; usa la reposición.");
+    throw e;
+  }
+}
+
+// Comprobación previa (sin activar) para el asistente de activación. Respuesta booleana genérica:
+// no distingue chapita inexistente, usada, asignada o bloqueada. Los fallos cuentan para el bloqueo.
+export async function checkClaimableCodes(input: { publicCode: string; activationCode: string }, db: Db = prisma) {
+  const publicCode = normalizeCode(input.publicCode);
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "PetTag" WHERE "publicCode" = ${publicCode} AND "activationCodeHash" = ${hashActivationCode(input.activationCode)}
+      AND status = 'UNASSIGNED' AND "failedClaims" < ${MAX_FAILED_CLAIMS}`;
+  if (rows.length === 1) return true;
+  await countFailedClaim(db, publicCode);
+  return false;
+}
+
+// Registro de laboratorio + activación en una sola transacción: si la chapita no puede activarse,
+// la cuenta tampoco se crea. Nunca reutiliza ni modifica una cuenta existente (empresarial o personal).
+export type TutorSignup = { name: string; email: string; passwordHash: string };
+export async function registerTutorAndClaim(signup: TutorSignup, codes: { publicCode: string; activationCode: string }, newPet: PetInput, db: Db = prisma) {
+  const publicCode = normalizeCode(codes.publicCode);
+  const hash = hashActivationCode(codes.activationCode);
+  const email = String(signup.email ?? "").trim().toLowerCase();
+  const name = text(signup.name, 60, "El nombre", true)!;
+  try {
+    return await db.$transaction(async tx => {
+      const existing = await tx.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, select: { company: { select: { accountKind: true } } } });
+      if (existing) throw new PetError(existing.company.accountKind === "PERSONAL"
+        ? "Ya existe una cuenta personal con este correo. Inicia sesión para activar la chapita."
+        : "Este correo pertenece a una cuenta empresarial de SmartNFC. Para SmartNFC Pet usa otro correo.");
+      const company = await tx.company.create({ data: { name: `Cuenta personal de ${name}`, accountKind: "PERSONAL" } });
+      const user = await tx.user.create({ data: { companyId: company.id, email, name, password: signup.passwordHash, role: "COMPANY_OWNER" } });
+      const actor = { userId: user.id, companyId: company.id };
+      return { ...actor, ...(await claimTagTx(tx, actor, publicCode, hash, { publicCode, activationCode: codes.activationCode, newPet })) };
+    });
+  } catch (e) {
+    if (e instanceof PetError && e.message === "Código de chapita inválido.") await countFailedClaim(db, publicCode);
+    if (isUnique(e)) throw new PetError("No se pudo completar el registro. Si ya tienes cuenta, inicia sesión.");
     throw e;
   }
 }

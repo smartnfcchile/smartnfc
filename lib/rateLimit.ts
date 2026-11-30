@@ -1,7 +1,7 @@
 import { prisma } from "./prisma";
 import { hashIp } from "./security";
 
-export type RateLimitAction = "LOCAL_VIEW" | "LOCAL_SUBSCRIBE" | "LOCAL_WHATSAPP_REDIRECT" | "LOCAL_VCF_DOWNLOAD" | "PUBLIC_LEAD_CAPTURE" | "PUBLIC_EVENT_TRACK" | "PASSWORD_RESET" | "LOCAL_BRAND_UPLOAD" | "CAMPAIGN_IMAGE_UPLOAD" | "PET_VIEW" | "PET_LOOKUP_MISS" | "PET_SCAN";
+export type RateLimitAction = "LOCAL_VIEW" | "LOCAL_SUBSCRIBE" | "LOCAL_WHATSAPP_REDIRECT" | "LOCAL_VCF_DOWNLOAD" | "PUBLIC_LEAD_CAPTURE" | "PUBLIC_EVENT_TRACK" | "PASSWORD_RESET" | "LOCAL_BRAND_UPLOAD" | "CAMPAIGN_IMAGE_UPLOAD" | "PET_VIEW" | "PET_LOOKUP_MISS" | "PET_SCAN" | "PET_ACTIVATION" | "PET_SIGNUP";
 
 interface RateLimitConfig {
   limit: number;
@@ -20,7 +20,9 @@ const ACTION_CONFIGS: Record<RateLimitAction, RateLimitConfig> = {
   LOCAL_BRAND_UPLOAD: { limit: 30, windowSeconds: 600 },     // 30 imágenes por 10 minutos por usuario (logo, portada, promociones)
   PET_VIEW: { limit: 30, windowSeconds: 60 },              // fichas Pet consultadas por IP
   PET_LOOKUP_MISS: { limit: 10, windowSeconds: 600 },      // códigos Pet inexistentes o inactivos por IP (anti-enumeración)
-  PET_SCAN: { limit: 1, windowSeconds: 1800 }              // una lectura por IP y chapita cada 30 minutos
+  PET_SCAN: { limit: 1, windowSeconds: 1800 },             // una lectura por IP y chapita cada 30 minutos
+  PET_ACTIVATION: { limit: 10, windowSeconds: 600 },       // intentos de activación de chapitas por IP
+  PET_SIGNUP: { limit: 3, windowSeconds: 3600 }            // registros Pet de laboratorio por IP
 };
 
 /**

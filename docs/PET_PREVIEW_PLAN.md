@@ -526,3 +526,31 @@ Las señales son: `PET_ENABLED=1`, `EMAIL_DELIVERY=preview-outbox`, `PET_PHOTO_S
   - `deny`: todo 404.
 
   En `lab` se usó un host Neon ficticio y solo rutas que no consultan la base: **no se contactó Neon**. Las rutas Pet con datos se validarán en 9.4 B contra la base del laboratorio.
+
+## 16. Etapa 9.4 B: Preview operativo (2026-11-30)
+
+### Despliegue
+- **Equipo:** `smartnfcchiles-projects`, plan Pro activo. Crédito incluido USD 20; consumo del periodo USD 2,19 efectivo y USD 0 facturado.
+- **Proyecto:** `smartnfc-pet-lab`, preset Next.js, Node 24.x, sin Git ni integraciones.
+- **Variables:** las 15, solo en Preview y 5 de ellas *sensitive*. Sin `DIRECT_URL`.
+- **Origen:** copia limpia `git archive cd2e999`.
+- **Despliegue Preview:** `smartnfc-pet-l81qn5f5v-smartnfcchiles-projects.vercel.app`, alias `https://smartnfc-pet-lab-preview.vercel.app`. El `prebuild` validó la configuración Pet en Vercel.
+- **Incidente controlado:** el primer `vercel deploy` sin destino explícito se creó como **producción** del proyecto Pet. El build falló cerrado por falta de `NEXTAUTH_SECRET`, porque las variables son solo de Preview, y el dominio de producción no se asignó. Ese despliegue en error quedó en el proyecto; borrarlo requiere confirmación. **Usar siempre `--environment preview`.**
+- **Notas de la CLI 66.6:**
+  - `vercel link` crea un `.env.local` con un token OIDC; se eliminó de la copia;
+  - `vercel api --input` solo acepta objetos;
+  - en Git Bash hay que usar `MSYS_NO_PATHCONV=1`.
+
+### Validación
+Primero con la protección de Vercel activa, mediante el token OIDC de desarrollo:
+- 14 rutas y API comerciales con 404 y noindex; robots `Disallow: /`;
+- ficha pública NFC de las 3 mascotas; un código inexistente muestra el estado neutral;
+- páginas de activación;
+- login de las 3 cuentas ficticias;
+- panel de la tutora A (Simón y Luna) y del tutor B (Rocco), aislados;
+- Superadmin Pet y buzón; un tutor no accede;
+- subida de foto a PostgreSQL servida por la ficha, después restaurada y eliminada.
+
+Luego se **desactivó la protección solo en `smartnfc-pet-lab`**; los demás proyectos siguen protegidos. Sin sesión de Vercel, la ficha y el login responden 200 y las rutas comerciales 404.
+
+**Pendiente manual:** prueba física NFC/QR en un teléfono y una activación completa con una chapita sin activar.

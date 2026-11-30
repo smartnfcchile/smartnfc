@@ -113,27 +113,45 @@ export function provisionBlockers(s, { owner = PET_PREVIEW_OWNER_ROLE, database 
 }
 
 /** Aplica el plan en una única transacción, revalidando la identidad dentro de ella. */
+// Solo esta transacción administrativa: abrirla en Neon puede superar los 2 s por defecto de Prisma (picos medidos de
+// ~2 s con ~300 ms por ida y vuelta). Los tiempos globales de Prisma no cambian.
+export const PROVISION_TX_OPTIONS = Object.freeze({ maxWait: 15_000, timeout: 60_000 });
+
 export async function applyPlan(client, statements, expect) {
-  await client.$transaction(async (tx) => {
-    const blockers = provisionBlockers(await inspectDatabase(tx, expect), expect);
-    if (blockers.length) throw new Error(`aprovisionamiento rechazado: ${blockers.join("; ")}`);
-    for (const [i, s] of statements.entries()) {
-      try { await tx.$executeRawUnsafe(s); }
-      catch (e) { throw new Error(`sentencia ${i + 1} (${statementKind(s)}) falló: ${pgErrorSummary(e)}`); }
-    }
-  }, { timeout: 30_000 });
+  let phase = "apertura de la transacción";
+  try {
+    await client.$transaction(async (tx) => {
+      phase = "validación de identidad";
+      const blockers = provisionBlockers(await inspectDatabase(tx, expect), expect);
+      if (blockers.length) throw new Error(`aprovisionamiento rechazado: ${blockers.join("; ")}`);
+      for (const [i, s] of statements.entries()) {
+        phase = `sentencia ${i + 1} (${statementKind(s)})`;
+        try { await tx.$executeRawUnsafe(s); }
+        catch (e) { throw new Error(`sentencia ${i + 1} (${statementKind(s)}) falló: ${pgErrorSummary(e)}`); }
+      }
+      phase = "confirmación de la transacción";
+    }, { ...PROVISION_TX_OPTIONS });
+  } catch (e) {
+    if (e instanceof Error && /^(aprovisionamiento rechazado|sentencia \d+ )/.test(e.message)) throw e;
+    throw new Error(`fase ${phase}: ${pgErrorSummary(e)}`);
+  }
 }
 
 /** Tipo de sentencia sin argumentos (nunca incluye contraseñas ni el marcador). */
 export const statementKind = (sql) => sql.trim().split(/\s+/).slice(0, 3).filter(w => /^[A-Z]+$/.test(w)).join(" ") || "SQL";
 
-/** SQLSTATE y mensaje del servidor, sin verificadores SCRAM, literales ni URL. */
+/** Código (Prisma P…, SQLSTATE) y mensaje, sin verificadores SCRAM, marcadores, literales, credenciales ni URL. */
 export function pgErrorSummary(e) {
-  const meta = /** @type {any} */ (e)?.meta ?? {};
-  const code = meta.code ?? /Code: `?([0-9A-Z]{5})/.exec(String(e?.message ?? ""))?.[1] ?? "desconocido";
-  const msg = String(meta.message ?? /Message: `?([^`\n]+)/.exec(String(e?.message ?? ""))?.[1] ?? "")
-    .replace(/SCRAM-SHA-256\$[^\s'"]+/g, "<verificador>").replace(/'[^']*'/g, "'…'").replace(/postgres(ql)?:\/\/\S+/g, "<url>").slice(0, 200);
-  return `SQLSTATE ${code}${msg ? ` · ${msg}` : ""}`;
+  const err = /** @type {any} */ (e) ?? {};
+  const meta = err.meta ?? {}, text = String(err.message ?? "");
+  const sqlstate = meta.code ?? /Code: `?([0-9A-Z]{5})/.exec(text)?.[1];
+  const prisma = typeof err.code === "string" && /^P\d{4}$/.test(err.code) ? err.code : undefined;
+  const code = [prisma, sqlstate && `SQLSTATE ${sqlstate}`].filter(Boolean).join(" · ") || `${err.name ?? err.constructor?.name ?? "Error"} sin código`;
+  const rawMsg = meta.message ?? /Message: `?([^`\n]+)/.exec(text)?.[1] ?? text.split("\n").map(l => l.trim()).filter(Boolean).pop() ?? "";
+  const msg = String(rawMsg)
+    .replace(/SCRAM-SHA-256\$[^\s'"]+/g, "<verificador>").replace(/postgres(ql)?:\/\/\S+/g, "<url>")
+    .replace(/smartnfc-pet-[a-z0-9-]+/gi, "<marcador>").replace(/'[^']*'/g, "'…'").replace(/\s+/g, " ").trim().slice(0, 200);
+  return `${code}${msg ? ` · ${msg}` : ""}`;
 }
 
 const secret = () => {
@@ -189,7 +207,7 @@ export async function provisionApply({ client: db, statements, expect = {}, out,
   catch (e) {
     let st = null;
     try { st = await inspectAfter(); } catch { /* estado desconocido */ }
-    const detail = e instanceof Error && /^(aprovisionamiento rechazado|sentencia \d+)/.test(e.message) ? e.message : "error de conexión o de la transacción";
+    const detail = e instanceof Error && /^(aprovisionamiento rechazado|sentencia \d+ |fase )/.test(e.message) ? e.message : `fase desconocida: ${pgErrorSummary(e)}`;
     if (rejected(e) || (st && !st.appRoleExists && !st.marker)) {
       for (const p of written) rmSync(p, { force: true });
       return { ok: false, state: "sin cambios", failures: rejected(e) ? [detail] : ["la transacción falló y se revirtió (nada aplicado)", detail] };

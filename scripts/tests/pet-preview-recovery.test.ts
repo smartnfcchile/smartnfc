@@ -118,7 +118,7 @@ test("Etapa 9.3: marcador persistente y recuperación del aprovisionamiento", { 
       const r = await prov.provisionApply({ client: connect(s.ownerUrl), out: d, texts: s.texts(appPw, marker), expect: s.names, inspectAfter: s.inspect, statements: [...statements, "SELECT * FROM tabla_inexistente"] });
       assert.deepEqual([r.ok, r.state], [false, "sin cambios"]);
       assert.deepEqual(files(d), [], "revertida: pendientes eliminados");
-      assert.equal(r.failures[1], "sentencia 9 (SELECT FROM) falló: SQLSTATE 42P01 · relation \"tabla_inexistente\" does not exist", "diagnóstico sin datos sensibles");
+      assert.equal(r.failures[1], "sentencia 9 (SELECT FROM) falló: P2010 · SQLSTATE 42P01 · relation \"tabla_inexistente\" does not exist", "diagnóstico sin datos sensibles");
       assert.equal(prov.pgErrorSummary({ meta: { code: "42501", message: `ERROR: x 'SCRAM-SHA-256$4096:abc$def:ghi' ${"postgresql"}://${"u"}:${"p"}@h/db` } }), "SQLSTATE 42501 · ERROR: x '…' <url>");
       let st = await s.inspect();
       assert.ok(!st.appRoleExists && !st.marker);
@@ -134,6 +134,42 @@ test("Etapa 9.3: marcador persistente y recuperación del aprovisionamiento", { 
       assert.deepEqual([rec.ok, rec.action], [true, "descartado"]);
       assert.deepEqual(files(d), []);
       assert.deepEqual((await prov.recoverProvision({ out: d, inspectOwner: () => s.inspect() })).failures, ["no hay archivos pendientes"]);
+    });
+
+    await t.test("latencia: tiempos solo en esta transacción; fallos de apertura y confirmación con código y fase, sin datos sensibles", async () => {
+      assert.deepEqual(prov.PROVISION_TX_OPTIONS, { maxWait: 15_000, timeout: 60_000 });
+      const s = await scenario(), marker = newMarker(), appPw = randomBytes(24).toString("base64url");
+      const statements = prov.buildPlan({ ...s.names, marker, verifier: prov.scramVerifier(appPw) });
+      const real = connect(s.ownerUrl);
+      // Opciones efectivamente usadas y apertura lenta simulada (más que el maxWait por defecto de Prisma, 2 s).
+      let seen: unknown = null;
+      const slow = { $transaction: async (fn: never, o: never) => { seen = o; await new Promise(r => setTimeout(r, 2_300)); return real.$transaction(fn, o); } } as unknown as PrismaClient;
+      const d0 = dir("lat-ok");
+      const ok = await prov.provisionApply({ client: slow, out: d0, texts: s.texts(appPw, marker), expect: s.names, inspectAfter: s.inspect, statements });
+      assert.deepEqual([ok.ok, ok.state], [true, "confirmado"], JSON.stringify(ok.failures));
+      assert.deepEqual(seen, { maxWait: 15_000, timeout: 60_000 });
+
+      // Apertura fallida (P2028): base limpia, pendientes eliminados, código y fase informados.
+      const s2 = await scenario(), d1 = dir("lat-open");
+      const p2028 = Object.assign(new Error("Transaction API error: Unable to start a transaction in the given time."), { code: "P2028", name: "PrismaClientKnownRequestError" });
+      const openFail = { $transaction: async () => { throw p2028; } } as unknown as PrismaClient;
+      const r1 = await prov.provisionApply({ client: openFail, out: d1, texts: s2.texts(appPw, marker), expect: s2.names, inspectAfter: s2.inspect, statements: prov.buildPlan({ ...s2.names, marker, verifier: prov.scramVerifier(appPw) }) });
+      assert.deepEqual([r1.ok, r1.state, files(d1)], [false, "sin cambios", []]);
+      assert.equal(r1.failures[1], "fase apertura de la transacción: P2028 · Transaction API error: Unable to start a transaction in the given time.");
+
+      // Fallo al confirmar (la transacción real se revierte): fase de confirmación.
+      const d2 = dir("lat-commit");
+      const s3 = await scenario(), real3 = connect(s3.ownerUrl);
+      const commitFail = { $transaction: (fn: (tx: unknown) => Promise<void>, o: never) => real3.$transaction(async tx => { await fn(tx); throw Object.assign(new Error("Transaction API error: Transaction already closed: commit failed."), { code: "P2028" }); }, o) } as unknown as PrismaClient;
+      const r2 = await prov.provisionApply({ client: commitFail, out: d2, texts: s3.texts(appPw, marker), expect: s3.names, inspectAfter: s3.inspect, statements: prov.buildPlan({ ...s3.names, marker, verifier: prov.scramVerifier(appPw) }) });
+      assert.equal(r2.ok, false);
+      assert.ok(!(await s3.inspect()).appRoleExists, "confirmación fallida: base revertida");
+      assert.match(r2.failures.join(" | "), /fase confirmación de la transacción: P2028 · Transaction API error: Transaction already closed: commit failed\./);
+
+      // Redacción: nunca verificadores, marcadores, literales ni URL.
+      const leak = prov.pgErrorSummary({ code: "P2010", meta: { code: "42501", message: `ERROR: x 'algo' SCRAM-SHA-256\$4096:a\$b:c ${marker} ${"postgresql"}://${"u"}:${"p"}@h/db` } });
+      assert.equal(leak, "P2010 · SQLSTATE 42501 · ERROR: x '…' <verificador> <marcador> <url>");
+      for (const r of [r1, r2]) assert.ok(!JSON.stringify(r).includes(appPw) && !JSON.stringify(r).includes(marker));
     });
   } finally {
     for (const c of clients) await c.$disconnect().catch(() => undefined);

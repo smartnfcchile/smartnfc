@@ -1,6 +1,7 @@
 import { Prisma, type PetScanSource, type PrismaClient } from "@prisma/client";
 import { prisma } from "../prisma";
 import { getCompanyEntitlements } from "../entitlements";
+import { LAB_PET_PHOTOS } from "./panel-types";
 import { ACTIVATION_CODE_LENGTH, PUBLIC_CODE_LENGTH, hashActivationCode, normalizeCode, randomCode } from "./codes";
 
 // Capa de datos interna de SmartNFC Pet. El actor debe provenir de getCurrentUserContext()
@@ -98,6 +99,12 @@ export function setLostMode(actor: PetActor, petId: string, lost: boolean, place
   return updateOwnedPet(actor, petId, lost
     ? { isLost: true, lostSince: new Date(), lostPlace: text(place, 120, "El lugar") }
     : { isLost: false, lostSince: null, lostPlace: null }, db);
+}
+
+// Sin almacenamiento externo en V1: solo se aceptan las fotos locales permitidas.
+export function setPetPhoto(actor: PetActor, petId: string, photoUrl: string, db: Db = prisma) {
+  if (!(LAB_PET_PHOTOS as readonly string[]).includes(photoUrl)) throw new PetError("Foto no permitida.");
+  return updateOwnedPet(actor, petId, { photoUrl }, db);
 }
 
 export type ContactInput = { name: string; relation?: string; phone: string; showPublic?: boolean; allowWhatsapp?: boolean; allowCall?: boolean; consentDeclared: boolean };
@@ -270,6 +277,35 @@ export async function getPetStats(actor: PetActor, petId: string, db: Db = prism
     const since = (days: number) => new Date(Date.now() - days * 86_400_000);
     const sum = async (where: Prisma.PetScanDailyWhereInput) => (await tx.petScanDaily.aggregate({ where: { petId, companyId: actor.companyId, ...where }, _sum: { count: true } }))._sum.count ?? 0;
     return { last7Days: await sum({ day: { gte: since(7) } }), last30Days: await sum({ day: { gte: since(30) } }), total: await sum({}) };
+  });
+}
+
+// Datos del panel del tutor: mascotas propias con chapita vigente, contactos y lecturas agregadas.
+// La serie diaria cubre los últimos 7 días terminando hoy (fecha del servidor PostgreSQL).
+export async function getPanelData(actor: PetActor, db: Db = prisma) {
+  return db.$transaction(async tx => {
+    await assertTutor(tx, actor);
+    const pets = await tx.pet.findMany({
+      where: { companyId: actor.companyId, ownerUserId: actor.userId, archivedAt: null },
+      include: { contacts: { orderBy: { position: "asc" } }, tags: { where: { status: { in: ["ACTIVE", "SUSPENDED"] } }, orderBy: { activatedAt: "desc" } } },
+      orderBy: { createdAt: "asc" },
+    });
+    const ids = pets.map(p => p.id);
+    const [[{ today }], daily, totals, last] = await Promise.all([
+      tx.$queryRaw<{ today: Date }[]>`SELECT CURRENT_DATE AS today`,
+      tx.petScanDaily.findMany({ where: { companyId: actor.companyId, petId: { in: ids }, day: { gte: new Date(Date.now() - 31 * 86_400_000) } } }),
+      tx.petScanDaily.groupBy({ by: ["petId"], where: { companyId: actor.companyId, petId: { in: ids } }, _sum: { count: true } }),
+      tx.petScan.groupBy({ by: ["petId"], where: { companyId: actor.companyId, petId: { in: ids } }, _max: { createdAt: true } }),
+    ]);
+    const dayIndex = (d: Date) => Math.round((+today - +d) / 86_400_000);
+    return pets.map(p => {
+      const rows = daily.filter(r => r.petId === p.id);
+      const reads7d = Array.from({ length: 7 }, (_, i) => rows.find(r => dayIndex(r.day) === 6 - i)?.count ?? 0);
+      return { ...p, tag: p.tags[0] ?? null, stats: {
+        reads7d, last30Days: rows.filter(r => dayIndex(r.day) < 30).reduce((a, r) => a + r.count, 0),
+        total: totals.find(t => t.petId === p.id)?._sum.count ?? 0, lastScanAt: last.find(l => l.petId === p.id)?._max.createdAt ?? null,
+      } };
+    });
   });
 }
 

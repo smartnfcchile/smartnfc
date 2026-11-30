@@ -31,6 +31,7 @@ export default function Sidebar({ user, activeProducts = ["EMPRESAS"], capabilit
   const menuItems: Array<{ title: string; href: string; icon: React.ReactNode; show: boolean; soon?: boolean }> = [
     { title: "Inicio", href: "/dashboard", icon: "🏠", show: true },
     { title: "Mi Tarjeta", href: "/dashboard/mi-tarjeta", icon: "👤", show: hasEmpresas },
+    { title: "Mis mascotas", href: "/dashboard/mascotas", icon: "🐾", show: can("PET_PROFILES") },
     { title: "Métricas y Analíticas", href: "/dashboard/metrics", icon: "📊", show: can("ANALYTICS") },
     { title: "Prospectos (CRM)", href: "/dashboard/leads", icon: "💰", show: can("CRM") },
     { title: "Gestionar Integrantes", href: "/dashboard/users", icon: "👥", show: isAdmin && (can("TEAM_MANAGEMENT") || can("PROFILE")) },

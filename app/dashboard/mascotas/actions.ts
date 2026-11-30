@@ -1,0 +1,76 @@
+"use server";
+
+import { getCurrentUserContext } from "../../../lib/permissions";
+import * as repo from "../../../lib/pet/repo";
+import { loadPanel } from "../../../lib/pet/panel-view";
+import type { PanelResult, PetDraft, TagCodes } from "../../demo/pet/panel/PetPanel";
+import type { Visibility } from "../../../lib/pet/panel-types";
+
+// El actor sale siempre de la sesión revalidada contra la base; los IDs del cliente solo
+// seleccionan recursos y el repositorio comprueba tenant y propietario en cada operación.
+async function actor(): Promise<repo.PetActor> {
+  const user = await getCurrentUserContext();
+  return { userId: user.id, companyId: user.companyId };
+}
+
+async function run(op: (a: repo.PetActor) => Promise<unknown>): Promise<PanelResult> {
+  try {
+    const a = await actor();
+    await op(a);
+    return { ok: true, pets: await loadPanel(a) };
+  } catch (e) {
+    if (e instanceof repo.PetError) return { ok: false, error: e.message };
+    if (e instanceof Error && e.message === "No autorizado") return { ok: false, error: "Tu sesión expiró. Vuelve a ingresar." };
+    console.error("[pet-panel]", e);
+    return { ok: false, error: "No se pudo guardar. Intenta nuevamente." };
+  }
+}
+
+const id = (v: unknown) => {
+  if (typeof v !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(v)) throw new repo.PetError("Solicitud inválida.");
+  return v;
+};
+const bool = (v: unknown) => v === true;
+const codes = (c: TagCodes) => ({ publicCode: String(c?.publicCode ?? ""), activationCode: String(c?.activationCode ?? "") });
+const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
+const draft = (d: PetDraft) => ({
+  name: String(d?.name ?? ""), species: d?.species === undefined ? undefined : String(d.species),
+  breed: String(d?.breed ?? ""), ageLabel: String(d?.age ?? ""), traits: strings(d?.traits), approachTips: strings(d?.approach),
+});
+const newPet = (d: PetDraft & { species: string }) => ({ ...draft(d), species: String(d?.species ?? "") });
+
+export async function savePet(petId: string, data: PetDraft) {
+  return run(a => repo.updatePet(a, id(petId), draft(data)));
+}
+export async function setPhoto(petId: string, photo: string) {
+  return run(a => repo.setPetPhoto(a, id(petId), String(photo)));
+}
+export async function setVisibility(petId: string, v: Visibility) {
+  return run(a => repo.updatePet(a, id(petId), { showBreed: bool(v?.breed), showAge: bool(v?.age), showTraits: bool(v?.traits), showApproach: bool(v?.approach) }));
+}
+export async function setLost(petId: string, lost: boolean, place?: string) {
+  return run(a => repo.setLostMode(a, id(petId), bool(lost), typeof place === "string" ? place : undefined));
+}
+export async function addContact(petId: string, input: { name: string; relation: string; phone: string; consent: boolean }) {
+  return run(a => repo.addContact(a, id(petId), { name: String(input?.name ?? ""), relation: String(input?.relation ?? ""), phone: String(input?.phone ?? ""), consentDeclared: bool(input?.consent) }));
+}
+export async function setContact(contactId: string, flags: { visible: boolean; whatsapp: boolean; call: boolean }) {
+  return run(a => repo.setContactVisibility(a, id(contactId), { showPublic: bool(flags?.visible), allowWhatsapp: bool(flags?.whatsapp), allowCall: bool(flags?.call) }));
+}
+export async function revokeContact(contactId: string) {
+  return run(a => repo.revokeContactConsent(a, id(contactId)));
+}
+export async function createPet(input: PetDraft & { species: string }) {
+  return run(a => repo.createPet(a, newPet(input)));
+}
+export async function claimTag(c: TagCodes, target: { petId: string } | { newPet: PetDraft & { species: string } }) {
+  return run(a => repo.claimTag(a, "petId" in (target ?? {})
+    ? { ...codes(c), petId: id((target as { petId: string }).petId) }
+    : { ...codes(c), newPet: newPet((target as { newPet: PetDraft & { species: string } }).newPet) }));
+}
+export async function setTagStatus(tagId: string, action: "suspend" | "reactivate") {
+  return run(a => action === "suspend" ? repo.suspendTag(a, id(tagId)) : action === "reactivate" ? repo.reactivateTag(a, id(tagId)) : Promise.reject(new repo.PetError("Solicitud inválida.")));
+}
+export async function replaceTag(tagId: string, c: TagCodes) {
+  return run(a => repo.replaceTag(a, id(tagId), codes(c)));
+}

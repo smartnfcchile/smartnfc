@@ -1,12 +1,35 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Image from "next/image";
 import QRCode from "qrcode";
 import {
-  AlertTriangle, BarChart3, Camera, Check, Download, Eye, MapPin, MessageCircle, Nfc, Phone, Plus, QrCode, ShieldCheck, UserRound, X,
+  AlertTriangle, BarChart3, Camera, Check, Download, Eye, MapPin, Nfc, Plus, QrCode, ShieldCheck, UserRound, X,
 } from "lucide-react";
+import PetPublicCard from "../../../../components/pet/PetPublicCard";
+import { LAB_PET_PHOTOS } from "../../../../lib/pet/panel-types";
 import { initialPets, photoCredits, type Pet, type TagStatus, type Visibility } from "./panel-data";
+
+// Con `live`, cada operación se ejecuta en el servidor y el panel se actualiza con los datos
+// persistidos que devuelve. Sin `live` es la demostración aprobada, con estado local.
+export type PanelResult = { ok: true; pets: Pet[] } | { ok: false; error: string };
+export type PetDraft = { name: string; species?: string; breed: string; age: string; traits?: string[]; approach?: string[] };
+export type TagCodes = { publicCode: string; activationCode: string };
+export type PanelActions = {
+  savePet: (petId: string, data: PetDraft) => Promise<PanelResult>;
+  setPhoto: (petId: string, photo: string) => Promise<PanelResult>;
+  setVisibility: (petId: string, visibility: Visibility) => Promise<PanelResult>;
+  setLost: (petId: string, lost: boolean, place?: string) => Promise<PanelResult>;
+  addContact: (petId: string, input: { name: string; relation: string; phone: string; consent: boolean }) => Promise<PanelResult>;
+  setContact: (contactId: string, flags: { visible: boolean; whatsapp: boolean; call: boolean }) => Promise<PanelResult>;
+  revokeContact: (contactId: string) => Promise<PanelResult>;
+  createPet: (input: PetDraft & { species: string }) => Promise<PanelResult>;
+  claimTag: (codes: TagCodes, target: { petId: string } | { newPet: PetDraft & { species: string } }) => Promise<PanelResult>;
+  setTagStatus: (tagId: string, action: "suspend" | "reactivate") => Promise<PanelResult>;
+  replaceTag: (tagId: string, codes: TagCodes) => Promise<PanelResult>;
+};
+type Live = { actions: PanelActions; userName: string };
+type Run = (p: Promise<PanelResult>, ok: string) => Promise<boolean>;
 
 type Tab = "perfil" | "contactos" | "chapita" | "lecturas";
 const tabs: { id: Tab; label: string }[] = [
@@ -20,6 +43,7 @@ const tagLabel: Record<TagStatus, { text: string; cls: string }> = {
 const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600";
 const input = "mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-base outline-none focus:border-amber-600 focus:ring-2 focus:ring-amber-200";
 const card = "rounded-3xl bg-white p-5 shadow-sm";
+const primary = `min-h-12 rounded-2xl bg-amber-600 font-bold text-white disabled:opacity-60 ${focus}`;
 
 function PetPhoto({ pet, sizes, className = "", eager }: { pet: Pet; sizes: string; className?: string; eager?: boolean }) {
   if (!pet.photo) return <div aria-hidden className={`grid h-full w-full place-items-center bg-gradient-to-br from-amber-100 to-amber-300 text-3xl font-extrabold text-amber-900 ${className}`}>{pet.name.charAt(0)}</div>;
@@ -41,47 +65,68 @@ function Modal({ open, onClose, title, children }: { open: boolean; onClose: () 
   </dialog>;
 }
 
-function Toggle({ label, checked, onChange, hint }: { label: string; checked: boolean; onChange: (v: boolean) => void; hint?: string }) {
+function Toggle({ label, checked, onChange, hint, disabled }: { label: string; checked: boolean; onChange: (v: boolean) => void; hint?: string; disabled?: boolean }) {
   return <label className="flex min-h-11 cursor-pointer items-center justify-between gap-4 py-1">
     <span><span className="font-medium">{label}</span>{hint && <span className="block text-sm text-stone-500">{hint}</span>}</span>
-    <input type="checkbox" role="switch" checked={checked} onChange={e => onChange(e.target.checked)} className="peer sr-only" />
+    <input type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={e => onChange(e.target.checked)} className="peer sr-only" />
     <span aria-hidden className="relative h-7 w-12 shrink-0 rounded-full bg-stone-300 transition peer-checked:bg-emerald-600 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-600 after:absolute after:left-1 after:top-1 after:size-5 after:rounded-full after:bg-white after:shadow after:transition peer-checked:after:translate-x-5" />
   </label>;
 }
 
-export default function PetPanel() {
-  const [pets, setPets] = useState(initialPets);
-  const [selectedId, setSelectedId] = useState(initialPets[0].id);
+const noSubscribe = () => () => {};
+
+function CodesFields({ codes, setCodes }: { codes: TagCodes; setCodes: (c: TagCodes) => void }) {
+  return <div className="grid gap-3 sm:grid-cols-2">
+    <label className="font-medium">Código público<input className={`${input} font-mono uppercase`} value={codes.publicCode} autoComplete="off"
+      onChange={e => setCodes({ ...codes, publicCode: e.target.value })} required /></label>
+    <label className="font-medium">Código privado<input className={`${input} font-mono uppercase`} value={codes.activationCode} autoComplete="off"
+      onChange={e => setCodes({ ...codes, activationCode: e.target.value })} required /></label>
+  </div>;
+}
+
+export default function PetPanel({ initial = initialPets, live }: { initial?: Pet[]; live?: Live }) {
+  const [pets, setPets] = useState(initial);
+  const [selectedId, setSelectedId] = useState(initial[0]?.id ?? "");
   const [tab, setTab] = useState<Tab>("perfil");
   const [toast, setToast] = useState("");
+  const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<null | "lost" | "found" | "preview" | "add">(null);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 4000); return () => clearTimeout(t); }, [toast]);
-  const pet = pets.find(p => p.id === selectedId)!;
+  const pet = pets.find(p => p.id === selectedId) ?? pets[0];
   const update = (patch: Partial<Pet>) => setPets(ps => ps.map(p => p.id === pet.id ? { ...p, ...patch } : p));
-  const say = (msg: string) => setToast(`${msg} (solo en esta demostración)`);
+  const say = (msg: string) => setToast(live ? msg : `${msg} (solo en esta demostración)`);
+  const run: Run = async (p, ok) => {
+    setBusy(true);
+    try {
+      const r = await p;
+      if (!r.ok) { setToast(r.error); return false; }
+      setPets(r.pets); say(ok); return true;
+    } catch { setToast("No se pudo guardar. Intenta nuevamente."); return false; } finally { setBusy(false); }
+  };
+  const firstName = live ? live.userName.split(" ")[0] : "Camila";
 
-  return <div className="min-h-screen bg-[#f6f3ee] text-[#1c1917]">
-    <header className="sticky top-0 z-20 border-b border-black/10 bg-white/90 backdrop-blur">
+  return <div className={`bg-[#f6f3ee] text-[#1c1917] ${live ? "sm:overflow-hidden sm:rounded-3xl" : "min-h-screen"}`}>
+    <header className={`${live ? "" : "sticky top-0 z-20 "}border-b border-black/10 bg-white/90 backdrop-blur`}>
       <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-2.5">
         <div className="flex items-center gap-2 text-sm font-bold">
           <Image src="/brand/smartnfc-icon.png" alt="" width={24} height={24} className="rounded-full" />
           SmartNFC <span className="text-amber-700">Pet</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="rounded-full bg-stone-200 px-2.5 py-1 text-[11px] font-bold uppercase tracking-[.12em] text-stone-600">Demostración</span>
-          <span className="grid size-9 place-items-center rounded-full bg-amber-100 text-amber-900" title="Camila (ficticio)"><UserRound size={18} aria-label="Cuenta de demostración" /></span>
+          {!live && <span className="rounded-full bg-stone-200 px-2.5 py-1 text-[11px] font-bold uppercase tracking-[.12em] text-stone-600">Demostración</span>}
+          <span className="grid size-9 place-items-center rounded-full bg-amber-100 text-amber-900" title={live ? live.userName : "Camila (ficticio)"}><UserRound size={18} aria-label={live ? `Cuenta de ${live.userName}` : "Cuenta de demostración"} /></span>
         </div>
       </div>
     </header>
 
     <main className="mx-auto max-w-3xl px-4 pb-12 pt-5">
       <h1 className="text-3xl font-extrabold tracking-tight">Mis mascotas</h1>
-      <p className="mt-1 text-stone-600">Hola, Camila. Administra sus fichas y chapitas.</p>
+      <p className="mt-1 text-stone-600">Hola, {firstName}. Administra sus fichas y chapitas.</p>
 
       <ul className="-mx-4 mt-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2" aria-label="Listado de mascotas">
         {pets.map(p => <li key={p.id} className="snap-start">
-          <button type="button" aria-pressed={p.id === pet.id} onClick={() => { setSelectedId(p.id); setToast(""); }}
-            className={`flex w-60 items-center gap-3 rounded-3xl bg-white p-3 text-left shadow-sm ring-2 transition ${p.id === pet.id ? "ring-amber-500" : "ring-transparent"} ${focus}`}>
+          <button type="button" aria-pressed={p.id === pet?.id} onClick={() => { setSelectedId(p.id); setToast(""); }}
+            className={`flex w-60 items-center gap-3 rounded-3xl bg-white p-3 text-left shadow-sm ring-2 transition ${p.id === pet?.id ? "ring-amber-500" : "ring-transparent"} ${focus}`}>
             <span className="relative size-16 shrink-0 overflow-hidden rounded-2xl"><PetPhoto pet={{ ...p, photoAlt: "" }} sizes="64px" eager /></span>
             <span className="min-w-0">
               <span className="flex items-center gap-1.5 font-bold">{p.name}{p.lost && <span className="rounded-full bg-red-600 px-1.5 text-[10px] font-extrabold uppercase text-white">Extraviado</span>}</span>
@@ -98,6 +143,10 @@ export default function PetPanel() {
         </li>
       </ul>
 
+      {!pet ? <section className={`${card} mt-4 text-center`}>
+        <p className="font-bold">Aún no tienes mascotas.</p>
+        <p className="mt-1 text-stone-600">Activa la chapita de tu mascota para crear su ficha.</p>
+      </section> : <>
       <section className={`mt-4 overflow-hidden rounded-3xl shadow-sm ${pet.lost ? "bg-red-600 text-white" : "bg-white"}`}>
         <div className="flex items-center gap-4 p-5">
           <span className="relative size-20 shrink-0 overflow-hidden rounded-2xl"><PetPhoto pet={pet} sizes="80px" eager /></span>
@@ -113,9 +162,9 @@ export default function PetPanel() {
           </p>
           <div className="grid grid-cols-2 gap-2 sm:flex">
             <button type="button" onClick={() => setDialog("preview")}
-              className={`flex min-h-11 items-center justify-center gap-2 rounded-2xl px-4 font-bold ${pet.lost ? "bg-white/15" : "bg-stone-100"} ${focus}`}><Eye size={18} aria-hidden /> Ver ficha</button>
+              className={`flex min-h-11 items-center justify-center gap-2 rounded-2xl px-4 font-bold sm:whitespace-nowrap ${pet.lost ? "bg-white/15" : "bg-stone-100"} ${focus}`}><Eye size={18} aria-hidden /> Ver ficha</button>
             <button type="button" onClick={() => setDialog(pet.lost ? "found" : "lost")}
-              className={`flex min-h-11 items-center justify-center gap-2 rounded-2xl px-4 font-bold ${pet.lost ? "bg-white text-red-700" : "bg-red-600 text-white"} ${focus}`}>
+              className={`flex min-h-11 items-center justify-center gap-2 rounded-2xl px-4 font-bold sm:whitespace-nowrap ${pet.lost ? "bg-white text-red-700" : "bg-red-600 text-white"} ${focus}`}>
               {pet.lost ? <><Check size={18} aria-hidden /> Ya apareció</> : <><AlertTriangle size={18} aria-hidden /> Reportar extravío</>}
             </button>
           </div>
@@ -128,11 +177,12 @@ export default function PetPanel() {
       </div>
 
       <div id="tab-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="mt-4 space-y-4">
-        {tab === "perfil" && <ProfileTab key={pet.id} pet={pet} onSave={patch => { update(patch); say("Perfil guardado"); }} />}
-        {tab === "contactos" && <ContactsTab pet={pet} update={update} />}
-        {tab === "chapita" && <TagTab pet={pet} update={update} say={say} />}
-        {tab === "lecturas" && <StatsTab pet={pet} />}
+        {tab === "perfil" && <ProfileTab key={pet.id} pet={pet} live={live} run={run} busy={busy} onSave={patch => { update(patch); say("Perfil guardado"); }} />}
+        {tab === "contactos" && <ContactsTab key={pet.id} pet={pet} update={update} live={live} run={run} busy={busy} />}
+        {tab === "chapita" && <TagTab key={pet.id} pet={pet} update={update} say={say} live={live} run={run} busy={busy} />}
+        {tab === "lecturas" && <StatsTab pet={pet} live={!!live} />}
       </div>
+      </>}
 
       <p role="status" aria-live="polite" className={`fixed inset-x-4 bottom-4 z-30 mx-auto max-w-md rounded-2xl bg-[#1c1917] p-4 text-sm text-white shadow-xl transition ${toast ? "opacity-100" : "pointer-events-none opacity-0"}`}>
         {toast}{toast && <button type="button" onClick={() => setToast("")} className="ml-2 min-h-9 px-1 font-semibold underline">Cerrar</button>}
@@ -140,32 +190,58 @@ export default function PetPanel() {
 
       <footer className="mt-10 text-center text-xs text-stone-500">
         <p className="text-sm font-bold text-stone-700">SmartNFC Pet</p>
-        <p className="mt-1">Panel de demostración con datos ficticios. Nada se guarda ni se envía.</p>
+        <p className="mt-1">{live ? "Los cambios se guardan en tu cuenta. Las fotos son imágenes de prueba locales." : "Panel de demostración con datos ficticios. Nada se guarda ni se envía."}</p>
         <p className="mt-1">{photoCredits}</p>
       </footer>
     </main>
 
-    <LostDialog open={dialog === "lost"} pet={pet} onClose={() => setDialog(null)}
-      onConfirm={(place) => { update({ lost: true, lostPlace: place, lostSince: "Hoy" }); setDialog(null); say(`Modo extraviado activado para ${pet.name}`); }} />
+    {pet && <>
+    <LostDialog open={dialog === "lost"} pet={pet} busy={busy} live={!!live} onClose={() => setDialog(null)}
+      onConfirm={async place => {
+        if (live) { if (await run(live.actions.setLost(pet.id, true, place), `Modo extraviado activado para ${pet.name}`)) setDialog(null); return; }
+        update({ lost: true, lostPlace: place, lostSince: new Intl.DateTimeFormat("es-CL", { day: "numeric", month: "long" }).format(new Date()) }); setDialog(null); say(`Modo extraviado activado para ${pet.name}`);
+      }} />
     <Modal open={dialog === "found"} onClose={() => setDialog(null)} title={`¿${pet.name} ya está en casa?`}>
       <p className="text-stone-700">La ficha pública volverá al modo normal y se ocultará la alerta de extravío.</p>
       <div className="mt-5 grid grid-cols-2 gap-2">
         <button type="button" onClick={() => setDialog(null)} className={`min-h-12 rounded-2xl bg-white font-bold ${focus}`}>Cancelar</button>
-        <button type="button" onClick={() => { update({ lost: false }); setDialog(null); say(`${pet.name} volvió a modo normal`); }}
-          className={`min-h-12 rounded-2xl bg-emerald-700 font-bold text-white ${focus}`}>Sí, desactivar</button>
+        <button type="button" disabled={busy} onClick={async () => {
+          if (live) { if (await run(live.actions.setLost(pet.id, false), `${pet.name} volvió a modo normal`)) setDialog(null); return; }
+          update({ lost: false }); setDialog(null); say(`${pet.name} volvió a modo normal`);
+        }} className={`min-h-12 rounded-2xl bg-emerald-700 font-bold text-white disabled:opacity-60 ${focus}`}>Sí, desactivar</button>
       </div>
     </Modal>
     <Modal open={dialog === "preview"} onClose={() => setDialog(null)} title="Vista previa de la ficha pública"><PublicPreview pet={pet} /></Modal>
-    <AddDialog open={dialog === "add"} onClose={() => setDialog(null)}
-      onAdd={p => { setPets(ps => [...ps, p]); setSelectedId(p.id); setTab("perfil"); setDialog(null); say(`${p.name} agregado`); }} />
+    </>}
+    <AddDialog open={dialog === "add"} live={live} busy={busy} onClose={() => setDialog(null)}
+      onAdd={async (draft, codes) => {
+        if (live) {
+          const before = new Set(pets.map(p => p.id));
+          setBusy(true);
+          try {
+            const r = await (codes ? live.actions.claimTag(codes, { newPet: draft }) : live.actions.createPet(draft));
+            if (!r.ok) { setToast(r.error); return; }
+            setPets(r.pets); setSelectedId(r.pets.find(p => !before.has(p.id))?.id ?? selectedId); setTab("perfil"); setDialog(null); say(`${draft.name} agregado`);
+          } catch { setToast("No se pudo guardar. Intenta nuevamente."); } finally { setBusy(false); }
+          return;
+        }
+        const id = `pet-${Date.now()}`;
+        const p: Pet = { id, name: draft.name, species: draft.species, breed: draft.breed || "Mestizo", age: draft.age || "Sin indicar", photo: null, photoAlt: "",
+          traits: [], approach: [], lost: false, lostPlace: "", lostSince: "",
+          tag: { status: "sin-vincular", code: `PET-${id.slice(-4).toUpperCase()}`, lastRead: "Sin lecturas" },
+          contacts: [{ id: "c1", name: "Camila (ficticio)", relation: "Tutora", phone: "+56 9 0000 0000", whatsapp: true, call: true, visible: true }],
+          visibility: { breed: true, age: true, traits: true, approach: true }, reads7d: [0, 0, 0, 0, 0, 0, 0], reads30d: 0, readsTotal: 0 };
+        setPets(ps => [...ps, p]); setSelectedId(p.id); setTab("perfil"); setDialog(null); say(`${p.name} agregado`);
+      }} />
   </div>;
 }
 
-function ProfileTab({ pet, onSave }: { pet: Pet; onSave: (patch: Partial<Pet>) => void }) {
+function ProfileTab({ pet, onSave, live, run, busy }: { pet: Pet; onSave: (patch: Partial<Pet>) => void; live?: Live; run: Run; busy: boolean }) {
   const [draft, setDraft] = useState({ name: pet.name, breed: pet.breed, age: pet.age, traits: pet.traits.join(", "), approach: pet.approach.join("\n") });
   const [pendingPhoto, setPendingPhoto] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const set = (k: keyof typeof draft) => (e: { target: { value: string } }) => setDraft(d => ({ ...d, [k]: e.target.value }));
-  const discardPhoto = () => { if (pendingPhoto) URL.revokeObjectURL(pendingPhoto); setPendingPhoto(null); };
+  const discardPhoto = () => { if (pendingPhoto?.startsWith("blob:")) URL.revokeObjectURL(pendingPhoto); setPendingPhoto(null); };
 
   return <>
     <section className={card}>
@@ -176,21 +252,36 @@ function ProfileTab({ pet, onSave }: { pet: Pet; onSave: (patch: Partial<Pet>) =
         </span>
         {pendingPhoto ? <div className="grid gap-2">
           <p className="text-sm text-stone-600">Vista previa de la nueva foto.</p>
-          <button type="button" onClick={() => { onSave({ photo: pendingPhoto, photoAlt: `Foto de ${pet.name}` }); setPendingPhoto(null); }}
-            className={`min-h-11 rounded-2xl bg-[#1c1917] px-4 font-bold text-white ${focus}`}>Usar esta foto</button>
+          <button type="button" disabled={busy} onClick={async () => {
+            if (live) { if (await run(live.actions.setPhoto(pet.id, pendingPhoto), "Foto actualizada")) { setPendingPhoto(null); setPicking(false); } return; }
+            onSave({ photo: pendingPhoto, photoAlt: `Foto de ${pet.name}` }); setPendingPhoto(null);
+          }} className={`min-h-11 rounded-2xl bg-[#1c1917] px-4 font-bold text-white disabled:opacity-60 ${focus}`}>Usar esta foto</button>
           <button type="button" onClick={discardPhoto} className={`min-h-11 rounded-2xl bg-stone-100 px-4 font-bold ${focus}`}>Descartar</button>
-        </div> : <label className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-2xl bg-stone-100 px-4 font-bold has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-blue-600`}>
+        </div> : live ? <button type="button" aria-expanded={picking} onClick={() => setPicking(v => !v)} className={`flex min-h-11 items-center gap-2 rounded-2xl bg-stone-100 px-4 font-bold ${focus}`}>
+          <Camera size={18} aria-hidden /> Cambiar foto
+        </button> : <label className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-2xl bg-stone-100 px-4 font-bold has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-blue-600`}>
           <Camera size={18} aria-hidden /> Cambiar foto
           <input type="file" accept="image/*" className="sr-only" onChange={e => { const f = e.target.files?.[0]; if (f) setPendingPhoto(URL.createObjectURL(f)); e.target.value = ""; }} />
         </label>}
       </div>
-      <p className="mt-3 text-xs text-stone-500">La imagen solo se muestra en tu navegador; no se sube a ningún servidor.</p>
+      {live && picking && !pendingPhoto && <div className="mt-4">
+        <p className="text-sm font-medium">Fotos de prueba disponibles</p>
+        <div className="mt-2 flex gap-2">
+          {LAB_PET_PHOTOS.map(src => <button key={src} type="button" onClick={() => setPendingPhoto(src)} aria-label={`Elegir foto de prueba ${src.split("/").pop()}`}
+            className={`relative size-16 overflow-hidden rounded-2xl ring-2 ${src === pet.photo ? "ring-amber-500" : "ring-transparent"} ${focus}`}>
+            <Image src={src} alt="" fill sizes="64px" className="object-cover" />
+          </button>)}
+        </div>
+      </div>}
+      <p className="mt-3 text-xs text-stone-500">{live ? "En el laboratorio solo se usan fotos de prueba locales; no se suben imágenes." : "La imagen solo se muestra en tu navegador; no se sube a ningún servidor."}</p>
     </section>
 
     <form className={`${card} grid gap-4`} onSubmit={e => {
       e.preventDefault();
-      onSave({ name: draft.name.trim() || pet.name, breed: draft.breed.trim(), age: draft.age.trim(),
-        traits: draft.traits.split(",").map(s => s.trim()).filter(Boolean), approach: draft.approach.split("\n").map(s => s.trim()).filter(Boolean) });
+      const data = { name: draft.name.trim() || pet.name, breed: draft.breed.trim(), age: draft.age.trim(),
+        traits: draft.traits.split(",").map(s => s.trim()).filter(Boolean), approach: draft.approach.split("\n").map(s => s.trim()).filter(Boolean) };
+      if (live) { void run(live.actions.savePet(pet.id, data), "Perfil guardado"); return; }
+      onSave(data);
     }}>
       <h3 className="text-lg font-bold">Datos de {pet.name}</h3>
       <label className="font-medium">Nombre<input className={input} value={draft.name} onChange={set("name")} required /></label>
@@ -202,88 +293,142 @@ function ProfileTab({ pet, onSave }: { pet: Pet; onSave: (patch: Partial<Pet>) =
         <input className={input} value={draft.traits} onChange={set("traits")} /></label>
       <label className="font-medium">Cómo acercarse con seguridad<span className="block text-sm font-normal text-stone-500">Una recomendación por línea</span>
         <textarea className={`${input} min-h-28`} value={draft.approach} onChange={set("approach")} /></label>
-      <button type="submit" className={`min-h-12 rounded-2xl bg-amber-600 font-bold text-white ${focus}`}>Guardar cambios</button>
+      <button type="submit" disabled={busy} className={primary}>Guardar cambios</button>
     </form>
   </>;
 }
 
-function ContactsTab({ pet, update }: { pet: Pet; update: (patch: Partial<Pet>) => void }) {
-  const setContact = (id: string, patch: Partial<Pet["contacts"][number]>) => update({ contacts: pet.contacts.map(c => c.id === id ? { ...c, ...patch } : c) });
-  const setVis = (k: keyof Visibility) => (v: boolean) => update({ visibility: { ...pet.visibility, [k]: v } });
+function ContactsTab({ pet, update, live, run, busy }: { pet: Pet; update: (patch: Partial<Pet>) => void; live?: Live; run: Run; busy: boolean }) {
+  const [form, setForm] = useState({ name: "", relation: "", phone: "", consent: false });
+  const setContact = (id: string, patch: Partial<Pet["contacts"][number]>) => {
+    if (live) {
+      const c = { ...pet.contacts.find(x => x.id === id)!, ...patch };
+      void run(live.actions.setContact(id, { visible: c.visible, whatsapp: c.whatsapp, call: c.call }), "Contacto actualizado");
+      return;
+    }
+    update({ contacts: pet.contacts.map(c => c.id === id ? { ...c, ...patch } : c) });
+  };
+  const setVis = (k: keyof Visibility) => (v: boolean) => {
+    const visibility = { ...pet.visibility, [k]: v };
+    if (live) { void run(live.actions.setVisibility(pet.id, visibility), "Visibilidad actualizada"); return; }
+    update({ visibility });
+  };
   return <>
     {pet.contacts.map(c => <section key={c.id} className={card}>
       <div className="flex items-start justify-between gap-3">
         <div><h3 className="font-bold">{c.name}</h3><p className="text-sm text-stone-600">{c.relation} · {c.phone}</p></div>
-        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${c.visible ? "bg-emerald-50 text-emerald-800" : "bg-stone-100 text-stone-600"}`}>{c.visible ? "Público" : "Oculto"}</span>
+        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${c.revoked ? "bg-red-50 text-red-800" : c.visible ? "bg-emerald-50 text-emerald-800" : "bg-stone-100 text-stone-600"}`}>{c.revoked ? "Consentimiento revocado" : c.visible ? "Público" : "Oculto"}</span>
       </div>
-      <div className="mt-3 divide-y divide-stone-100">
-        <Toggle label="Mostrar en la ficha pública" checked={c.visible} onChange={v => setContact(c.id, { visible: v })} />
-        <Toggle label="Botón de WhatsApp" checked={c.whatsapp} onChange={v => setContact(c.id, { whatsapp: v })} />
-        <Toggle label="Botón de llamada" checked={c.call} onChange={v => setContact(c.id, { call: v })} />
-      </div>
+      {!c.revoked && <div className="mt-3 divide-y divide-stone-100">
+        <Toggle label="Mostrar en la ficha pública" checked={c.visible} disabled={busy} onChange={v => setContact(c.id, { visible: v })} />
+        <Toggle label="Botón de WhatsApp" checked={c.whatsapp} disabled={busy} onChange={v => setContact(c.id, { whatsapp: v })} />
+        <Toggle label="Botón de llamada" checked={c.call} disabled={busy} onChange={v => setContact(c.id, { call: v })} />
+      </div>}
+      {live && !c.revoked && <button type="button" disabled={busy} onClick={() => void run(live.actions.revokeContact(c.id), "Consentimiento revocado")}
+        className={`mt-3 min-h-11 rounded-2xl px-1 text-sm font-semibold text-red-700 underline disabled:opacity-60 ${focus}`}>Revocar consentimiento</button>}
     </section>)}
+    {live && <form className={`${card} grid gap-3`} onSubmit={async e => {
+      e.preventDefault();
+      if (await run(live.actions.addContact(pet.id, form), "Contacto agregado")) setForm({ name: "", relation: "", phone: "", consent: false });
+    }}>
+      <h3 className="text-lg font-bold">Agregar contacto</h3>
+      <div className="grid grid-cols-2 gap-3">
+        <label className="font-medium">Nombre<input className={input} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} required /></label>
+        <label className="font-medium">Relación<input className={input} value={form.relation} onChange={e => setForm({ ...form, relation: e.target.value })} placeholder="Ej.: Familiar" /></label>
+      </div>
+      <label className="font-medium">Teléfono<input className={input} type="tel" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="+56 9 0000 0000" required /></label>
+      <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-1 size-5 accent-amber-600" checked={form.consent} onChange={e => setForm({ ...form, consent: e.target.checked })} required />
+        <span>Declaro que esta persona aceptó ser contacto de {pet.name}. Podrá revocarse en cualquier momento.</span></label>
+      <p className="text-xs text-stone-500">El contacto queda oculto hasta que actives su visibilidad.</p>
+      <button type="submit" disabled={busy} className={primary}>Agregar contacto</button>
+    </form>}
     <section className={card}>
       <h3 className="text-lg font-bold">Visibilidad pública</h3>
       <p className="text-sm text-stone-600">Elige qué ve quien escanea la chapita.</p>
       <div className="mt-2 divide-y divide-stone-100">
-        <Toggle label="Raza" checked={pet.visibility.breed} onChange={setVis("breed")} />
-        <Toggle label="Edad" checked={pet.visibility.age} onChange={setVis("age")} />
-        <Toggle label="Características" checked={pet.visibility.traits} onChange={setVis("traits")} />
-        <Toggle label="Recomendaciones para acercarse" checked={pet.visibility.approach} onChange={setVis("approach")} />
+        <Toggle label="Raza" checked={pet.visibility.breed} disabled={busy} onChange={setVis("breed")} />
+        <Toggle label="Edad" checked={pet.visibility.age} disabled={busy} onChange={setVis("age")} />
+        <Toggle label="Características" checked={pet.visibility.traits} disabled={busy} onChange={setVis("traits")} />
+        <Toggle label="Recomendaciones para acercarse" checked={pet.visibility.approach} disabled={busy} onChange={setVis("approach")} />
       </div>
     </section>
   </>;
 }
 
-function TagTab({ pet, update, say }: { pet: Pet; update: (patch: Partial<Pet>) => void; say: (m: string) => void }) {
+function TagTab({ pet, update, say, live, run, busy }: { pet: Pet; update: (patch: Partial<Pet>) => void; say: (m: string) => void; live?: Live; run: Run; busy: boolean }) {
   const [qr, setQr] = useState("");
-  const url = `http://localhost:3100/demo/pet?mascota=${pet.tag.code}`;
-  useEffect(() => { QRCode.toDataURL(url, { width: 512, margin: 1, color: { dark: "#1c1917", light: "#ffffff" } }).then(setQr); }, [url]);
+  const [codes, setCodes] = useState<TagCodes>({ publicCode: "", activationCode: "" });
+  const [replacing, setReplacing] = useState(false);
+  const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => "");
+  const url = live ? (pet.tag.code && origin ? `${origin}/pet/${pet.tag.code}` : "") : `http://localhost:3100/demo/pet?mascota=${pet.tag.code}`;
+  useEffect(() => { if (url) QRCode.toDataURL(url, { width: 512, margin: 1, color: { dark: "#1c1917", light: "#ffffff" } }).then(setQr); }, [url]);
   const status = pet.tag.status;
+  const tagId = pet.tag.id;
+  const codesDone = async (p: Promise<PanelResult>, ok: string) => { if (await run(p, ok)) { setCodes({ publicCode: "", activationCode: "" }); setReplacing(false); } };
   return <>
     <section className={card}>
       <h3 className="flex items-center gap-2 text-lg font-bold"><Nfc size={20} aria-hidden className="text-amber-600" /> Chapita NFC</h3>
       <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
         <div className="rounded-2xl bg-stone-50 p-3"><dt className="text-stone-500">Estado</dt><dd className="mt-0.5 font-bold">{tagLabel[status].text}</dd></div>
-        <div className="rounded-2xl bg-stone-50 p-3"><dt className="text-stone-500">Código</dt><dd className="mt-0.5 font-mono font-bold">{pet.tag.code}</dd></div>
+        <div className="rounded-2xl bg-stone-50 p-3"><dt className="text-stone-500">Código</dt><dd className="mt-0.5 font-mono font-bold">{pet.tag.code || "—"}</dd></div>
         <div className="col-span-2 rounded-2xl bg-stone-50 p-3"><dt className="text-stone-500">Última lectura</dt><dd className="mt-0.5 font-bold">{pet.tag.lastRead}</dd></div>
       </dl>
-      <div className="mt-4">
+      {live ? <div className="mt-4 grid gap-3">
+        {status === "sin-vincular" && <form className="grid gap-3" onSubmit={e => { e.preventDefault(); void codesDone(live.actions.claimTag(codes, { petId: pet.id }), "Chapita vinculada"); }}>
+          <p className="text-sm text-stone-600">Ingresa los códigos impresos en el empaque de la chapita.</p>
+          <CodesFields codes={codes} setCodes={setCodes} />
+          <button type="submit" disabled={busy} className={primary}>Vincular chapita</button>
+        </form>}
+        {status === "activa" && tagId && <button type="button" disabled={busy} onClick={() => void run(live.actions.setTagStatus(tagId, "suspend"), "Chapita pausada")}
+          className={`min-h-12 w-full rounded-2xl bg-stone-100 font-bold disabled:opacity-60 ${focus}`}>Pausar chapita</button>}
+        {status === "pausada" && tagId && <button type="button" disabled={busy} onClick={() => void run(live.actions.setTagStatus(tagId, "reactivate"), "Chapita reactivada")}
+          className={`min-h-12 w-full rounded-2xl bg-emerald-700 font-bold text-white disabled:opacity-60 ${focus}`}>Reactivar chapita</button>}
+        {status !== "sin-vincular" && tagId && (replacing
+          ? <form className="grid gap-3 rounded-2xl bg-stone-50 p-4" onSubmit={e => { e.preventDefault(); void codesDone(live.actions.replaceTag(tagId, codes), "Chapita repuesta"); }}>
+              <p className="text-sm text-stone-600">La chapita actual dejará de funcionar y la nueva quedará asociada a {pet.name}.</p>
+              <CodesFields codes={codes} setCodes={setCodes} />
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => setReplacing(false)} className={`min-h-12 rounded-2xl bg-white font-bold ${focus}`}>Cancelar</button>
+                <button type="submit" disabled={busy} className={primary}>Reponer</button>
+              </div>
+            </form>
+          : <button type="button" onClick={() => setReplacing(true)} className={`min-h-11 rounded-2xl px-1 text-sm font-semibold underline ${focus}`}>Reponer chapita perdida o dañada</button>)}
+      </div> : <div className="mt-4">
         {status === "sin-vincular" && <button type="button" onClick={() => { update({ tag: { ...pet.tag, status: "activa" } }); say("Chapita vinculada"); }}
           className={`min-h-12 w-full rounded-2xl bg-amber-600 font-bold text-white ${focus}`}>Vincular chapita (simulado)</button>}
         {status === "activa" && <button type="button" onClick={() => { update({ tag: { ...pet.tag, status: "pausada" } }); say("Chapita pausada"); }}
           className={`min-h-12 w-full rounded-2xl bg-stone-100 font-bold ${focus}`}>Pausar chapita</button>}
         {status === "pausada" && <button type="button" onClick={() => { update({ tag: { ...pet.tag, status: "activa" } }); say("Chapita reactivada"); }}
           className={`min-h-12 w-full rounded-2xl bg-emerald-700 font-bold text-white ${focus}`}>Reactivar chapita</button>}
-      </div>
+      </div>}
     </section>
-    <section className={card}>
-      <h3 className="flex items-center gap-2 text-lg font-bold"><QrCode size={20} aria-hidden className="text-amber-600" /> QR de demostración</h3>
+    {url ? <section className={card}>
+      <h3 className="flex items-center gap-2 text-lg font-bold"><QrCode size={20} aria-hidden className="text-amber-600" /> {live ? "QR de la chapita" : "QR de demostración"}</h3>
       <div className="mt-3 flex flex-col items-center gap-3 sm:flex-row sm:items-start">
         <div className="size-48 shrink-0 rounded-2xl bg-white p-2 ring-1 ring-stone-200">
           {qr && /* eslint-disable-next-line @next/next/no-img-element -- data URL generado localmente */
-            <img src={qr} alt={`Código QR de demostración para la ficha de ${pet.name}`} className="size-full" />}
+            <img src={qr} alt={`Código QR ${live ? "" : "de demostración "}para la ficha de ${pet.name}`} className="size-full" />}
         </div>
         <div className="text-sm text-stone-600">
-          <p>Respaldo para teléfonos sin NFC. Este QR apunta a la ficha local de demostración y no es válido para imprimir.</p>
+          <p>{live ? "Respaldo para teléfonos sin NFC. La ficha pública real se habilitará en la próxima etapa; por ahora es una vista previa." : "Respaldo para teléfonos sin NFC. Este QR apunta a la ficha local de demostración y no es válido para imprimir."}</p>
           <p className="mt-2 break-all font-mono text-xs text-stone-500">{url}</p>
-          <a href={qr || undefined} download={`qr-demo-${pet.name.normalize("NFD").replace(/[^a-zA-Z0-9]/g, "").toLowerCase()}.png`} aria-disabled={!qr}
+          <a href={qr || undefined} download={`qr-${live ? "" : "demo-"}${pet.name.normalize("NFD").replace(/[^a-zA-Z0-9]/g, "").toLowerCase()}.png`} aria-disabled={!qr}
             className={`mt-3 inline-flex min-h-11 items-center gap-2 rounded-2xl bg-[#1c1917] px-4 font-bold text-white ${focus}`}><Download size={18} aria-hidden /> Descargar PNG</a>
         </div>
       </div>
-    </section>
+    </section> : <section className={card}><p className="text-sm text-stone-600">Vincula una chapita para generar su QR de respaldo.</p></section>}
   </>;
 }
 
-function StatsTab({ pet }: { pet: Pet }) {
+function StatsTab({ pet, live }: { pet: Pet; live: boolean }) {
   const max = Math.max(1, ...pet.reads7d);
-  const days = ["L", "M", "M", "J", "V", "S", "D"];
+  const days = live ? lastSevenDayLabels() : ["L", "M", "M", "J", "V", "S", "D"];
   const week = pet.reads7d.reduce((a, b) => a + b, 0);
   return <section className={card}>
     <h3 className="flex items-center gap-2 text-lg font-bold"><BarChart3 size={20} aria-hidden className="text-amber-600" /> Lecturas de la chapita</h3>
-    <p className="text-sm text-stone-600">Datos ficticios de ejemplo.</p>
+    <p className="text-sm text-stone-600">{live ? "Lecturas registradas por la chapita, sin datos personales de quien la escanea." : "Datos ficticios de ejemplo."}</p>
     <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-      {[["Últimos 7 días", week], ["Últimos 30 días", pet.reads30d], ["Por NFC", `${pet.nfcShare}%`]].map(([l, v]) =>
+      {[["Últimos 7 días", week], ["Últimos 30 días", pet.reads30d], ["Lecturas totales", pet.readsTotal]].map(([l, v]) =>
         <div key={l} className="rounded-2xl bg-stone-50 p-3"><p className="text-2xl font-extrabold">{v}</p><p className="text-xs text-stone-500">{l}</p></div>)}
     </div>
     <figure className="mt-5">
@@ -296,38 +441,40 @@ function StatsTab({ pet }: { pet: Pet }) {
         </div>)}
       </div>
     </figure>
-    <p className="mt-4 flex items-center gap-2 text-sm text-stone-700"><MapPin size={16} aria-hidden /> Última lectura: {pet.tag.lastRead}{week > 0 && " · Providencia (aprox., ficticio)"}</p>
+    <p className="mt-4 flex items-center gap-2 text-sm text-stone-700"><MapPin size={16} aria-hidden /> Última lectura: {pet.tag.lastRead}{!live && week > 0 && " · Providencia (aprox., ficticio)"}</p>
   </section>;
 }
+// Iniciales de los últimos 7 días terminando hoy (la serie del servidor sigue ese orden).
+function lastSevenDayLabels() {
+  return Array.from({ length: 7 }, (_, i) => "DLMMJVS"[new Date(Date.now() - (6 - i) * 86_400_000).getDay()]);
+}
 
-function LostDialog({ open, pet, onClose, onConfirm }: { open: boolean; pet: Pet; onClose: () => void; onConfirm: (place: string) => void }) {
+function LostDialog({ open, pet, busy, live, onClose, onConfirm }: { open: boolean; pet: Pet; busy: boolean; live: boolean; onClose: () => void; onConfirm: (place: string) => void | Promise<void> }) {
   const [place, setPlace] = useState("");
   return <Modal open={open} onClose={onClose} title={`¿Reportar a ${pet.name} como extraviado?`}>
-    <form onSubmit={e => { e.preventDefault(); onConfirm(place.trim() || "Ubicación no indicada"); setPlace(""); }}>
+    <form onSubmit={async e => { e.preventDefault(); await onConfirm(place.trim() || "Ubicación no indicada"); setPlace(""); }}>
       <p className="text-stone-700">Su ficha pública mostrará una alerta destacada y priorizará el botón «Avisar que lo encontré».</p>
       <label className="mt-4 block font-medium">Último lugar donde lo viste
         <input className={input} value={place} onChange={e => setPlace(e.target.value)} placeholder="Ej.: Plaza ficticia, Ñuñoa" /></label>
-      <p className="mt-2 text-xs text-stone-500">En esta demostración no se envían alertas ni notificaciones.</p>
+      <p className="mt-2 text-xs text-stone-500">{live ? "No se envían alertas ni notificaciones automáticas." : "En esta demostración no se envían alertas ni notificaciones."}</p>
       <div className="mt-5 grid grid-cols-2 gap-2">
         <button type="button" onClick={onClose} className={`min-h-12 rounded-2xl bg-white font-bold ${focus}`}>Cancelar</button>
-        <button type="submit" className={`min-h-12 rounded-2xl bg-red-600 font-bold text-white ${focus}`}>Activar alerta</button>
+        <button type="submit" disabled={busy} className={`min-h-12 rounded-2xl bg-red-600 font-bold text-white disabled:opacity-60 ${focus}`}>Activar alerta</button>
       </div>
     </form>
   </Modal>;
 }
 
-function AddDialog({ open, onClose, onAdd }: { open: boolean; onClose: () => void; onAdd: (p: Pet) => void }) {
-  const [f, setF] = useState({ name: "", species: "Perro", breed: "", age: "" });
+function AddDialog({ open, live, busy, onClose, onAdd }: { open: boolean; live?: Live; busy: boolean; onClose: () => void; onAdd: (p: PetDraft & { species: string }, codes?: TagCodes) => void | Promise<void> }) {
+  const empty = { name: "", species: "Perro", breed: "", age: "" };
+  const [f, setF] = useState(empty);
+  const [codes, setCodes] = useState<TagCodes>({ publicCode: "", activationCode: "" });
   return <Modal open={open} onClose={onClose} title="Agregar mascota">
-    <form className="grid gap-3" onSubmit={e => {
+    <form className="grid gap-3" onSubmit={async e => {
       e.preventDefault();
-      const id = `pet-${Date.now()}`;
-      onAdd({ id, name: f.name.trim(), species: f.species, breed: f.breed.trim() || "Mestizo", age: f.age.trim() || "Sin indicar", photo: null, photoAlt: "",
-        traits: [], approach: [], lost: false, lostPlace: "", lostSince: "",
-        tag: { status: "sin-vincular", code: `PET-${id.slice(-4).toUpperCase()}`, lastRead: "Sin lecturas" },
-        contacts: [{ id: "c1", name: "Camila (ficticio)", relation: "Tutora", phone: "+56 9 0000 0000", whatsapp: true, call: true, visible: true }],
-        visibility: { breed: true, age: true, traits: true, approach: true }, reads7d: [0, 0, 0, 0, 0, 0, 0], reads30d: 0, nfcShare: 0 });
-      setF({ name: "", species: "Perro", breed: "", age: "" });
+      const withCodes = live && codes.publicCode.trim() && codes.activationCode.trim();
+      await onAdd({ name: f.name.trim(), species: f.species, breed: f.breed.trim(), age: f.age.trim() }, withCodes ? codes : undefined);
+      setF(empty); setCodes({ publicCode: "", activationCode: "" });
     }}>
       <label className="font-medium">Nombre<input className={input} value={f.name} onChange={e => setF({ ...f, name: e.target.value })} required /></label>
       <label className="font-medium">Especie
@@ -338,39 +485,27 @@ function AddDialog({ open, onClose, onAdd }: { open: boolean; onClose: () => voi
         <label className="font-medium">Raza<input className={input} value={f.breed} onChange={e => setF({ ...f, breed: e.target.value })} /></label>
         <label className="font-medium">Edad<input className={input} value={f.age} onChange={e => setF({ ...f, age: e.target.value })} placeholder="Ej.: 3 años" /></label>
       </div>
-      <p className="text-xs text-stone-500">Podrás subir su foto y vincular una chapita después.</p>
-      <button type="submit" className={`mt-1 min-h-12 rounded-2xl bg-amber-600 font-bold text-white ${focus}`}>Agregar</button>
+      {live ? <fieldset className="grid gap-2 rounded-2xl bg-white p-3">
+        <legend className="px-1 text-sm font-semibold">Chapita nueva (opcional)</legend>
+        <p className="text-xs text-stone-500">Cada chapita activada habilita una ficha. Si ya tienes cupo libre, puedes dejarlo en blanco.</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="text-sm font-medium">Código público<input className={`${input} font-mono uppercase`} value={codes.publicCode} autoComplete="off" onChange={e => setCodes({ ...codes, publicCode: e.target.value })} /></label>
+          <label className="text-sm font-medium">Código privado<input className={`${input} font-mono uppercase`} value={codes.activationCode} autoComplete="off" onChange={e => setCodes({ ...codes, activationCode: e.target.value })} /></label>
+        </div>
+      </fieldset> : <p className="text-xs text-stone-500">Podrás subir su foto y vincular una chapita después.</p>}
+      <button type="submit" disabled={busy} className={`mt-1 ${primary}`}>Agregar</button>
     </form>
   </Modal>;
 }
 
+// Vista previa con el mismo componente que la ficha pública (D8), respetando visibilidad y contactos públicos.
 function PublicPreview({ pet }: { pet: Pet }) {
-  const contacts = pet.contacts.filter(c => c.visible);
-  const meta = [pet.species, pet.visibility.breed && pet.breed, pet.visibility.age && pet.age].filter(Boolean).join(" · ");
   return <div className="mx-auto max-h-[70vh] w-full max-w-xs overflow-y-auto rounded-[2rem] border-8 border-[#1c1917] bg-[#f6f3ee]">
-    <div className="relative aspect-[4/5]">
-      <PetPhoto pet={pet} sizes="320px" eager />
-      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent" />
-      {pet.lost && <p className="absolute right-3 top-3 flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-extrabold uppercase text-white"><AlertTriangle size={12} aria-hidden /> Extraviado</p>}
-      <div className="absolute inset-x-0 bottom-0 p-4 text-white">
-        <p className="text-3xl font-extrabold">{pet.name}</p><p className="text-sm text-white/90">{meta}</p>
-      </div>
-    </div>
-    <div className="space-y-3 p-3 text-sm">
-      {pet.lost && <div className="rounded-2xl bg-red-600 p-3 text-white"><p className="font-extrabold">{pet.name} está perdido</p><p className="mt-1 text-white/90">Visto por última vez: {pet.lostPlace}</p></div>}
-      {pet.visibility.traits && pet.traits.length > 0 && <div className="flex flex-wrap gap-1.5 rounded-2xl bg-white p-3">
-        {pet.traits.map(t => <span key={t} className="rounded-full bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900 ring-1 ring-amber-200">{t}</span>)}</div>}
-      {pet.visibility.approach && pet.approach.length > 0 && <ol className="list-decimal space-y-1 rounded-2xl bg-white p-3 pl-7">{pet.approach.map(a => <li key={a}>{a}</li>)}</ol>}
-      <div className="rounded-2xl bg-[#1c1917] p-3 text-white">
-        <p className="font-bold">Contacto autorizado</p>
-        {contacts.length === 0 ? <p className="mt-1 text-stone-300">Sin contactos públicos.</p> : contacts.map(c => <div key={c.id} className="mt-2">
-          <p className="text-stone-300">{c.name} · {c.relation}</p>
-          <div className="mt-1.5 grid gap-1.5">
-            {c.whatsapp && <span className="flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-[#25D366] font-bold text-[#06301a]"><MessageCircle size={16} aria-hidden /> {pet.lost ? "Avisar que lo encontré" : "WhatsApp"}</span>}
-            {c.call && <span className="flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-white font-bold text-stone-900"><Phone size={16} aria-hidden /> Llamar</span>}
-          </div>
-        </div>)}
-      </div>
-    </div>
+    <PetPublicCard as="div" sizes="320px" footerNote="Vista previa de la ficha pública." pet={{
+      name: pet.name, species: pet.species, breed: pet.visibility.breed ? pet.breed : null, age: pet.visibility.age ? pet.age : null,
+      photo: pet.photo, photoAlt: pet.photoAlt, traits: pet.visibility.traits ? pet.traits : [], approach: pet.visibility.approach ? pet.approach : [],
+      lost: pet.lost, lostSince: pet.lost ? pet.lostSince : null, lostPlace: pet.lost ? pet.lostPlace : null,
+      contacts: pet.contacts.filter(c => c.visible && !c.revoked).map(c => ({ id: c.id, name: c.name, relation: c.relation, phone: c.whatsapp || c.call ? c.phone : null, whatsapp: c.whatsapp, call: c.call })),
+    }} />
   </div>;
 }

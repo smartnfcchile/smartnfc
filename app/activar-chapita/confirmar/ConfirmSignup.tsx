@@ -102,7 +102,7 @@ export default function ConfirmSignup() {
             <p className="text-xs text-stone-500">Mínimo 12 caracteres con mayúscula, minúscula, número y símbolo. Solo tú defines la contraseña: quien inició la solicitud no la conoce.</p>
             <label className="flex items-start gap-2 text-sm text-stone-700">
               <input type="checkbox" className="mt-1 size-4 accent-amber-600" checked={form.accepted} onChange={e => setForm({ ...form, accepted: e.target.checked })} required />
-              <span>Acepto las <Link href="/activar-chapita/condiciones" target="_blank" className="font-semibold underline">condiciones de uso</Link> y la <Link href="/activar-chapita/privacidad" target="_blank" className="font-semibold underline">política de privacidad</Link> (textos provisionales de laboratorio).</span>
+              <span>Acepto las <Link href="/activar-chapita/condiciones" target="_blank" className="font-semibold underline">condiciones de uso</Link> y la <Link href="/activar-chapita/privacidad" target="_blank" className="font-semibold underline">política de privacidad</Link>.</span>
             </label>
             {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-800">{error}</p>}
             <button type="submit" disabled={busy || !form.accepted} className={primary}>{busy ? "Procesando…" : "Crear cuenta y activar chapita"}</button>

@@ -32,7 +32,7 @@ async function login(email: string, password: string) {
 }
 
 // Los formularios usan method="post" y campos sin `name`: aun sin JavaScript, los códigos nunca viajan en la URL.
-export default function ActivationWizard({ context, signupEnabled }: { context: ActivationContext; signupEnabled: boolean }) {
+export default function ActivationWizard({ context, signupEnabled, lab = false }: { context: ActivationContext; signupEnabled: boolean; lab?: boolean }) {
   const router = useRouter();
   const [step, setStep] = useState<Step>("codes");
   const [codes, setCodes] = useState(emptyCodes);
@@ -59,7 +59,7 @@ export default function ActivationWizard({ context, signupEnabled }: { context: 
           <Image src="/brand/smartnfc-icon.png" alt="" width={22} height={22} className="rounded-full" />
           SmartNFC <span className="text-amber-700">Pet</span>
         </div>
-        {signupEnabled && <span className="rounded-full bg-stone-200 px-2.5 py-1 text-[11px] font-bold uppercase tracking-[.12em] text-stone-600">Laboratorio</span>}
+        {lab && <span className="rounded-full bg-stone-200 px-2.5 py-1 text-[11px] font-bold uppercase tracking-[.12em] text-stone-600">Laboratorio</span>}
       </div>
       <h1 className="mt-6 text-3xl font-extrabold tracking-tight">Activa tu chapita</h1>
       <p className="mt-1 text-stone-600">Crea la ficha de tu mascota en pocos pasos.</p>
@@ -103,11 +103,11 @@ export default function ActivationWizard({ context, signupEnabled }: { context: 
           setError(""); setStep("pet");
         }}>
           <label className="font-medium">Nombre<input className={input} value={account.name} onChange={e => setAccount({ ...account, name: e.target.value })} autoComplete="name" required maxLength={60} /></label>
-          <label className="font-medium">Correo<input className={input} type="email" value={account.email} onChange={e => setAccount({ ...account, email: e.target.value })} autoComplete="email" placeholder="nombre@ejemplo.test" required /></label>
-          <p className="text-xs text-stone-500">Te enviaremos un enlace: al abrirlo verás la chapita y la mascota, y ahí definirás tu contraseña. En el laboratorio solo se aceptan correos ficticios terminados en <b>.test</b>; los correos quedan en un buzón simulado y no se envían.</p>
+          <label className="font-medium">Correo<input className={input} type="email" value={account.email} onChange={e => setAccount({ ...account, email: e.target.value })} autoComplete="email" placeholder={lab ? "nombre@ejemplo.test" : "nombre@correo.cl"} required /></label>
+          <p className="text-xs text-stone-500">Te enviaremos un enlace: al abrirlo verás la chapita y la mascota, y ahí definirás tu contraseña.{lab && <> En el laboratorio solo se aceptan correos ficticios terminados en <b>.test</b>; los correos quedan en un buzón simulado y no se envían.</>}</p>
           <label className="flex items-start gap-2 text-sm text-stone-700">
             <input type="checkbox" className="mt-1 size-4 accent-amber-600" checked={accepted} onChange={e => setAccepted(e.target.checked)} required />
-            <span>Acepto las <Link href="/activar-chapita/condiciones" target="_blank" className="font-semibold underline">condiciones de uso</Link> y la <Link href="/activar-chapita/privacidad" target="_blank" className="font-semibold underline">política de privacidad</Link> (textos provisionales de laboratorio).</span>
+            <span>Acepto las <Link href="/activar-chapita/condiciones" target="_blank" className="font-semibold underline">condiciones de uso</Link> y la <Link href="/activar-chapita/privacidad" target="_blank" className="font-semibold underline">política de privacidad</Link>{lab && " (textos provisionales de laboratorio)"}.</span>
           </label>
           <button type="submit" className={primary}>Continuar</button>
         </form> : <form method="post" className="grid gap-3" onSubmit={e => { e.preventDefault(); void guard(async () => {
@@ -165,7 +165,7 @@ export default function ActivationWizard({ context, signupEnabled }: { context: 
         <h2 className="mt-4 text-2xl font-extrabold">Revisa tu correo</h2>
         <p role="status" className="mt-2 text-stone-600">{notice}</p>
         <p className="mt-2 text-xs text-stone-500">El enlace vence en 30 minutos y solo funciona una vez. La chapita no queda reservada: se activa al confirmar el correo.</p>
-        {signupEnabled && <p className="mt-2 text-xs text-stone-500">Laboratorio: el correo queda en el buzón simulado; no se envía ningún mensaje real.</p>}
+        {lab && <p className="mt-2 text-xs text-stone-500">Laboratorio: el correo queda en el buzón simulado; no se envía ningún mensaje real.</p>}
       </section>}
 
       {step === "done" && <section className="mt-6 rounded-3xl bg-white p-6 text-center shadow-sm">

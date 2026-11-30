@@ -4,10 +4,9 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import Image from "next/image";
 import QRCode from "qrcode";
 import {
-  AlertTriangle, BarChart3, Camera, Check, Download, Eye, MapPin, Nfc, Plus, QrCode, ShieldCheck, UserRound, X,
+  AlertTriangle, BarChart3, Camera, Check, Copy, Download, Eye, MapPin, Nfc, Plus, QrCode, ShieldCheck, UserRound, X,
 } from "lucide-react";
 import PetPublicCard from "../../../../components/pet/PetPublicCard";
-import { LAB_PET_PHOTOS } from "../../../../lib/pet/panel-types";
 import { initialPets, photoCredits, type Pet, type TagStatus, type Visibility } from "./panel-data";
 
 // Con `live`, cada operación se ejecuta en el servidor y el panel se actualiza con los datos
@@ -29,7 +28,7 @@ export type PanelActions = {
   setTagStatus: (tagId: string, action: "suspend" | "reactivate") => Promise<PanelResult>;
   replaceTag: (tagId: string, codes: TagCodes) => Promise<PanelResult>;
 };
-// photoUploads: el entorno tiene almacenamiento de fotos (adaptador local aislado); si no, solo fotos de prueba.
+// photoUploads: el entorno tiene almacenamiento de fotos; si no, la ficha usa la inicial de la mascota.
 type Live = { actions: PanelActions; userName: string; photoUploads?: boolean };
 const PHOTO_MAX_BYTES = 2 * 1024 * 1024;
 // Carga mediante el Route Handler /api/pet/photo (multipart); devuelve el panel persistido o un error legible.
@@ -202,8 +201,8 @@ export default function PetPanel({ initial = initialPets, live }: { initial?: Pe
 
       <footer className="mt-10 text-center text-xs text-stone-500">
         <p className="text-sm font-bold text-stone-700">SmartNFC Pet</p>
-        <p className="mt-1">{live ? `Los cambios se guardan en tu cuenta.${live.photoUploads ? "" : " Las fotos son imágenes de prueba locales."}` : "Panel de demostración con datos ficticios. Nada se guarda ni se envía."}</p>
-        <p className="mt-1">{photoCredits}</p>
+        <p className="mt-1">{live ? "Los cambios se guardan en tu cuenta." : "Panel de demostración con datos ficticios. Nada se guarda ni se envía."}</p>
+        {!live && <p className="mt-1">{photoCredits}</p>}
       </footer>
     </main>
 
@@ -252,7 +251,6 @@ function ProfileTab({ pet, onSave, live, run, busy }: { pet: Pet; onSave: (patch
   const [draft, setDraft] = useState({ name: pet.name, breed: pet.breed, age: pet.age, traits: pet.traits.join(", "), approach: pet.approach.join("\n") });
   const [pendingPhoto, setPendingPhoto] = useState<string | null>(null);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
-  const [picking, setPicking] = useState(false);
   const set = (k: keyof typeof draft) => (e: { target: { value: string } }) => setDraft(d => ({ ...d, [k]: e.target.value }));
   const discardPhoto = () => { if (pendingPhoto?.startsWith("blob:")) URL.revokeObjectURL(pendingPhoto); setPendingPhoto(null); setPendingFile(null); };
   const pickFile = (f: File | undefined) => {
@@ -272,8 +270,8 @@ function ProfileTab({ pet, onSave, live, run, busy }: { pet: Pet; onSave: (patch
           <p className="text-sm text-stone-600">Vista previa de la nueva foto.</p>
           <button type="button" disabled={busy} onClick={async () => {
             if (live) {
-              const saved = await run(pendingFile ? uploadPhoto(pet.id, pendingFile) : live.actions.setPhoto(pet.id, pendingPhoto), "Foto actualizada");
-              if (saved) { discardPhoto(); setPicking(false); }
+              const saved = pendingFile && await run(uploadPhoto(pet.id, pendingFile), "Foto actualizada");
+              if (saved) discardPhoto();
               return;
             }
             onSave({ photo: pendingPhoto, photoAlt: `Foto de ${pet.name}` }); setPendingPhoto(null);
@@ -285,9 +283,6 @@ function ProfileTab({ pet, onSave, live, run, busy }: { pet: Pet; onSave: (patch
             {/* Sin HEIC en accept: iPhone convierte la foto a JPG al elegirla. */}
             <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" className="sr-only" onChange={e => { pickFile(e.target.files?.[0]); e.target.value = ""; }} />
           </label>}
-          <button type="button" aria-expanded={picking} onClick={() => setPicking(v => !v)} className={`flex min-h-11 items-center gap-2 rounded-2xl bg-stone-100 px-4 font-bold ${focus}`}>
-            <Camera size={18} aria-hidden /> {live.photoUploads ? "Fotos de prueba" : "Cambiar foto"}
-          </button>
           {pet.photo && live.actions.removePhoto && <button type="button" disabled={busy} onClick={() => void run(live.actions.removePhoto!(pet.id), "Foto eliminada")}
             className={`min-h-11 rounded-2xl px-1 text-left text-sm font-semibold text-red-700 underline disabled:opacity-60 ${focus}`}>Eliminar foto</button>}
         </div> : <label className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-2xl bg-stone-100 px-4 font-bold has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-blue-600`}>
@@ -295,18 +290,9 @@ function ProfileTab({ pet, onSave, live, run, busy }: { pet: Pet; onSave: (patch
           <input type="file" accept="image/*" className="sr-only" onChange={e => { const f = e.target.files?.[0]; if (f) setPendingPhoto(URL.createObjectURL(f)); e.target.value = ""; }} />
         </label>}
       </div>
-      {live && picking && !pendingPhoto && <div className="mt-4">
-        <p className="text-sm font-medium">Fotos de prueba disponibles</p>
-        <div className="mt-2 flex gap-2">
-          {LAB_PET_PHOTOS.map(src => <button key={src} type="button" onClick={() => setPendingPhoto(src)} aria-label={`Elegir foto de prueba ${src.split("/").pop()}`}
-            className={`relative size-16 overflow-hidden rounded-2xl ring-2 ${src === pet.photo ? "ring-amber-500" : "ring-transparent"} ${focus}`}>
-            <Image src={src} alt="" fill sizes="64px" className="object-cover" />
-          </button>)}
-        </div>
-      </div>}
       <p className="mt-3 text-xs text-stone-500">{live ? (live.photoUploads
-        ? "JPG, PNG, WebP o AVIF de hasta 2 MB. Se convierte a WebP, se corrige su orientación y se eliminan sus metadatos, incluida la ubicación GPS. Laboratorio: se guarda en un almacenamiento local aislado."
-        : "En este entorno solo se usan fotos de prueba locales; no se suben imágenes.") : "La imagen solo se muestra en tu navegador; no se sube a ningún servidor."}</p>
+        ? "JPG, PNG, WebP o AVIF de hasta 2 MB. Se convierte a WebP, se corrige su orientación y se eliminan sus metadatos, incluida la ubicación GPS."
+        : "La carga de fotos estará disponible próximamente. Mientras tanto, la ficha muestra la inicial de tu mascota.") : "La imagen solo se muestra en tu navegador; no se sube a ningún servidor."}</p>
     </section>
 
     <form className={`${card} grid gap-4`} onSubmit={e => {
@@ -394,6 +380,11 @@ function TagTab({ pet, update, say, live, run, busy }: { pet: Pet; update: (patc
   const [replacing, setReplacing] = useState(false);
   const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => "");
   const url = live ? (pet.tag.code && origin ? `${origin}/pet/${pet.tag.code}?s=qr` : "") : `http://localhost:3100/demo/pet?mascota=${pet.tag.code}`;
+  // Enlace para grabar en la chapita NFC: misma ficha, marcada como lectura NFC.
+  const nfcUrl = live && pet.tag.code && origin ? `${origin}/pet/${pet.tag.code}?s=nfc` : "";
+  const copyNfc = async () => {
+    try { await navigator.clipboard.writeText(nfcUrl); say("Enlace NFC copiado"); } catch { say("No se pudo copiar. Selecciona y copia el enlace manualmente."); }
+  };
   useEffect(() => { if (url) QRCode.toDataURL(url, { width: 512, margin: 1, color: { dark: "#1c1917", light: "#ffffff" } }).then(setQr); }, [url]);
   const status = pet.tag.status;
   const tagId = pet.tag.id;
@@ -447,6 +438,8 @@ function TagTab({ pet, update, say, live, run, busy }: { pet: Pet; update: (patc
           <p className="mt-2 break-all font-mono text-xs text-stone-500">{url}</p>
           <a href={qr || undefined} download={`qr-${live ? "" : "demo-"}${pet.name.normalize("NFD").replace(/[^a-zA-Z0-9]/g, "").toLowerCase()}.png`} aria-disabled={!qr}
             className={`mt-3 inline-flex min-h-11 items-center gap-2 rounded-2xl bg-[#1c1917] px-4 font-bold text-white ${focus}`}><Download size={18} aria-hidden /> Descargar PNG</a>
+          {nfcUrl && <button type="button" onClick={() => void copyNfc()} title={nfcUrl}
+            className={`ml-2 mt-3 inline-flex min-h-11 items-center gap-2 rounded-2xl bg-stone-100 px-4 font-bold text-[#1c1917] ${focus}`}><Copy size={18} aria-hidden /> Copiar enlace NFC</button>}
         </div>
       </div>
     </section> : <section className={card}><p className="text-sm text-stone-600">Vincula una chapita para generar su QR de respaldo.</p></section>}
@@ -488,7 +481,7 @@ function LostDialog({ open, pet, busy, live, onClose, onConfirm }: { open: boole
     <form onSubmit={async e => { e.preventDefault(); await onConfirm(place.trim() || "Ubicación no indicada"); setPlace(""); }}>
       <p className="text-stone-700">Su ficha pública mostrará una alerta destacada y priorizará el botón «Avisar que lo encontré».</p>
       <label className="mt-4 block font-medium">Último lugar donde lo viste
-        <input className={input} value={place} onChange={e => setPlace(e.target.value)} placeholder="Ej.: Plaza ficticia, Ñuñoa" /></label>
+        <input className={input} value={place} onChange={e => setPlace(e.target.value)} placeholder={live ? "Ej.: Plaza Ñuñoa" : "Ej.: Plaza ficticia, Ñuñoa"} /></label>
       <p className="mt-2 text-xs text-stone-500">{live ? "No se envían alertas ni notificaciones automáticas." : "En esta demostración no se envían alertas ni notificaciones."}</p>
       <div className="mt-5 grid grid-cols-2 gap-2">
         <button type="button" onClick={onClose} className={`min-h-12 rounded-2xl bg-white font-bold ${focus}`}>Cancelar</button>

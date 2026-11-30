@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { prisma } from "../../lib/prisma";
 import { getCurrentUserContext } from "../../lib/permissions";
 import { getPanelData } from "../../lib/pet/repo";
-import { petSignupEnabled } from "../../lib/pet/activation";
+import { petLabSignup, petSignupEnabled } from "../../lib/pet/activation";
 import ActivationWizard, { type ActivationContext } from "./ActivationWizard";
 import { requirePetPage } from "../../lib/pet/flags";
 
@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Activar chapita | SmartNFC Pet", rob
 
 export default async function ActivarChapitaPage() {
   await requirePetPage();
-  return <ActivationWizard context={await activationContext()} signupEnabled={petSignupEnabled()} />;
+  return <ActivationWizard context={await activationContext()} signupEnabled={petSignupEnabled()} lab={petLabSignup()} />;
 }
 
 async function activationContext(): Promise<ActivationContext> {

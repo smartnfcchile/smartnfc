@@ -70,3 +70,17 @@ test("Preview: Pet habilitado sin base verificada queda no disponible (falla cer
     assert.equal(await petAvailable({ PET_ENABLED: "1" }), true, "laboratorio local");
   } finally { console.error = origErr; }
 });
+
+test("registro de tutores: laboratorio solo fuera de producción; producción exige PET_SIGNUP=1 y textos aprobados", async () => {
+  const { petSignupEnabled, petLabSignup, petLegalApproved } = await import("../../lib/pet/activation");
+  assert.equal(petSignupEnabled({}), false);
+  assert.equal(petSignupEnabled({ PET_LAB_SIGNUP: "1" }), true);
+  assert.equal(petLabSignup({ PET_LAB_SIGNUP: "1", VERCEL_ENV: "production" }), false);
+  assert.equal(petSignupEnabled({ PET_LAB_SIGNUP: "1", VERCEL_ENV: "production" }), false, "el registro de laboratorio nunca abre producción");
+  assert.equal(petSignupEnabled({ PET_SIGNUP: "1", VERCEL_ENV: "preview" }), false, "PET_SIGNUP solo aplica en producción");
+  // Textos vigentes provisionales: producción permanece cerrada aunque se defina PET_SIGNUP=1.
+  assert.equal(petLegalApproved(), false);
+  assert.equal(petSignupEnabled({ PET_SIGNUP: "1", VERCEL_ENV: "production" }), false);
+  assert.equal(petLegalApproved("2026-12-01", "2026-12-01"), true);
+  assert.equal(petLegalApproved("2026-12-01", "lab-x"), false);
+});

@@ -11,7 +11,7 @@ import { checkRateLimit } from "../../../lib/rateLimit";
 import { loadPanel } from "../../../lib/pet/panel-view";
 import type { PanelResult, PetDraft, TagCodes } from "../../demo/pet/panel/PetPanel";
 import type { Visibility } from "../../../lib/pet/panel-types";
-import { PET_UNAVAILABLE, petAvailable } from "../../../lib/pet/flags";
+import { PET_UNAVAILABLE, isProductionDeployment, petAvailable } from "../../../lib/pet/flags";
 
 // El actor sale siempre de la sesión revalidada contra la base; los IDs del cliente solo
 // seleccionan recursos y el repositorio comprueba tenant y propietario en cada operación.
@@ -62,7 +62,9 @@ const newPet = (d: PetDraft & { species: string }) => ({ ...draft(d), species: S
 export async function savePet(petId: string, data: PetDraft) {
   return run(a => repo.updatePet(a, id(petId), draft(data)));
 }
+// Fotos de prueba fijas del laboratorio: nunca en producción (allí solo se usan fotos subidas por el tutor).
 export async function setPhoto(petId: string, photo: string) {
+  if (isProductionDeployment()) return { ok: false, error: "Foto no permitida." } as PanelResult;
   return run(a => setLabPetPhoto(a, id(petId), String(photo)));
 }
 export async function removePhoto(petId: string) {

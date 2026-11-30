@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertTriangle, Download, KeyRound, Lock, PawPrint, Plus, QrCode, Search, Unlock, X } from "lucide-react";
+import { AlertTriangle, Copy, Download, KeyRound, Lock, PawPrint, Plus, QrCode, Search, Unlock, X } from "lucide-react";
 import type { getPetAdminStats, listBatches, listPetAudit, searchTags } from "../../../lib/pet/inventory";
 import { createBatch, downloadTagQr, exportBatch, findTags, refreshOverview, reissueBatch, retireTag, unlockLockedTag } from "./actions";
 
@@ -36,7 +36,8 @@ export default function MascotasAdminClient({ initial, origin, labOrigin, commer
   const [audit, setAudit] = useState(initial.audit);
   const [tags, setTags] = useState(initial.tags);
   const [filters, setFilters] = useState({ q: "", status: "" as Status | "", batchId: "", locked: false });
-  const [newBatch, setNewBatch] = useState({ label: "", quantity: 10, kind: "LAB" as "LAB" | "COMMERCIAL" });
+  const defaultKind: "LAB" | "COMMERCIAL" = commercialAllowed ? "COMMERCIAL" : "LAB";
+  const [newBatch, setNewBatch] = useState({ label: "", quantity: 10, kind: defaultKind });
   const [created, setCreated] = useState<{ ref: string; quantity: number } | null>(null);
   const [action, setAction] = useState<null | { kind: "retire" | "unlock" | "reissue"; tagId: string; code: string; count?: number }>(null);
   // Archivo privado pendiente: vive solo en la memoria de esta página hasta que el operador confirma que lo guardó.
@@ -61,6 +62,11 @@ export default function MascotasAdminClient({ initial, origin, labOrigin, commer
     try { const r = await p; if (r.ok) done(r); else setMsg({ text: r.error, error: true }); }
     catch { setMsg({ text: "No se pudo completar la operación.", error: true }); } finally { setBusy(false); }
   };
+  // Enlace que se graba en la chapita NFC (igual al de la exportación CSV). En producción, las chapitas LAB no tienen enlace.
+  const nfcUrl = (t: Tags["rows"][number]) => {
+    const o = t.batch?.kind === "COMMERCIAL" ? origin : labOrigin ?? (commercialAllowed ? null : origin);
+    return o ? `${o}/pet/${t.publicCode}?s=nfc` : null;
+  };
   const reload = async (page = 1, f = filters) => {
     const [o, t] = await Promise.all([refreshOverview(), findTags({ ...f, page })]);
     if (o.ok) { setStats(o.stats); setBatches(o.batches); setAudit(o.audit); }
@@ -73,7 +79,7 @@ export default function MascotasAdminClient({ initial, origin, labOrigin, commer
         <h1 className="flex items-center gap-2 text-2xl font-black text-slate-950 dark:text-white"><PawPrint className="text-amber-600" aria-hidden /> SmartNFC Pet</h1>
         <p className="mt-1 text-sm text-slate-500">Inventario de chapitas, lotes de fabricación y estado de activación.</p>
       </div>
-      <span className="rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-red-600">Laboratorio · exportaciones no válidas para comercialización</span>
+      {!commercialAllowed && <span className="rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-red-600">Laboratorio · exportaciones no válidas para comercialización</span>}
     </div>
 
     {msg && <p role={msg.error ? "alert" : "status"} className={`rounded-xl p-3 text-sm font-semibold ${msg.error ? "bg-red-500/10 text-red-700 dark:text-red-400" : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"}`}>{msg.text}</p>}
@@ -97,7 +103,7 @@ export default function MascotasAdminClient({ initial, origin, labOrigin, commer
         <h2 className="flex items-center gap-2 text-lg font-black text-slate-950 dark:text-white"><Plus size={18} aria-hidden /> Nuevo lote</h2>
         <form className="mt-4 grid gap-3" onSubmit={e => { e.preventDefault(); void run(createBatch(newBatch), r => {
           deliver(r, false);
-          setCreated({ ref: r.ref, quantity: newBatch.quantity }); setNewBatch({ label: "", quantity: 10, kind: "LAB" });
+          setCreated({ ref: r.ref, quantity: newBatch.quantity }); setNewBatch({ label: "", quantity: 10, kind: defaultKind });
           setMsg({ text: `Lote ${r.ref} generado. Se inició la descarga del archivo de códigos privados: confirma que lo guardaste.` }); void reload();
         }); }}>
           <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Identificación comercial
@@ -107,7 +113,7 @@ export default function MascotasAdminClient({ initial, origin, labOrigin, commer
           {commercialAllowed
             ? <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Tipo de lote
               <select className={`mt-1 ${field}`} value={newBatch.kind} onChange={e => setNewBatch({ ...newBatch, kind: e.target.value as "LAB" | "COMMERCIAL" })}>
-                <option value="LAB">Laboratorio (PET-LAB, no comercializable)</option><option value="COMMERCIAL">Comercial (PET-COM)</option></select></label>
+                <option value="COMMERCIAL">Comercial (PET-COM)</option><option value="LAB">Laboratorio (PET-LAB, no comercializable)</option></select></label>
             : <p className="text-xs font-bold text-slate-600 dark:text-slate-300">Tipo de lote: <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-red-600">Laboratorio · PET-LAB</span> <span className="font-normal text-slate-500">(los lotes comerciales solo se generan en producción)</span></p>}
           <p className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300"><AlertTriangle size={14} className="mr-1 inline" aria-hidden />
             Los códigos privados se entregan <b>una sola vez</b> al generar el lote y no pueden recuperarse. Si el archivo se pierde, puedes reemitir los códigos de las chapitas sin activar (invalida los anteriores). Los QR apuntan a {origin}/pet/…{labOrigin ? <> (lotes LAB: {labOrigin}/pet/…)</> : null} y nunca contienen el código privado.</p>
@@ -165,6 +171,8 @@ export default function MascotasAdminClient({ initial, origin, labOrigin, commer
           </div>
           <div className="flex flex-wrap gap-1">
             <button type="button" disabled={busy} onClick={() => void run(downloadTagQr(t.id), r => saveFile(r.filename, r.dataUrl, "image/png"))} className={`${btn} min-h-9 border border-slate-300 px-3 text-xs dark:border-slate-700`}><QrCode size={14} aria-hidden /> QR PNG</button>
+            {nfcUrl(t) && <button type="button" title={nfcUrl(t)!} onClick={() => navigator.clipboard.writeText(nfcUrl(t)!).then(() => setMsg({ text: `Enlace NFC de ${t.publicCode} copiado.` }), () => setMsg({ text: "No se pudo copiar el enlace.", error: true }))}
+              className={`${btn} min-h-9 border border-slate-300 px-3 text-xs dark:border-slate-700`}><Copy size={14} aria-hidden /> Copiar enlace NFC</button>}
             {t.locked && <button type="button" onClick={() => { setAction({ kind: "unlock", tagId: t.id, code: t.publicCode }); setReason(""); }} className={`${btn} min-h-9 border border-blue-500/40 px-3 text-xs text-blue-600`}><Unlock size={14} aria-hidden /> Desbloquear</button>}
             {t.status === "UNASSIGNED" && <button type="button" onClick={() => { setAction({ kind: "retire", tagId: t.id, code: t.publicCode }); setReason(""); }} className={`${btn} min-h-9 border border-red-500/40 px-3 text-xs text-red-600`}>Retirar</button>}
           </div>

@@ -1,6 +1,41 @@
 # SmartNFC Pet · Procedimiento de migración, despliegue y reversión
 
-Estado: **preparado, no ejecutado**. NO GO para producción y Preview. Ningún paso de este documento se ha ejecutado fuera del laboratorio local.
+Estado: **integración productiva preparada en la rama `feat/pet-v1` (PR), no ejecutada**. Pet llega desactivado (`PET_ENABLED` sin definir). No se ha aplicado ninguna migración productiva ni se ha desplegado.
+
+## Publicación productiva (rama `feat/pet-v1`)
+
+Diferencias con el laboratorio (`feat/pet-v1-lab`, que se conserva intacta):
+
+- El `proxy.ts` y su matcher son los de `main`. La guarda de rutas del Preview (`lib/pet/lab-guard.ts`) no se integra.
+- El `prebuild` es el de `main`. La verificación del Preview Pet haría fallar el build de producción con `PET_ENABLED=1`.
+- La experiencia comercial no muestra fotos de prueba, créditos, insignias ni textos de laboratorio. La acción de fotos de prueba se rechaza en producción.
+- Registro de tutores en producción: requiere `PET_SIGNUP=1` **y** textos legales aprobados, es decir, versiones sin el prefijo `lab-` en `lib/pet/legal-versions.ts`. Con los textos provisionales actuales permanece cerrado (falla cerrada).
+
+**Bloqueos que requieren aprobación del propietario:**
+
+1. Textos definitivos de condiciones de uso y política de privacidad. Sin ellos no hay registro de tutores nuevos: solo pueden activar chapitas las cuentas personales existentes.
+2. Fotos: producción no tiene almacenamiento. Hay dos opciones: lanzar sin fotos (la ficha muestra la inicial) o aprobar un adaptador de Blob privado.
+3. Precio, garantía, reposición de chapitas y política de retención de datos (lecturas: 90 días).
+
+**Variables de producción:**
+
+- Al habilitar: `PET_ENABLED=1`, `PET_ACTIVATION_PEPPER` (secreto nuevo de 32 caracteres o más, distinto del laboratorio y **que nunca debe cambiar** una vez generados lotes) y `PET_CONTACT_LINKS=1`.
+- Tras aprobar los textos legales: `PET_SIGNUP=1`.
+- Nunca en producción: `PET_LAB_*`, `PET_DB_*`, `PET_PHOTO_STORE`, `EMAIL_DELIVERY`, `PET_TRUST_PROXY_HEADERS`.
+
+**Procedimiento (cada paso requiere aprobación):**
+
+1. Crear una rama de recuperación en Neon.
+2. Aplicar las 6 migraciones Pet en producción **antes** del merge, con un workflow `neon-production-pr<N>.yml` según el patrón de los PR 41 y 48. El código nuevo falla sin `Company.accountKind`.
+3. Hacer el merge del PR. Producción se despliega con Pet apagado. Verificar Empresas, Local, UV, Superadmin y el inicio de sesión.
+4. Definir las variables de habilitación y volver a desplegar.
+5. En `/superadmin/mascotas`, generar un lote `COMMERCIAL` pequeño. Grabar una chapita con **Copiar enlace NFC** y probar de punta a punta: activación, ficha, extravío y QR.
+
+**Reversión:**
+
+- Si falla Pet: quitar `PET_ENABLED` y volver a desplegar. Los datos se conservan.
+- Si falla el código: usar Instant Rollback de Vercel al despliegue anterior, que es compatible con la base migrada.
+- El esquema no se revierte.
 
 ## Principios
 

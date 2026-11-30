@@ -5,9 +5,10 @@ import { prisma } from "../prisma";
 import { sendEmail } from "../email/send-email";
 import PetSignupEmail from "../../emails/PetSignupEmail";
 import { hashActivationCode, normalizeCode } from "./codes";
+import { PET_PRIVACY_VERSION, PET_TERMS_VERSION } from "./legal-versions";
 import { PET_SYSTEM_ACTOR, PetError, registerTutorAndClaimTx, validateTutorSignup, type PetInput } from "./repo";
 
-// Registro de tutores con verificación de correo (etapas 8.4 y 8.6). Habilitado solo donde petSignupEnabled() (laboratorio).
+// Registro de tutores con verificación de correo (etapas 8.4 y 8.6). Habilitado solo donde petSignupEnabled() (activation.ts).
 // 1) requestTutorSignup: con códigos ya verificados, guarda una solicitud SIN contraseña (sin reservar la chapita) y
 //    envía el enlace. La respuesta es siempre la misma, exista o no una cuenta con ese correo (sin enumeración).
 // 2) inspectTutorSignup: sin consumir el token, muestra al destinatario qué chapita y mascota se registran.
@@ -15,8 +16,7 @@ import { PET_SYSTEM_ACTOR, PetError, registerTutorAndClaimTx, validateTutorSignu
 //    uso, 30 min) en la misma transacción que crea la cuenta y activa la chapita. Así quien inició la solicitud nunca
 //    conoce la contraseña de la cuenta creada con un correo ajeno.
 // 4) rejectTutorSignup («No fui yo»): anula la solicitud y las demás pendientes de ese correo, sin crear nada.
-export const PET_TERMS_VERSION = "lab-2026-11-30-provisional";
-export const PET_PRIVACY_VERSION = "lab-2026-11-30-provisional";
+export { PET_PRIVACY_VERSION, PET_TERMS_VERSION } from "./legal-versions";
 export const SIGNUP_TOKEN_TTL_MIN = 30;
 export const SIGNUP_NEUTRAL = "Si los datos son correctos, te enviamos un correo para confirmar tu cuenta. Revisa tu bandeja de entrada.";
 const INVALID_LINK = "El enlace no es válido o ya venció. Vuelve a iniciar la activación.";

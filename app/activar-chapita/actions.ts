@@ -8,7 +8,7 @@ import * as repo from "../../lib/pet/repo";
 import { ACTIVATION_CODE_LENGTH, isPublicCodeShape, normalizeCode } from "../../lib/pet/codes";
 import { clientIp } from "../../lib/pet/public";
 import { activationAttemptBlocked, recordActivationFailure, type Requester } from "../../lib/pet/attempts";
-import { petSignupEnabled } from "../../lib/pet/activation";
+import { petLabSignup, petSignupEnabled } from "../../lib/pet/activation";
 import { PET_UNAVAILABLE, petAvailable } from "../../lib/pet/flags";
 import { SIGNUP_NEUTRAL, confirmTutorSignup, inspectTutorSignup, rejectTutorSignup, requestTutorSignup } from "../../lib/pet/signup";
 
@@ -85,8 +85,8 @@ async function signupGate(): Promise<string | null> {
   return null;
 }
 
-// Registro con verificación de correo (solo laboratorio): valida y verifica los códigos con los límites por
-// solicitante, guarda una solicitud sin reservar la chapita ni contraseña y envía el enlace (buzón simulado).
+// Registro con verificación de correo (laboratorio o registro comercial aprobado): valida y verifica los códigos con los límites por
+// solicitante, guarda una solicitud sin reservar la chapita ni contraseña y envía el enlace.
 // La contraseña la define solo el destinatario del correo al confirmar. La respuesta exitosa es neutral.
 export type SignupRequestResult = { ok: true; message: string } | { ok: false; error: string };
 export async function requestSignup(codes: ActivationCodes, account: { name: string; email: string }, pet: NewPetInput, acceptedTerms: boolean): Promise<SignupRequestResult> {
@@ -94,8 +94,12 @@ export async function requestSignup(codes: ActivationCodes, account: { name: str
   if (!petSignupEnabled()) return { ok: false, error: "El registro de cuentas nuevas no está disponible." };
   if (await limited("PET_SIGNUP")) return { ok: false, error: LIMITED };
   const email = String(account?.email ?? "").trim().toLowerCase();
-  if (!/^[^\s@]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*\.test$/.test(email) || email.length > 120)
-    return { ok: false, error: "En el laboratorio solo se aceptan correos ficticios terminados en .test." };
+  // Laboratorio: solo correos ficticios .test. Registro comercial: correo con formato válido (se verifica con el enlace).
+  if (petLabSignup()) {
+    if (!/^[^\s@]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*\.test$/.test(email) || email.length > 120)
+      return { ok: false, error: "En el laboratorio solo se aceptan correos ficticios terminados en .test." };
+  } else if (!/^[^\s@]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(email) || email.length > 120)
+    return { ok: false, error: "Ingresa un correo válido." };
   if (acceptedTerms !== true) return { ok: false, error: "Debes aceptar las condiciones y la política de privacidad." };
   const req = await requester();
   if (await activationAttemptBlocked(req, String(codes?.publicCode ?? ""))) return { ok: false, error: LIMITED };

@@ -379,3 +379,94 @@ Estado del Preview, en orden:
   - no se conservó la salida detallada.
   - Sospecha, sin confirmar: dependencia temporal en la caché de identidad (5 min) o en el vencimiento del buzón.
   - **Acción:** si se repite, guardar la salida completa y aislar la prueba afectada. No bloquea, pero no debe ignorarse.
+
+## 14. Etapa 9.4 A: diagnóstico de Vercel (sin escrituras externas)
+
+### Hallazgos (2026-11-30, `a5e8b47`)
+
+**Acceso.** No hay acceso autenticado a Vercel:
+- la CLI 66.6.0 está instalada, pero sin sesión (`whoami`: *Logged out*);
+- la extensión de Chrome no está conectada.
+
+No se inició sesión, porque `vercel login` crea un token. Sin ese acceso, Claude no pudo verificar cuenta, equipo, plan, cuotas, consumo, proyectos Pet duplicados ni si el nombre `smartnfc-pet-lab` está libre en el equipo (ver "Verificación manual").
+
+**Dominios.** `smartnfc-pet-lab-preview.vercel.app` y `smartnfc-pet-lab.vercel.app` responden `404 DEPLOYMENT_NOT_FOUND`: sin asignar. Eso indica disponibilidad probable, no reserva.
+
+**Variables (15).** `pet-preview.vars` pasa el verificador sin red.
+- **Secretas (5):** `DATABASE_URL` (pooler, `pet_lab_app`, TLS estricto), `NEXTAUTH_SECRET`, `PET_ACTIVATION_PEPPER`, `IP_HASH_SECRET` y `PET_DB_MARKER`. Los tres secretos y el marcador se generaron al azar en 9.3; no se reutilizan de producción.
+- **Configuración (10):** `PET_ENABLED`, `PET_DB_EXPECTED_HOST`, `PET_DB_EXPECTED_NAME`, `NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL`, `PET_LAB_TAG_ORIGIN`, `PET_LAB_SIGNUP`, `EMAIL_DELIVERY`, `PET_PHOTO_STORE` y `PET_PHOTO_QUOTA_MB`.
+- **Ausentes:** `DIRECT_URL`, `RESEND_*`, `BLOB_*`, `POSTGRES_*`, `NEON_*`, `CRON_SECRET` y `EMAIL_FROM`.
+
+**Build.**
+- `prebuild` bloquea `VERCEL_ENV=production` y exige la configuración Pet completa.
+- `verify-soluciones-preview` solo actúa en ramas concretas.
+- El `ignoreCommand` heredado no omite builds sin `VERCEL_GIT_COMMIT_REF`: los dos `skip-vercel` salen con 1 y el comando devuelve 1.
+
+**Rutas compartidas (no Pet).** Hay 26 handlers y 70 páginas. `proxy.ts` no tiene una guarda específica del Preview Pet. El aislamiento depende de tres cosas:
+1. el despliegue solo tiene credenciales del laboratorio, así que ninguna ruta puede llegar a producción;
+2. las variables excluidas hacen fallar cerrado:
+   - el cron sin `CRON_SECRET` responde 401;
+   - Blob sin token falla;
+   - `report-transport` sin `RESEND_API_KEY` no envía;
+   - `sendEmail` usa el buzón simulado (solo `.test`);
+3. la base no tiene datos comerciales: `/c`, `/club`, `/l` y `/s` no encuentran registros, y `api.met.no` solo se alcanza desde `/s/[token]` válido.
+
+No existe autoregistro comercial: los usuarios se crean desde paneles autenticados. El registro Pet exige códigos privados.
+
+**Riesgo residual.** Con la protección de Vercel desactivada, la aplicación comercial completa queda pública, sobre datos ficticios.
+
+**Protección y NFC/QR.** Según la documentación de Vercel, la protección estándar exige iniciar sesión en Vercel en todo despliegue Preview, incluidos los alias `*.vercel.app`, y eso bloquea a los teléfonos. Con costo $0:
+- solo sirve desactivar Vercel Authentication **en este proyecto**;
+- el bypass por URL no sirve: expone un secreto en la chapita y excede la capacidad de NTAG213;
+- la protección con contraseña es de pago.
+
+**Almacenamiento.**
+- Se sube un `git archive` del commit aprobado: 640 archivos, 26,9 MB. No incluye `.git`, `.env`, `.next` (1,2 GB local) ni `node_modules`.
+- El build es remoto en Vercel, sin crecimiento local. El disco C: tiene 194 GB libres.
+- En Vercel, cada redespliegue conserva el anterior; hay que eliminar los obsoletos.
+- No hay `.env*` en el worktree.
+
+### Verificación manual previa a 9.4 B (responsable humano)
+1. Equipo correcto de SmartNFC.
+2. Plan: el Hobby es solo para uso personal no comercial, así que conviene confirmar su viabilidad.
+3. Consumo actual de funciones, CPU activa, transferencia y builds.
+4. Que no existan proyectos con "pet" en el nombre y que `smartnfc-pet-lab` esté libre.
+5. Iniciar sesión en la CLI (`vercel login`) con el equipo correcto, si se autoriza a Claude a operar.
+
+### Plan 9.4 B (cada bloque requiere autorización)
+1. **Exportación limpia:**
+   - `git archive <commit aprobado>`, extraído en `C:\Users\new\pg16-portable\pet-preview-deploy\<sha>\`, fuera de los repositorios;
+   - sin `.git`, para que no haya detección de repositorio ni conexión Git;
+   - comprobar que no hay `.env*` y que el número de archivos coincide.
+2. **Proyecto:**
+   - `vercel project add smartnfc-pet-lab --scope <equipo>` y `vercel link --project smartnfc-pet-lab` desde la exportación;
+   - verificar: sin repositorio Git, sin integraciones (ni Neon ni otras), sin Blob ni Global Config, sin variables compartidas y Node 24;
+   - Deployment Protection según la decisión tomada.
+3. **Variables:**
+   - las 15 se cargan solo en **Preview**, como *sensitive* las 5 secretas;
+   - el valor entra por stdin desde un proceso que lee `pet-preview.vars`: nunca en argumentos, consola ni archivos temporales;
+   - `vercel env ls` debe mostrar exactamente 15 nombres en Preview y ninguno en Production ni en Development.
+4. **Despliegue:**
+   - `vercel deploy` sin `--prod`: build remoto con `prebuild` como guarda;
+   - después, `vercel alias set <url> smartnfc-pet-lab-preview.vercel.app`.
+5. **Validación:**
+   - `X-Robots-Tag` en el alias;
+   - identidad Pet en vivo;
+   - acceso con cuentas ficticias;
+   - buzón simulado y foto dentro del cupo;
+   - rutas comerciales sin datos;
+   - cron 401 y Blob cerrado;
+   - registros de funciones sin secretos;
+   - en un teléfono sin sesión de Vercel: QR y NFC (con chapita física; se informará qué se probó realmente).
+6. **Reversión escalonada:**
+   1. contención inmediata: `vercel alias rm` o reactivar Vercel Authentication;
+   2. `vercel remove <despliegue>`;
+   3. `vercel env rm` de las 15;
+   4. `vercel project rm smartnfc-pet-lab` (irreversible; confirmar);
+   5. revocar el token de la CLI.
+
+   Neon solo se toca con autorización aparte (por ejemplo, para rotar `pet_lab_app` si hubiera exposición). Producción no se toca en ningún paso.
+
+### Decisiones pendientes
+1. Desactivar Vercel Authentication solo en `smartnfc-pet-lab`. Es necesario para leer NFC/QR desde teléfonos sin sesión, y deja pública toda la aplicación del laboratorio.
+2. Antes de la exposición pública, una guarda opcional en `proxy.ts`: con `PET_ENABLED=1` y `VERCEL_ENV=preview`, responder 404 en las rutas comerciales públicas y en sus API (`/c`, `/club`, `/l`, `/s`, `/api/track`, `/api/leads`, `/api/local`, `/api/soluciones`, `/api/blob`, `/api/cron`). Es un cambio de código: requiere autorización y pruebas.

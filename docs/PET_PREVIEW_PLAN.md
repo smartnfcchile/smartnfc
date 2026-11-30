@@ -470,3 +470,59 @@ No existe autoregistro comercial: los usuarios se crean desde paneles autenticad
 ### Decisiones pendientes
 1. Desactivar Vercel Authentication solo en `smartnfc-pet-lab`. Es necesario para leer NFC/QR desde teléfonos sin sesión, y deja pública toda la aplicación del laboratorio.
 2. Antes de la exposición pública, una guarda opcional en `proxy.ts`: con `PET_ENABLED=1` y `VERCEL_ENV=preview`, responder 404 en las rutas comerciales públicas y en sus API (`/c`, `/club`, `/l`, `/s`, `/api/track`, `/api/leads`, `/api/local`, `/api/soluciones`, `/api/blob`, `/api/cron`). Es un cambio de código: requiere autorización y pruebas.
+
+## 15. Etapa 9.4 A.1: aislamiento integral de rutas del Preview Pet
+
+La guarda vive en `lib/pet/lab-guard.ts` y se aplica primero en `proxy.ts`. Es una capa previa: **no sustituye** la autorización de páginas, acciones de servidor ni API.
+
+### Modos
+- **`off`:** fuera de Vercel, o en Vercel sin señales del laboratorio Pet. SmartNFC funciona igual que antes.
+- **`lab`:** Vercel Preview con la configuración Pet validada por `verifyPreviewConfig`, en modo `runtime` (comprobaciones generales y listas prohibidas). Solo responde la lista explícita de rutas; el resto, 404.
+- **`deny`:** hay señales del laboratorio, pero la configuración es incompleta o contradictoria. Todo responde 404, incluido Pet.
+
+  Ejemplos: Production o Development de Vercel, `DIRECT_URL`, Resend, Blob, otra base, un origen comercial, `PET_ENABLED` distinto de 1 o una variable de laboratorio aislada.
+
+Las señales son: `PET_ENABLED=1`, `EMAIL_DELIVERY=preview-outbox`, `PET_PHOTO_STORE=db`, `PET_LAB_TAG_ORIGIN`, `PET_LAB_SIGNUP`, `PET_DB_MARKER` y `PET_DB_EXPECTED_*`.
+
+### Rutas permitidas en `lab`
+| Uso | Rutas |
+|---|---|
+| Ficha pública | `/pet/<código>` (12–27 caracteres alfanuméricos) |
+| Registro, confirmación y activación | `/activar-chapita`, con `confirmar`, `condiciones` y `privacidad` |
+| Panel del tutor | `/dashboard/mascotas` |
+| Superadmin Pet y buzón | `/superadmin/mascotas` y `/superadmin/mascotas/buzon` |
+| Acceso y recuperación | `/login`, `/olvide-mi-contrasena` y `/restablecer-contrasena` |
+| NextAuth (solo credenciales) | `/api/auth/{csrf,session,providers,signin[/credentials],callback/credentials,signout,error,_log}` |
+| Sesión del panel | `/api/panel-session` |
+| API Pet | `/api/pet/photo`, `/api/pet/photo/<32hex>.webp` y `/api/pet/scan` |
+| Estáticos | `/images/pet/*.webp`, `/brand/smartnfc-icon.png`, `/icon.png` y `/_next/static` |
+| Optimizador | `/_next/image`, solo para esos mismos estáticos (se normaliza `url`; se rechazan dominios externos y `..`) |
+
+**Redirecciones:**
+- `/` → `/login`;
+- `/superadmin` → `/superadmin/mascotas`;
+- `/dashboard` → según la sesión: SUPERADMIN a `/superadmin/mascotas`, otra sesión a `/dashboard/mascotas` y sin sesión a `/login`. Nunca se muestra el inicio comercial.
+
+**Indexación:**
+- `/robots.txt` responde `Disallow: /`;
+- toda respuesta lleva `X-Robots-Tag: noindex, nofollow, noarchive`, y los bloqueos y redirecciones además `no-store`.
+
+**Bloqueado:** el resto, incluidas las rutas comerciales de Personas, Empresas, Local, UV y Soluciones, `/c`, `/club`, `/l`, `/p`, `/q`, `/s`, `/t` y `/blog`, sus API (tracking, leads, eventos, cron, Blob, QR y PDF), `/sitemap.xml`, `/demo`, `/privacidad` y `/activar-cuenta`. Vale para cualquier método, para RSC y para acciones de servidor.
+
+**`matcher`.** Pasa de las rutas del panel a todas las solicitudes salvo `/_next/static`. La vinculación de sesión del panel solo se ejecuta en las rutas del `matcher` anterior (`PANEL_PATHS`), así que no cambia nada funcional fuera del laboratorio. **Antes de integrar a producción** hay que decidir si se acepta una invocación del proxy por solicitud o si se vuelve al `matcher` anterior fuera del laboratorio.
+
+### Pruebas (local, sin Neon)
+- **`pet-lab-guard.test.ts` (6), dentro de `test:pet`:**
+  - modos con 13 variantes contradictorias;
+  - inventario completo de `app/` (96 rutas, cada una clasificada);
+  - variantes dinámicas y del optimizador;
+  - el `proxy` real en `lab`, `deny` y `off`, con y sin sesión, RSC, acciones, cron con token y API directas;
+  - el `matcher` ampliado no aplica la vinculación de sesión fuera de `PANEL_PATHS`.
+- **Regresión:** `test:panel-session` 9/9 y `test:pet` 15/15.
+- **Autorización de la aplicación (sin sesión y entre tutores):** integración, acciones del panel, privacidad de fotos, ficha pública y Superadmin, 53/53 con PostgreSQL local desechable.
+- **HTTP contra el build de producción (`next start`), 19/19:**
+  - `off`: SmartNFC normal (robots, indexación y estáticos sin cambios; un fetch RSC público no exige sesión de panel);
+  - `lab`: 25 rutas y API comerciales con 404 y noindex; robots, redirecciones, `/login` (documento y RSC), CSRF, `_next/static`, estáticos e imagen Pet;
+  - `deny`: todo 404.
+
+  En `lab` se usó un host Neon ficticio y solo rutas que no consultan la base: **no se contactó Neon**. Las rutas Pet con datos se validarán en 9.4 B contra la base del laboratorio.

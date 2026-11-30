@@ -5,8 +5,18 @@ import {
   panelSessionContext,
 } from "./lib/panel-session";
 import { panelBootstrap, PANEL_TAB_BLOCKED, PANEL_TAB_QUERY } from "./lib/panel-tab";
+import {
+  PET_LAB_NOINDEX, PET_LAB_ROBOTS, petLabDashboardTarget, petLabGuardMode, petLabRoute, type PetLabRoute,
+} from "./lib/pet/lab-guard";
 
 const noStore = { "Cache-Control": "private, no-store, max-age=0" };
+
+// Rutas que cubría el matcher anterior: solo ellas pasan por la guarda de sesión del panel.
+const PANEL_PATHS = [
+  /^\/(dashboard|superadmin)(\/|$)/,
+  /^\/api\/(superadmin|physical-designs|local\/broadcast-exports|local\/points)(\/|$)/,
+  /^\/api\/(panel-session|auth\/signout|blob\/upload|local\/brand-upload|metrics\/details|leads\/export)$/,
+];
 
 async function submittedContext(request: NextRequest) {
   const header = request.headers.get(PANEL_SESSION_HEADER);
@@ -22,9 +32,9 @@ async function submittedContext(request: NextRequest) {
   return form?.get(PANEL_SESSION_HEADER) ?? null;
 }
 
-export async function proxy(request: NextRequest) {
+async function panelProxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const panel = /^\/(dashboard|superadmin)(\/|$)/.test(pathname);
+  const panel =/^\/(dashboard|superadmin)(\/|$)/.test(pathname);
   const check = pathname === PANEL_SESSION_CHECK;
   const headers = new Headers(request.headers);
   headers.delete(PANEL_CONTEXT_HEADER);
@@ -73,11 +83,42 @@ export async function proxy(request: NextRequest) {
   return NextResponse.next({ request: { headers } });
 }
 
+// Laboratorio Pet (lib/pet/lab-guard.ts): null permite continuar; cualquier otra respuesta corta la solicitud.
+async function petLabProxy(request: NextRequest, mode: "lab" | "deny") {
+  const { pathname, searchParams } = request.nextUrl;
+  const route: PetLabRoute = mode === "lab" ? petLabRoute(pathname, searchParams) : { kind: pathname === "/robots.txt" ? "robots" : "deny" };
+  if (route.kind === "allow") return null;
+  const headers = { ...noStore, "X-Robots-Tag": PET_LAB_NOINDEX };
+  if (route.kind === "robots") return new NextResponse(PET_LAB_ROBOTS, { headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } });
+  if (route.kind === "deny") return new NextResponse("No encontrado.", { status: 404, headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } });
+
+  let to = route.kind === "redirect" ? route.to : "/login";
+  if (route.kind === "dashboard") {
+    const secret = process.env.NEXTAUTH_SECRET;
+    const token = secret ? await getToken({
+      req: new NextRequest(request.url, { headers: { cookie: request.headers.get("cookie") ?? "" } }),
+      secret,
+    }) : null;
+    if (token) to = petLabDashboardTarget(token.role);
+  }
+  const response = NextResponse.redirect(new URL(to, request.url));
+  for (const [key, value] of Object.entries(headers)) response.headers.set(key, value);
+  return response;
+}
+
+export async function proxy(request: NextRequest) {
+  const mode = petLabGuardMode();
+  if (mode !== "off") {
+    const guarded = await petLabProxy(request, mode);
+    if (guarded) return guarded;
+  }
+  const response = PANEL_PATHS.some(path => path.test(request.nextUrl.pathname)) ? await panelProxy(request) : NextResponse.next();
+  if (mode === "lab") response.headers.set("X-Robots-Tag", PET_LAB_NOINDEX);
+  return response;
+}
+
 export const config = {
-  matcher: [
-    "/dashboard/:path*", "/superadmin/:path*", "/api/panel-session", "/api/auth/signout",
-    "/api/blob/upload", "/api/local/brand-upload", "/api/metrics/details",
-    "/api/leads/export", "/api/local/broadcast-exports/:path*",
-    "/api/local/points/:path*", "/api/superadmin/:path*", "/api/physical-designs/:path*",
-  ],
+  // Todas las solicitudes salvo los recursos compilados: la guarda del laboratorio Pet debe ver cada página, API,
+  // archivo de public/ e imagen optimizada. Fuera del laboratorio solo PANEL_PATHS hace trabajo (lo demás continúa).
+  matcher: ["/((?!_next/static/).*)"],
 };

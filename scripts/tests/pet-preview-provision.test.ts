@@ -38,7 +38,7 @@ test("Etapa 9.3: aprovisionamiento del Preview", { skip: !allowed }, async t => 
 
     await t.test("cadena del propietario: solo host directo exacto, rol y base esperados, TLS", () => {
       const ok = prov.checkOwnerUrl(neon("pet_lab_owner"), host);
-      assert.ok(ok.ok && ok.url!.endsWith("/smartnfc_pet_lab?sslmode=require") && !ok.url!.includes("channel_binding"));
+      assert.ok(ok.ok && ok.url!.endsWith("/smartnfc_pet_lab?sslmode=require&sslaccept=strict") && !ok.url!.includes("channel_binding"));
       const bad: [string, string, RegExp][] = [
         [neon("pet_lab_owner", "ep-sweet-night-bc5vbw3l-pooler.c-16.us-east-1.aws.neon.tech"), "ep-sweet-night-bc5vbw3l-pooler.c-16.us-east-1.aws.neon.tech", /sin pooler/],
         [neon("pet_lab_owner", "ep-otro-proyecto-123.c-16.us-east-1.aws.neon.tech"), host, /host distinto/],
@@ -48,6 +48,7 @@ test("Etapa 9.3: aprovisionamiento del Preview", { skip: !allowed }, async t => 
         [neon("pet_lab_owner", host, "?sslmode=disable"), host, /TLS/],
         [neon("pet_lab_owner", host, ""), host, /sslmode/],
         [neon("pet_lab_owner", host, "?sslmode=require&host=otro"), host, /no permitido/],
+        [neon("pet_lab_owner", host, "?sslmode=require&sslaccept=accept_invalid_certs"), host, /certificado verificado/],
         [neon("pet_lab_owner", "127.0.0.1"), "127.0.0.1", /host directo de Neon/],
         ["$dir = \"C:\\x\"\nNew-Item -ItemType Directory", host, /inválida/],
       ];
@@ -71,6 +72,14 @@ test("Etapa 9.3: aprovisionamiento del Preview", { skip: !allowed }, async t => 
       const plan = prov.buildPlan({ marker: a.marker, verifier: prov.scramVerifier(a.appPassword) }).join("\n");
       assert.ok(!plan.includes(a.appPassword), "la contraseña en claro nunca va en el SQL");
       assert.match(plan, /PASSWORD 'SCRAM-SHA-256\$4096:/);
+      // Neon: contraseña original solo en CREATE ROLE; el plan mostrado nunca la incluye.
+      const neonPlan = prov.buildPlan({ marker: a.marker, plaintext: a.appPassword });
+      assert.deepEqual(neonPlan.map((st, i) => [i, st.includes(a.appPassword)]).filter(([, x]) => x).map(([i]) => i), [0]);
+      assert.ok(neonPlan[0].startsWith('CREATE ROLE "pet_lab_app" LOGIN NOSUPERUSER'));
+      assert.ok(!prov.buildPlan({ marker: "x" }).join().includes(a.appPassword));
+      assert.match(prov.buildPlan({ marker: "x" })[0], /PASSWORD '<contraseña redactada>'$/);
+      assert.throws(() => prov.buildPlan({ marker: "x", verifier: "v", plaintext: "p" }));
+      assert.match(a.vars.DATABASE_URL, /\?sslmode=require&sslaccept=strict$/);
     });
 
     const plan = (marker: string) => prov.buildPlan({ ...names, marker, verifier: prov.scramVerifier(appPw) });

@@ -18,10 +18,10 @@ import { verifyEnvFile, verifyLiveIdentity } from "./verify-preview-env.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const NEON_DIRECT_HOST = /^ep-[a-z0-9-]+\.[a-z0-9.-]+\.neon\.tech$/;
-const OWNER_PARAMS = new Set(["sslmode", "channel_binding", "connect_timeout"]);
+const OWNER_PARAMS = new Set(["sslmode", "channel_binding", "connect_timeout", "sslaccept"]);
 export const PHOTO_QUOTA_MB = "20";
 
-/** Valida la cadena del propietario sin exponerla. Devuelve la URL normalizada (solo sslmode=require). */
+/** Valida la cadena del propietario sin exponerla. Devuelve la URL normalizada (TLS obligatorio y certificado verificado). */
 export function checkOwnerUrl(raw, expectHost, names = { owner: PET_PREVIEW_OWNER_ROLE, database: PET_PREVIEW_DB_NAME }) {
   const failures = [];
   let u;
@@ -37,6 +37,7 @@ export function checkOwnerUrl(raw, expectHost, names = { owner: PET_PREVIEW_OWNE
   for (const [k, v] of u.searchParams) {
     if (!OWNER_PARAMS.has(k)) failures.push(`parámetro no permitido (${k})`);
     if (k === "sslmode" && !["require", "verify-full"].includes(v)) failures.push("sslmode debe exigir TLS");
+    if (k === "sslaccept" && v !== "strict") failures.push("sslaccept debe ser strict (certificado verificado)");
   }
   if (!u.searchParams.has("sslmode")) failures.push("falta sslmode=require");
   if (failures.length) return { ok: false, failures };
@@ -44,9 +45,10 @@ export function checkOwnerUrl(raw, expectHost, names = { owner: PET_PREVIEW_OWNE
   return { ok: true, failures, url, host };
 }
 
-/** URL de conexión con TLS obligatorio; usuario y contraseña se codifican con la API URL. */
+/** URL de conexión con TLS obligatorio y certificado verificado; usuario y contraseña se codifican con la API URL. */
 export function pgUrl(user, password, host, database) {
-  const u = new URL(`postgresql://${host}/${database}?sslmode=require`);
+  // sslaccept=strict: Prisma valida el certificado y el nombre del servidor (por defecto los aceptaría sin validar).
+  const u = new URL(`postgresql://${host}/${database}?sslmode=require&sslaccept=strict`);
   u.username = user; u.password = password;
   return u.toString();
 }
@@ -67,9 +69,14 @@ const q = (id) => `"${id.replace(/"/g, '""')}"`;
 const lit = (s) => `'${s.replace(/'/g, "''")}'`;
 
 /** SQL de aprovisionamiento. Con verifier null, la contraseña aparece redactada (para mostrar el plan). */
-export function buildPlan({ owner = PET_PREVIEW_OWNER_ROLE, app = PET_PREVIEW_RUNTIME_ROLE, database = PET_PREVIEW_DB_NAME, marker, verifier }) {
+// Contraseña del rol: `verifier` (SCRAM calculado localmente; PostgreSQL local) o `plaintext` (solo Neon: su plano de
+// control exige la contraseña original y la convierte a SCRAM). Sin ninguna, el plan se muestra redactado.
+/** @param {{ owner?: string, app?: string, database?: string, marker: string, verifier?: string | null, plaintext?: string }} opts */
+export function buildPlan({ owner = PET_PREVIEW_OWNER_ROLE, app = PET_PREVIEW_RUNTIME_ROLE, database = PET_PREVIEW_DB_NAME, marker, verifier, plaintext }) {
+  if (verifier && plaintext) throw new Error("buildPlan: usar verifier o plaintext, no ambos");
+  const pw = verifier ? lit(verifier) : plaintext ? lit(plaintext) : "'<contraseña redactada>'";
   return [
-    `CREATE ROLE ${q(app)} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT PASSWORD ${verifier ? lit(verifier) : "'<verificador SCRAM>'"}`,
+    `CREATE ROLE ${q(app)} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT PASSWORD ${pw}`,
     `REVOKE ALL ON DATABASE ${q(database)} FROM PUBLIC`,
     `GRANT CONNECT ON DATABASE ${q(database)} TO ${q(app)}`,
     `REVOKE CREATE ON SCHEMA public FROM PUBLIC`,
@@ -117,7 +124,7 @@ export function provisionBlockers(s, { owner = PET_PREVIEW_OWNER_ROLE, database 
 // ~2 s con ~300 ms por ida y vuelta). Los tiempos globales de Prisma no cambian.
 export const PROVISION_TX_OPTIONS = Object.freeze({ maxWait: 15_000, timeout: 60_000 });
 
-export async function applyPlan(client, statements, expect) {
+export async function applyPlan(client, statements, expect, { redact = /** @type {string[]} */ ([]) } = {}) {
   let phase = "apertura de la transacción";
   try {
     await client.$transaction(async (tx) => {
@@ -127,13 +134,13 @@ export async function applyPlan(client, statements, expect) {
       for (const [i, s] of statements.entries()) {
         phase = `sentencia ${i + 1} (${statementKind(s)})`;
         try { await tx.$executeRawUnsafe(s); }
-        catch (e) { throw new Error(`sentencia ${i + 1} (${statementKind(s)}) falló: ${pgErrorSummary(e)}`); }
+        catch (e) { throw new Error(`sentencia ${i + 1} (${statementKind(s)}) falló: ${pgErrorSummary(e, redact)}`); }
       }
       phase = "confirmación de la transacción";
     }, { ...PROVISION_TX_OPTIONS });
   } catch (e) {
     if (e instanceof Error && /^(aprovisionamiento rechazado|sentencia \d+ )/.test(e.message)) throw e;
-    throw new Error(`fase ${phase}: ${pgErrorSummary(e)}`);
+    throw new Error(`fase ${phase}: ${pgErrorSummary(e, redact)}`);
   }
 }
 
@@ -141,14 +148,15 @@ export async function applyPlan(client, statements, expect) {
 export const statementKind = (sql) => sql.trim().split(/\s+/).slice(0, 3).filter(w => /^[A-Z]+$/.test(w)).join(" ") || "SQL";
 
 /** Código (Prisma P…, SQLSTATE) y mensaje, sin verificadores SCRAM, marcadores, literales, credenciales ni URL. */
-export function pgErrorSummary(e) {
+export function pgErrorSummary(e, redact = /** @type {string[]} */ ([])) {
   const err = /** @type {any} */ (e) ?? {};
   const meta = err.meta ?? {}, text = String(err.message ?? "");
   const sqlstate = meta.code ?? /Code: `?([0-9A-Z]{5})/.exec(text)?.[1];
   const prisma = typeof err.code === "string" && /^P\d{4}$/.test(err.code) ? err.code : undefined;
   const code = [prisma, sqlstate && `SQLSTATE ${sqlstate}`].filter(Boolean).join(" · ") || `${err.name ?? err.constructor?.name ?? "Error"} sin código`;
-  const rawMsg = meta.message ?? /Message: `?([^`\n]+)/.exec(text)?.[1] ?? text.split("\n").map(l => l.trim()).filter(Boolean).pop() ?? "";
-  const msg = String(rawMsg)
+  let rawMsg = String(meta.message ?? /Message: `?([^`\n]+)/.exec(text)?.[1] ?? text.split("\n").map(l => l.trim()).filter(Boolean).pop() ?? "");
+  for (const secret of redact) if (secret) rawMsg = rawMsg.split(secret).join("<secreto>");
+  const msg = rawMsg
     .replace(/SCRAM-SHA-256\$[^\s'"]+/g, "<verificador>").replace(/postgres(ql)?:\/\/\S+/g, "<url>")
     .replace(/smartnfc-pet-[a-z0-9-]+/gi, "<marcador>").replace(/'[^']*'/g, "'…'").replace(/\s+/g, " ").trim().slice(0, 200);
   return `${code}${msg ? ` · ${msg}` : ""}`;
@@ -194,7 +202,7 @@ const rejected = (e) => e instanceof Error && e.message.startsWith("aprovisionam
  *   pendientes. Si el rol o el marcador existen (commit confirmado o incierto) se conservan para `recover`.
  * - Fallo al renombrar tras el commit: los pendientes se conservan para `recover`.
  */
-export async function provisionApply({ client: db, statements, expect = {}, out, texts, inspectAfter, fsx = { rename: renameSync } }) {
+export async function provisionApply({ client: db, statements, expect = {}, out, texts, inspectAfter, redact = /** @type {string[]} */ ([]), fsx = { rename: renameSync } }) {
   const paths = VAR_FILES.map(f => join(out, f));
   if (paths.some(p => existsSync(p) || existsSync(`${p}.pending`))) return { ok: false, state: "sin cambios", failures: ["ya existen archivos de variables (finales o pendientes); usar recover o revisarlos"] };
   const written = [];
@@ -203,11 +211,11 @@ export async function provisionApply({ client: db, statements, expect = {}, out,
     for (const p of written) rmSync(p, { force: true });
     return { ok: false, state: "sin cambios", failures: ["no se pudieron escribir las credenciales; la base no se modificó"] };
   }
-  try { await applyPlan(db, statements, expect); }
+  try { await applyPlan(db, statements, expect, { redact }); }
   catch (e) {
     let st = null;
     try { st = await inspectAfter(); } catch { /* estado desconocido */ }
-    const detail = e instanceof Error && /^(aprovisionamiento rechazado|sentencia \d+ |fase )/.test(e.message) ? e.message : `fase desconocida: ${pgErrorSummary(e)}`;
+    const detail = e instanceof Error && /^(aprovisionamiento rechazado|sentencia \d+ |fase )/.test(e.message) ? e.message : `fase desconocida: ${pgErrorSummary(e, redact)}`;
     if (rejected(e) || (st && !st.appRoleExists && !st.marker)) {
       for (const p of written) rmSync(p, { force: true });
       return { ok: false, state: "sin cambios", failures: rejected(e) ? [detail] : ["la transacción falló y se revirtió (nada aplicado)", detail] };
@@ -309,6 +317,7 @@ export async function finalizeProvisioned(env, { app = PET_PREVIEW_RUNTIME_ROLE,
 }
 
 async function main(argv) {
+  process.env.CHECKPOINT_DISABLE = "1"; // sin telemetría de Prisma
   const a = args(argv);
   const fail = (msgs) => { console.error("[pet-provision] rechazado:"); for (const m of msgs) console.error(`  - ${m}`); return 1; };
   const inspectUrl = async (url) => { const c = await client(url); try { return await inspectDatabase(c); } finally { await c.$disconnect().catch(() => undefined); } };
@@ -370,8 +379,9 @@ async function main(argv) {
       return 0;
     }
 
-    const ap = await provisionApply({ client: db, out: a.out, texts: [serialize(cfg.vars), serialize(cfg.migrateVars)],
-      statements: buildPlan({ marker: cfg.marker, verifier: scramVerifier(cfg.appPassword) }), inspectAfter: () => inspectUrl(o.url) });
+    // Neon: contraseña original solo en CREATE ROLE, por TLS verificado; redactada en cualquier error.
+    const ap = await provisionApply({ client: db, out: a.out, texts: [serialize(cfg.vars), serialize(cfg.migrateVars)], redact: [cfg.appPassword, o.url],
+      statements: buildPlan({ marker: cfg.marker, plaintext: cfg.appPassword }), inspectAfter: () => inspectUrl(o.url) });
     if (!ap.ok) return fail([`estado: ${ap.state}`, ...ap.failures]);
     const live = await verifyLiveIdentity(cfg.migrateVars, ["DATABASE_URL", "DIRECT_URL"]);
     console.log(`[pet-provision] rol ${PET_PREVIEW_RUNTIME_ROLE} creado, marcador fijado y variables escritas en ${a.out}`);

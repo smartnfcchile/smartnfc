@@ -171,6 +171,36 @@ test("Etapa 9.3: marcador persistente y recuperación del aprovisionamiento", { 
       assert.equal(leak, "P2010 · SQLSTATE 42501 · ERROR: x '…' <verificador> <marcador> <url>");
       for (const r of [r1, r2]) assert.ok(!JSON.stringify(r).includes(appPw) && !JSON.stringify(r).includes(marker));
     });
+
+    await t.test("contraseña original (método Neon): aplica en local, entra y nunca aparece en errores ni resultados", async () => {
+      const s = await scenario(), d = dir("plain"), marker = newMarker(), appPw = randomBytes(32).toString("base64url");
+      const ok = await prov.provisionApply({ client: connect(s.ownerUrl), out: d, texts: s.texts(appPw, marker), expect: s.names, inspectAfter: s.inspect,
+        redact: [appPw], statements: prov.buildPlan({ ...s.names, marker, plaintext: appPw }) });
+      assert.deepEqual([ok.ok, ok.state], [true, "confirmado"]);
+      assert.ok(!JSON.stringify(ok).includes(appPw));
+      const app = connect(s.urlFor(s.names.app, appPw));
+      assert.deepEqual(await app.$queryRawUnsafe(`SELECT current_user AS u`), [{ u: s.names.app }]);
+      // El servidor la guarda como SCRAM, nunca en claro (vista por el administrador local).
+      const [h] = await admin.$queryRawUnsafe<{ scram: boolean; plain: boolean }[]>(`SELECT rolpassword LIKE 'SCRAM-SHA-256$%' AS scram, rolpassword = $1 AS plain FROM pg_authid WHERE rolname = $2`, appPw, s.names.app);
+      assert.deepEqual(h, { scram: true, plain: false });
+
+      // Fallo en CREATE ROLE con la contraseña original: diagnóstico y resultado sin ella.
+      const s2 = await scenario(), d2 = dir("plain-fail");
+      // PostgreSQL repite el valor en el mensaje (invalid input syntax … "<valor>"): la redacción explícita lo cubre.
+      const bad = await prov.provisionApply({ client: connect(s2.ownerUrl), out: d2, texts: s2.texts(appPw, marker), expect: s2.names, inspectAfter: s2.inspect,
+        redact: [appPw], statements: [...prov.buildPlan({ ...s2.names, marker, plaintext: appPw }), `SELECT ${"'"}${appPw}${"'"}::int`] });
+      assert.deepEqual([bad.ok, bad.state], [false, "sin cambios"]);
+      assert.match(bad.failures.join(), /sentencia 9 \(SELECT\) falló: P2010 · SQLSTATE 22P02/);
+      assert.ok(!JSON.stringify(bad).includes(appPw) && !JSON.stringify(bad).includes(marker), JSON.stringify(bad));
+      assert.ok(!(await s2.inspect()).appRoleExists);
+
+      // Errores desconocidos de Prisma y del plano de control de Neon con la contraseña sin comillas: redactada.
+      const cp = Object.assign(new Error(`Invalid invocation\nError in connector: ERROR: Received HTTP code 400 from control plane: {"error":"bad password ${appPw}","request_id":"r-1"}`), { name: "PrismaClientUnknownRequestError" });
+      const sum = prov.pgErrorSummary(cp, [appPw]);
+      assert.ok(!sum.includes(appPw) && sum.includes("<secreto>") && sum.includes("control plane"), sum);
+      const unknown = prov.pgErrorSummary({ message: `fallo con ${appPw} y ${s.ownerUrl}` }, [appPw, s.ownerUrl]);
+      assert.ok(!unknown.includes(appPw) && !unknown.includes(new URL(s.ownerUrl).password), unknown);
+    });
   } finally {
     for (const c of clients) await c.$disconnect().catch(() => undefined);
     rmSync(tmp, { recursive: true, force: true });

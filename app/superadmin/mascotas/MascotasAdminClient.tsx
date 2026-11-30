@@ -30,7 +30,7 @@ function saveFile(filename: string, content: string, type: string) {
   if (!content.startsWith("data:")) setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export default function MascotasAdminClient({ initial, origin, commercialAllowed }: { initial: { stats: Stats; batches: Batch[]; tags: Tags; audit: Audit }; origin: string; commercialAllowed: boolean }) {
+export default function MascotasAdminClient({ initial, origin, labOrigin, commercialAllowed }: { initial: { stats: Stats; batches: Batch[]; tags: Tags; audit: Audit }; origin: string; labOrigin?: string | null; commercialAllowed: boolean }) {
   const [stats, setStats] = useState(initial.stats);
   const [batches, setBatches] = useState(initial.batches);
   const [audit, setAudit] = useState(initial.audit);
@@ -110,7 +110,7 @@ export default function MascotasAdminClient({ initial, origin, commercialAllowed
                 <option value="LAB">Laboratorio (PET-LAB, no comercializable)</option><option value="COMMERCIAL">Comercial (PET-COM)</option></select></label>
             : <p className="text-xs font-bold text-slate-600 dark:text-slate-300">Tipo de lote: <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-red-600">Laboratorio · PET-LAB</span> <span className="font-normal text-slate-500">(los lotes comerciales solo se generan en producción)</span></p>}
           <p className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300"><AlertTriangle size={14} className="mr-1 inline" aria-hidden />
-            Los códigos privados se entregan <b>una sola vez</b> al generar el lote y no pueden recuperarse. Si el archivo se pierde, puedes reemitir los códigos de las chapitas sin activar (invalida los anteriores). Los QR apuntan a {origin}/pet/… y nunca contienen el código privado.</p>
+            Los códigos privados se entregan <b>una sola vez</b> al generar el lote y no pueden recuperarse. Si el archivo se pierde, puedes reemitir los códigos de las chapitas sin activar (invalida los anteriores). Los QR apuntan a {origin}/pet/…{labOrigin ? <> (lotes LAB: {labOrigin}/pet/…)</> : null} y nunca contienen el código privado.</p>
           <button type="submit" disabled={busy} className={`${btn} bg-blue-600 text-white`}>Generar lote</button>
         </form>
         {created && <p className="mt-3 text-xs text-slate-500">Último lote: <b>{created.ref}</b> ({created.quantity} chapitas). El archivo privado ya no se puede volver a descargar.</p>}

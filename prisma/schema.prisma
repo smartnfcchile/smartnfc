@@ -1407,3 +1407,23 @@ model PetLegalAcceptance {
 
   @@index([userId])
 }
+
+// Fotos Pet del Preview de laboratorio (etapa 9.2). Solo con base Pet verificada; nunca en producción.
+model PetPhotoObject {
+  key       String   @id
+  data      Bytes
+  size      Int
+  createdAt DateTime @default(now())
+}
+
+// Buzón simulado del Preview de laboratorio (etapa 9.2): reemplaza a Resend; solo SUPERADMIN lo lee; vence en 60 min.
+model LabOutboxMessage {
+  id        String   @id @default(cuid())
+  recipient String
+  subject   String
+  html      String
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}

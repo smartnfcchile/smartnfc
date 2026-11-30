@@ -4,15 +4,39 @@ import sharp from "sharp";
 import { prisma } from "../prisma";
 import { PetError, isClaimCoolingDown } from "./repo";
 import { ACTIVATION_CODE_LENGTH, hashActivationCode, isPublicCodeShape, normalizeCode, randomCode } from "./codes";
+import { NTAG213_USER_BYTES, PET_COMMERCIAL_ORIGIN as COMMERCIAL_ORIGIN, checkLabOrigin, ndefUriTlvBytes } from "./preview-config.mjs";
 
 // Inventario comercial SmartNFC Pet (uso exclusivo de Superadmin: la autorización se valida en cada
 // acción de servidor antes de llamar a estas funciones). Nunca expone ni reconstruye códigos privados.
 type Db = PrismaClient;
 
-// Destino comercial impreso en chapitas y QR: siempre el dominio público, nunca localhost.
-export const PET_COMMERCIAL_ORIGIN = "https://www.smartnfc.cl";
+// Destino comercial impreso en chapitas y QR: siempre el dominio público, nunca localhost. No cambia nunca.
+export const PET_COMMERCIAL_ORIGIN: string = COMMERCIAL_ORIGIN;
 export const LAB_EXPORT_NOTICE = "LABORATORIO - NO VÁLIDO PARA COMERCIALIZACIÓN";
-export const tagUrl = (publicCode: string, source: "qr" | "nfc") => `${PET_COMMERCIAL_ORIGIN}/pet/${publicCode}?s=${source}`;
+export const tagUrl = (publicCode: string, source: "qr" | "nfc", origin = PET_COMMERCIAL_ORIGIN) => `${origin}/pet/${publicCode}?s=${source}`;
+
+// Origen de las URL grabadas (etapa 9.2). Lotes comerciales: siempre el dominio comercial. Lotes LAB (y chapitas sin
+// lote): PET_LAB_TAG_ORIGIN validado (https, *.vercel.app, nunca comercial, igual a NEXT_PUBLIC_APP_URL); nunca en
+// producción. En Vercel sin PET_LAB_TAG_ORIGIN la exportación LAB se rechaza; en el laboratorio local se conserva el
+// dominio comercial con la leyenda LAB.
+type Env = Record<string, string | undefined>;
+export function tagOrigin(kind: PetTagBatchKind | null | undefined, env: Env = process.env): string {
+  if (kind === "COMMERCIAL") return PET_COMMERCIAL_ORIGIN;
+  if (env.VERCEL_ENV === "production") throw new PetError("Las chapitas de laboratorio no se exportan en producción.");
+  if (!env.PET_LAB_TAG_ORIGIN) {
+    if (env.VERCEL_ENV || env.VERCEL === "1") throw new PetError("Configura PET_LAB_TAG_ORIGIN para exportar chapitas de laboratorio.");
+    return PET_COMMERCIAL_ORIGIN;
+  }
+  const r = checkLabOrigin(env.PET_LAB_TAG_ORIGIN, env.NEXT_PUBLIC_APP_URL ?? "");
+  if (!r.ok) throw new PetError(`Origen de laboratorio no autorizado: ${r.reason}.`);
+  return r.origin;
+}
+// Comprueba que la URL quepa en la memoria de usuario de un NTAG213 como registro NDEF URI.
+export function assertFitsNtag213(urls: string[]) {
+  const max = Math.max(0, ...urls.map(ndefUriTlvBytes));
+  if (max > NTAG213_USER_BYTES) throw new PetError(`La URL ocupa ${max} bytes NDEF y no cabe en NTAG213 (${NTAG213_USER_BYTES}).`);
+  return max;
+}
 
 export async function getPetAdminStats(db: Db = prisma) {
   const since30 = new Date(Date.now() - 30 * 86_400_000);
@@ -165,16 +189,18 @@ export async function exportBatchPublic(batchId: string, db: Db = prisma) {
   const batch = await db.petTagBatch.findUnique({ where: { id: batchId }, include: { tags: { orderBy: { publicCode: "asc" }, select: { publicCode: true, status: true } } } });
   if (!batch) throw new PetError("Lote no encontrado.");
   const ref = batchRef(batch.id, batch.createdAt, batch.kind), lab = isLabBatch(batch);
+  const origin = tagOrigin(batch.kind);
+  const ndef = assertFitsNtag213(batch.tags.map(t => tagUrl(t.publicCode, "nfc", origin)));
   return { ref, filename: `${ref}-codigos-publicos${lab ? "-NO-VALIDO-LAB" : ""}.csv`, csv: toCsv(["lote", "identificacion", "codigo_publico", "url_nfc", "url_qr", "estado", "tipo"],
-    batch.tags.map(t => [ref, batch.label, t.publicCode, tagUrl(t.publicCode, "nfc"), tagUrl(t.publicCode, "qr"), t.status, batch.kind]),
-    [...(lab ? [LAB_EXPORT_NOTICE] : []), "Contiene solo códigos públicos. Los códigos privados se entregan una única vez al generar el lote."]) };
+    batch.tags.map(t => [ref, batch.label, t.publicCode, tagUrl(t.publicCode, "nfc", origin), tagUrl(t.publicCode, "qr", origin), t.status, batch.kind]),
+    [...(lab ? [LAB_EXPORT_NOTICE, `NFC: registro NDEF de hasta ${ndef} de ${NTAG213_USER_BYTES} bytes (NTAG213). Piloto: no bloquear los chips contra escritura.`] : []), "Contiene solo códigos públicos. Los códigos privados se entregan una única vez al generar el lote."]) };
 }
 
 // PNG para pruebas de impresión: QR (solo URL pública) con franja de laboratorio estampada.
 export async function tagQrPng(tagId: string, db: Db = prisma) {
   const tag = await db.petTag.findUnique({ where: { id: tagId }, select: { publicCode: true, batch: { select: { id: true, createdAt: true, kind: true } } } });
   if (!tag || !isPublicCodeShape(tag.publicCode)) throw new PetError("Chapita no encontrada.");
-  const qr = await QRCode.toBuffer(tagUrl(tag.publicCode, "qr"), { width: 600, margin: 2, errorCorrectionLevel: "M", color: { dark: "#1c1917", light: "#ffffff" } });
+  const qr = await QRCode.toBuffer(tagUrl(tag.publicCode, "qr", tagOrigin(tag.batch?.kind)), { width: 600, margin: 2, errorCorrectionLevel: "M", color: { dark: "#1c1917", light: "#ffffff" } });
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   // Lotes LAB (y chapitas sin lote): franja roja de laboratorio. Lotes comerciales: solo el código público.
   const lab = isLabBatch(tag.batch);

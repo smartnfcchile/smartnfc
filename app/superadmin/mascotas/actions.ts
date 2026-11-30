@@ -84,3 +84,17 @@ export async function unlockLockedTag(tagId: string, reason: string) {
 export async function refreshOverview() {
   return guarded(async () => ({ stats: await inv.getPetAdminStats(), batches: await inv.listBatches(), audit: await inv.listPetAudit() }));
 }
+
+// Buzón simulado del Preview (etapa 9.2): SUPERADMIN, Pet disponible y compuerta del buzón (base verificada, sin
+// Resend). Las acciones nunca devuelven el contenido de los mensajes.
+export async function deletePreviewOutboxMessageAction(messageId: string) {
+  return guarded(async () => ({ deleted: await (await import("../../../lib/email/preview-outbox")).deletePreviewOutboxMessage(id(messageId)) }));
+}
+export async function purgeExpiredPreviewOutboxAction() {
+  return guarded(async () => {
+    const outbox = await import("../../../lib/email/preview-outbox");
+    const ready = await outbox.previewOutboxReady();
+    if (!ready.ok) throw new PetError("Buzón simulado no disponible.");
+    return { purged: await outbox.purgeExpiredPreviewOutbox() };
+  });
+}

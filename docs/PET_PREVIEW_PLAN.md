@@ -1,6 +1,6 @@
 # SmartNFC Pet — Plan de Preview independiente (etapa 9.1)
 
-Estado: **solo planificación**. Nada de este documento se ha ejecutado. Cada paso marcado con 🔐 requiere autorización
+Estado: pasos **A y B implementados en laboratorio (etapa 9.2)**; C a G sin ejecutar. Cada paso marcado con 🔐 requiere autorización
 explícita antes de realizarse. NO GO para producción y Preview hasta completar la fase de validación.
 
 ## 0. Estado de partida (verificado el 2026-11-30)
@@ -14,7 +14,7 @@ explícita antes de realizarse. NO GO para producción y Preview hasta completar
   - `20261130130000_pet_signup_request`
   - `20261201090000_pet_signup_confirm_password`
 
-  La base del Preview se crea desde cero con las **35 migraciones** del repositorio.
+  La base del Preview se crea desde cero con las **36 migraciones** del repositorio (9.2 agrega `20261202090000_pet_preview_storage`).
 - **Riesgo detectado:** `vercel.json` solo desactiva los despliegues automáticos de `uv2` y `uv21`. Hoy, un push de `feat/pet-v1-lab` generaría un Preview automático en el proyecto principal, con sus variables de Preview compartidas. Ver §6.
 
 ## 1. Arquitectura propuesta
@@ -67,7 +67,9 @@ Todas son **nuevas y exclusivas**. Ningún secreto se reutiliza del laboratorio 
 | `PET_LAB_SIGNUP` | `1` | `petSignupEnabled` ya lo bloquea en producción |
 | `EMAIL_DELIVERY` | `preview-outbox` (nuevo, §5) | |
 | `PET_PHOTO_STORE` | `db` (nuevo, §4) | `PET_PHOTO_DIR` no se define (Vercel no tiene disco persistente) |
-| `PET_LAB_TAG_ORIGIN` | URL estable del Preview (nuevo, §7) | Solo para lotes LAB |
+| `PET_LAB_TAG_ORIGIN` | URL estable del Preview (§7) | Solo lotes LAB; *.vercel.app; igual a `NEXT_PUBLIC_APP_URL` |
+| `PET_PHOTO_QUOTA_MB` | opcional, 1–400 (por defecto 200) | Cupo total de fotos en la base |
+| `EMAIL_FROM` | opcional | No se usa con el buzón simulado |
 
 **Prohibidas en este proyecto** (la verificación previa al despliegue debe fallar si alguna existe):
 - `RESEND_API_KEY`, `BLOB_READ_WRITE_TOKEN`, `BLOB_STORE_ID`;
@@ -219,3 +221,38 @@ Sin servicios nuevos contratados.
 3. Exposición pública de la aplicación completa sobre una base de laboratorio.
 4. El alias de URL cambia si se renombra la rama o el proyecto, lo que invalida las chapitas grabadas.
 5. Retención de datos vinculables (§9).
+
+## 12. Implementado en la etapa 9.2 (pasos A y B)
+
+- **B:** `vercel.json` excluye `feat/pet-v1-lab` por nombre exacto (`git.deploymentEnabled`, según la documentación oficial de Vercel). Se conservan las exclusiones `uv2` y `uv21` y el `ignoreCommand`. Es un commit independiente.
+- **A1, fotos en la base:**
+  - `DbPhotoStore` en `lib/pet/photo-store.ts`, tabla `PetPhotoObject`;
+  - se activa con `PET_PHOTO_STORE=db`, solo con `VERCEL_ENV=preview` y `PET_ENABLED=1`. En producción o en local devuelve `null`;
+  - antes de cada operación exige la identidad de la base verificada en vivo (`lib/pet/preview-lab.ts`, caché positiva de 5 min);
+  - hasta 300 KB por objeto y un cupo total `PET_PHOTO_QUOTA_MB`, serializado con un bloqueo consultivo, de modo que las cargas concurrentes no lo superan;
+  - mantiene la optimización WebP, la autorización por propietario, la eliminación de cuenta y la limpieza de huérfanos.
+- **A2, buzón simulado:**
+  - `EMAIL_DELIVERY=preview-outbox` (`lib/email/preview-outbox.ts`, tabla `LabOutboxMessage`). Se evalúa antes que Resend y **nunca** cae a él;
+  - exige Preview, base verificada y ausencia de `RESEND_API_KEY`, y solo acepta destinatarios `*.test`. Los mensajes vencen a los 60 minutos;
+  - cada entrega y el mantenimiento eliminan los vencidos;
+  - lectura en `/superadmin/mascotas/buzon`, solo SUPERADMIN, en un iframe sin scripts, sin caché ni indexación. Las acciones validan SUPERADMIN y nunca devuelven contenido.
+- **A3, chapitas LAB:**
+  - `tagOrigin()` en `lib/pet/inventory.ts`: los lotes comerciales usan siempre `https://www.smartnfc.cl`;
+  - los lotes LAB usan `PET_LAB_TAG_ORIGIN`, que debe ser https, *.vercel.app, igual a `NEXT_PUBLIC_APP_URL` y nunca smartnfc.cl ni sus subdominios;
+  - en Vercel sin origen LAB, la exportación LAB se rechaza; en producción, siempre;
+  - el CSV y el PNG mantienen la leyenda LAB. El CSV indica los bytes NDEF y «no bloquear los chips contra escritura»;
+  - la exportación se rechaza si una URL no cabe en NTAG213 (144 bytes).
+- **A4, verificador previo al despliegue:**
+  - el núcleo, sin dependencias, está en `lib/pet/preview-config.mjs`; el script es `scripts/pet/verify-preview-env.mjs`;
+  - `--vars <archivo> [--check-db] [--migrate]`: lista blanca estricta de variables y verificación en vivo de base y marcador. Se usa `--vars` porque `--env-file` es una opción del propio Node;
+  - `--build` corre en `prebuild`. Solo actúa en Vercel con `PET_ENABLED=1`: allí falla en producción y ante cualquier configuración incompleta o insegura;
+  - nunca imprime valores.
+- **Migración:** `scripts/pet/migrate-preview.mjs --vars <archivo> [--dry-run]` exige la configuración completa (incluida `DIRECT_URL` con `pet_lab_owner`) y la identidad en vivo de ambas URL **antes** de ejecutar `prisma migrate deploy`, únicamente contra `DIRECT_URL`.
+
+### Procedimiento actualizado para C a E (requiere autorización)
+
+1. Crear localmente, fuera del repositorio, `pet-preview.vars` (variables §3) y `pet-preview-migrate.vars` (las mismas + `DIRECT_URL`).
+2. `node scripts/pet/verify-preview-env.mjs --vars pet-preview.vars` → debe decir «configuración verificada».
+3. Tras crear Neon y fijar el marcador: `node scripts/pet/migrate-preview.mjs --vars pet-preview-migrate.vars --dry-run` y luego sin `--dry-run`.
+4. `node scripts/pet/verify-preview-env.mjs --vars pet-preview.vars --check-db`.
+5. Cargar en el proyecto Vercel Pet exactamente las variables del archivo verificado (sin `DIRECT_URL`). El `prebuild` vuelve a verificarlas en el build.

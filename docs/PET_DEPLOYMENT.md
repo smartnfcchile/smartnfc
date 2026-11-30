@@ -107,3 +107,11 @@ Estado: **preparado, no ejecutado**. NO GO para producción y Preview. Ningún p
   - registra la auditoría `PET_ACCOUNT_DELETED` sin datos personales.
 
   Después borra los archivos de fotos. `verifyPetAccountDeletion` comprueba el resultado, y un segundo intento no tiene efectos.
+
+## Recuperación de contraseña general (etapa 8.6, R1)
+
+- `completePasswordResetAction` consume el token con `updateMany` condicionado (`usedAt` nulo y vigente) dentro de la misma transacción que cambia la contraseña. Si `count` no es 1, devuelve el error neutral de siempre. En consumo concurrente solo una solicitud tiene éxito (`test:auth:reset`).
+- Al usar un enlace se invalidan los demás enlaces pendientes del mismo usuario.
+- Pendiente de evaluación, sin aplicar:
+  - **cerrar sesiones anteriores** al cambiar la contraseña. Las sesiones JWT de NextAuth no se guardan en la base; habría que agregar una versión de credenciales en el usuario y comprobarla en cada solicitud. Es un cambio de autenticación general con migración.
+  - **token en el fragmento** (`#t=`). Requiere leer el token en el cliente y aceptar también `?token=` para los enlaces ya emitidos (60 min), hasta que venzan.

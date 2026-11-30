@@ -828,14 +828,26 @@ export async function completePasswordResetAction(token: string, passwordPlain: 
   const hash = await bcrypt.hash(passwordPlain, 12);
 
   await prisma.$transaction(async (tx) => {
+    // Consumo atómico del token: solo una solicitud concurrente puede marcarlo como usado. Se revalidan uso
+    // previo y vigencia en la misma sentencia; si otra solicitud ganó, se responde el mismo error neutral.
+    const now = new Date();
+    const consumed = await tx.passwordResetToken.updateMany({
+      where: { id: resetToken.id, usedAt: null, expiresAt: { gt: now } },
+      data: { usedAt: now }
+    });
+    if (consumed.count !== 1) {
+      throw new Error("El enlace es inválido o ha expirado.");
+    }
+
+    // Los demás enlaces de recuperación pendientes del usuario dejan de servir.
+    await tx.passwordResetToken.updateMany({
+      where: { userId: resetToken.userId, usedAt: null, id: { not: resetToken.id } },
+      data: { expiresAt: now }
+    });
+
     await tx.user.update({
       where: { id: resetToken.userId },
       data: { password: hash }
-    });
-
-    await tx.passwordResetToken.update({
-      where: { id: resetToken.id },
-      data: { usedAt: new Date() }
     });
 
     await tx.adminAuditLog.create({

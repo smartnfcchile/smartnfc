@@ -1,7 +1,7 @@
 import { prisma } from "./prisma";
 import { hashIp } from "./security";
 
-export type RateLimitAction = "LOCAL_VIEW" | "LOCAL_SUBSCRIBE" | "LOCAL_WHATSAPP_REDIRECT" | "LOCAL_VCF_DOWNLOAD" | "PUBLIC_LEAD_CAPTURE" | "PUBLIC_EVENT_TRACK" | "PASSWORD_RESET" | "LOCAL_BRAND_UPLOAD" | "CAMPAIGN_IMAGE_UPLOAD";
+export type RateLimitAction = "LOCAL_VIEW" | "LOCAL_SUBSCRIBE" | "LOCAL_WHATSAPP_REDIRECT" | "LOCAL_VCF_DOWNLOAD" | "PUBLIC_LEAD_CAPTURE" | "PUBLIC_EVENT_TRACK" | "PASSWORD_RESET" | "LOCAL_BRAND_UPLOAD" | "CAMPAIGN_IMAGE_UPLOAD" | "PET_VIEW" | "PET_LOOKUP_MISS" | "PET_SCAN";
 
 interface RateLimitConfig {
   limit: number;
@@ -17,7 +17,10 @@ const ACTION_CONFIGS: Record<RateLimitAction, RateLimitConfig> = {
   PUBLIC_EVENT_TRACK: { limit: 120, windowSeconds: 60 },     // analítica pública, evita inundación
   PASSWORD_RESET: { limit: 3, windowSeconds: 900 },          // 3 solicitudes por 15 minutos
   CAMPAIGN_IMAGE_UPLOAD: { limit: 20, windowSeconds: 600 },
-  LOCAL_BRAND_UPLOAD: { limit: 30, windowSeconds: 600 }      // 30 imágenes por 10 minutos por usuario (logo, portada, promociones)
+  LOCAL_BRAND_UPLOAD: { limit: 30, windowSeconds: 600 },     // 30 imágenes por 10 minutos por usuario (logo, portada, promociones)
+  PET_VIEW: { limit: 30, windowSeconds: 60 },              // fichas Pet consultadas por IP
+  PET_LOOKUP_MISS: { limit: 10, windowSeconds: 600 },      // códigos Pet inexistentes o inactivos por IP (anti-enumeración)
+  PET_SCAN: { limit: 1, windowSeconds: 1800 }              // una lectura por IP y chapita cada 30 minutos
 };
 
 /**
@@ -88,5 +91,21 @@ export async function checkRateLimit(
     return process.env.NODE_ENV === "production"
       ? { allowed: false, remaining: 0 }
       : { allowed: true, remaining: 1 };
+  }
+}
+
+/**
+ * Consulta si una clave ya superó su límite en la ventana actual, sin registrar un intento.
+ */
+export async function isRateLimited(ip: string, action: RateLimitAction, keyPart?: string): Promise<boolean> {
+  const config = ACTION_CONFIGS[action];
+  const windowMs = config.windowSeconds * 1000;
+  const windowStart = new Date(Math.floor(Date.now() / windowMs) * windowMs);
+  const keyHash = hashIp(`${ip.trim()}:${action}:${keyPart || ""}`);
+  try {
+    const row = await prisma.publicRateLimit.findUnique({ where: { keyHash_action_windowStart: { keyHash, action, windowStart } }, select: { count: true } });
+    return (row?.count ?? 0) >= config.limit;
+  } catch {
+    return process.env.NODE_ENV === "production";
   }
 }

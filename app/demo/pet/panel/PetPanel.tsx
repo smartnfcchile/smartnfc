@@ -360,7 +360,7 @@ function TagTab({ pet, update, say, live, run, busy }: { pet: Pet; update: (patc
   const [codes, setCodes] = useState<TagCodes>({ publicCode: "", activationCode: "" });
   const [replacing, setReplacing] = useState(false);
   const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => "");
-  const url = live ? (pet.tag.code && origin ? `${origin}/pet/${pet.tag.code}` : "") : `http://localhost:3100/demo/pet?mascota=${pet.tag.code}`;
+  const url = live ? (pet.tag.code && origin ? `${origin}/pet/${pet.tag.code}?s=qr` : "") : `http://localhost:3100/demo/pet?mascota=${pet.tag.code}`;
   useEffect(() => { if (url) QRCode.toDataURL(url, { width: 512, margin: 1, color: { dark: "#1c1917", light: "#ffffff" } }).then(setQr); }, [url]);
   const status = pet.tag.status;
   const tagId = pet.tag.id;
@@ -410,7 +410,7 @@ function TagTab({ pet, update, say, live, run, busy }: { pet: Pet; update: (patc
             <img src={qr} alt={`Código QR ${live ? "" : "de demostración "}para la ficha de ${pet.name}`} className="size-full" />}
         </div>
         <div className="text-sm text-stone-600">
-          <p>{live ? "Respaldo para teléfonos sin NFC. La ficha pública real se habilitará en la próxima etapa; por ahora es una vista previa." : "Respaldo para teléfonos sin NFC. Este QR apunta a la ficha local de demostración y no es válido para imprimir."}</p>
+          <p>{live ? "Respaldo para teléfonos sin NFC. Abre la ficha pública de esta chapita; si la pausas o la repones, este QR deja de mostrar los datos." : "Respaldo para teléfonos sin NFC. Este QR apunta a la ficha local de demostración y no es válido para imprimir."}</p>
           <p className="mt-2 break-all font-mono text-xs text-stone-500">{url}</p>
           <a href={qr || undefined} download={`qr-${live ? "" : "demo-"}${pet.name.normalize("NFD").replace(/[^a-zA-Z0-9]/g, "").toLowerCase()}.png`} aria-disabled={!qr}
             className={`mt-3 inline-flex min-h-11 items-center gap-2 rounded-2xl bg-[#1c1917] px-4 font-bold text-white ${focus}`}><Download size={18} aria-hidden /> Descargar PNG</a>

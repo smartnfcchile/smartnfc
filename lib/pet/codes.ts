@@ -2,7 +2,11 @@ import { createHmac, randomInt } from "node:crypto";
 
 // Sin caracteres ambiguos (0/O, 1/I/L, U/V) para códigos impresos.
 const ALPHABET = "ABCDEFGHJKMNPQRSTWXYZ23456789";
-export const PUBLIC_CODE_LENGTH = 12;     // ≈58 bits: solo identifica la ficha pública
+// Tokens públicos nuevos: 27 símbolos de 29 ≈ 131 bits (mínimo exigido: 128).
+export const PUBLIC_CODE_LENGTH = 27;
+// Códigos ficticios de 12 símbolos (≈58 bits) emitidos antes de la etapa 5: se siguen resolviendo
+// mientras se revisa su transición; ya no se generan.
+export const LEGACY_PUBLIC_CODE_LENGTH = 12;
 export const ACTIVATION_CODE_LENGTH = 16; // ≈78 bits: privado, de un solo uso
 
 export function randomCode(length: number) {
@@ -12,6 +16,10 @@ export function randomCode(length: number) {
 }
 
 export const normalizeCode = (raw: string) => raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+// Forma válida de un código público (sin consultar la base): evita búsquedas con entradas arbitrarias.
+export const isPublicCodeShape = (code: string) =>
+  (code.length === PUBLIC_CODE_LENGTH || code.length === LEGACY_PUBLIC_CODE_LENGTH) && [...code].every(c => ALPHABET.includes(c));
 
 // El código privado nunca se guarda en claro: HMAC-SHA256 con un pepper del servidor.
 export function hashActivationCode(code: string) {

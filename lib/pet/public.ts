@@ -1,0 +1,43 @@
+import type { PetScanSource } from "@prisma/client";
+import { checkRateLimit, isRateLimited } from "../rateLimit";
+import { isPublicCodeShape, normalizeCode } from "./codes";
+import { getPublicProfile, recordScan } from "./repo";
+import type { PublicPetView } from "../../components/pet/PetPublicCard";
+
+// Superficie pública de /pet/[code]. Sin sesión. La IP solo se usa para limitar abuso y se
+// guarda únicamente como hash con secreto (PublicRateLimit); no se almacena ubicación ni IP en claro.
+// Toda respuesta no activa es idéntica: código inexistente, malformado, sin asignar, suspendido,
+// reemplazado, retirado o solicitante limitado.
+export type PublicPetResult = { state: "active"; code: string; pet: PublicPetView } | { state: "inactive" };
+const INACTIVE = { state: "inactive" } as const;
+const day = new Intl.DateTimeFormat("es-CL", { day: "numeric", month: "long", timeZone: "America/Santiago" });
+
+export async function resolvePublicPet(rawCode: string, ip: string): Promise<PublicPetResult> {
+  const code = normalizeCode(String(rawCode ?? "").slice(0, 64));
+  if (!(await checkRateLimit(ip, "PET_VIEW")).allowed) return INACTIVE;
+  // Tras demasiados códigos fallidos, la IP deja de obtener fichas durante la ventana (anti-enumeración).
+  if (await isRateLimited(ip, "PET_LOOKUP_MISS")) return INACTIVE;
+  const profile = isPublicCodeShape(code) ? await getPublicProfile(code) : INACTIVE;
+  if (profile.state !== "active") { await checkRateLimit(ip, "PET_LOOKUP_MISS"); return INACTIVE; }
+  const p = profile.pet;
+  return { state: "active", code, pet: {
+    name: p.name, species: p.species, breed: p.breed, age: p.ageLabel, photo: p.photoUrl, photoAlt: `Foto de ${p.name}`,
+    traits: p.traits, approach: p.approachTips, lost: p.isLost, lostSince: p.lostSince ? day.format(p.lostSince) : null, lostPlace: p.lostPlace,
+    contacts: p.contacts.map((c, i) => ({ id: String(i), name: c.name, relation: c.relation, phone: c.phone, whatsapp: c.whatsapp, call: c.call })),
+  } };
+}
+
+// El origen solo se marca cuando la URL lo declara (QR del panel o URL grabada en la chapita);
+// nunca se infiere. Una URL marcada puede copiarse, por eso se registra como "MARKED".
+export const scanSource = (s: unknown): PetScanSource => s === "qr" ? "QR_MARKED" : s === "nfc" ? "NFC_MARKED" : "UNKNOWN";
+
+// Lectura humana: la dispara el navegador del visitante tras mostrar la ficha (no precargas ni bots sin JS).
+// Una por IP y chapita cada 30 minutos; códigos inválidos o inactivos no registran nada.
+export async function registerPublicScan(rawCode: string, ip: string, source: PetScanSource) {
+  const code = normalizeCode(String(rawCode ?? "").slice(0, 64));
+  if (!isPublicCodeShape(code) || await isRateLimited(ip, "PET_LOOKUP_MISS")) return false;
+  if (!(await checkRateLimit(ip, "PET_SCAN", code)).allowed) return false;
+  return recordScan(code, source);
+}
+
+export const clientIp = (h: Headers) => h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "127.0.0.1";

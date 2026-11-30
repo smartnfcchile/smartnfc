@@ -117,8 +117,23 @@ export async function applyPlan(client, statements, expect) {
   await client.$transaction(async (tx) => {
     const blockers = provisionBlockers(await inspectDatabase(tx, expect), expect);
     if (blockers.length) throw new Error(`aprovisionamiento rechazado: ${blockers.join("; ")}`);
-    for (const s of statements) await tx.$executeRawUnsafe(s);
+    for (const [i, s] of statements.entries()) {
+      try { await tx.$executeRawUnsafe(s); }
+      catch (e) { throw new Error(`sentencia ${i + 1} (${statementKind(s)}) falló: ${pgErrorSummary(e)}`); }
+    }
   }, { timeout: 30_000 });
+}
+
+/** Tipo de sentencia sin argumentos (nunca incluye contraseñas ni el marcador). */
+export const statementKind = (sql) => sql.trim().split(/\s+/).slice(0, 3).filter(w => /^[A-Z]+$/.test(w)).join(" ") || "SQL";
+
+/** SQLSTATE y mensaje del servidor, sin verificadores SCRAM, literales ni URL. */
+export function pgErrorSummary(e) {
+  const meta = /** @type {any} */ (e)?.meta ?? {};
+  const code = meta.code ?? /Code: `?([0-9A-Z]{5})/.exec(String(e?.message ?? ""))?.[1] ?? "desconocido";
+  const msg = String(meta.message ?? /Message: `?([^`\n]+)/.exec(String(e?.message ?? ""))?.[1] ?? "")
+    .replace(/SCRAM-SHA-256\$[^\s'"]+/g, "<verificador>").replace(/'[^']*'/g, "'…'").replace(/postgres(ql)?:\/\/\S+/g, "<url>").slice(0, 200);
+  return `SQLSTATE ${code}${msg ? ` · ${msg}` : ""}`;
 }
 
 const secret = () => {
@@ -174,11 +189,12 @@ export async function provisionApply({ client: db, statements, expect = {}, out,
   catch (e) {
     let st = null;
     try { st = await inspectAfter(); } catch { /* estado desconocido */ }
+    const detail = e instanceof Error && /^(aprovisionamiento rechazado|sentencia \d+)/.test(e.message) ? e.message : "error de conexión o de la transacción";
     if (rejected(e) || (st && !st.appRoleExists && !st.marker)) {
       for (const p of written) rmSync(p, { force: true });
-      return { ok: false, state: "sin cambios", failures: [rejected(e) ? e.message : "la transacción falló y se revirtió (nada aplicado)"] };
+      return { ok: false, state: "sin cambios", failures: rejected(e) ? [detail] : ["la transacción falló y se revirtió (nada aplicado)", detail] };
     }
-    return { ok: false, state: "incierto", failures: ["la transacción informó un error pero la base no está limpia o no se pudo consultar; credenciales conservadas como *.pending: ejecutar recover"] };
+    return { ok: false, state: "incierto", failures: ["la transacción informó un error pero la base no está limpia o no se pudo consultar; credenciales conservadas como *.pending: ejecutar recover", detail] };
   }
   try { for (const p of paths) fsx.rename(`${p}.pending`, p); }
   catch { return { ok: false, state: "confirmado", failures: ["la base quedó aprovisionada pero no se pudieron renombrar los archivos; credenciales conservadas como *.pending: ejecutar recover"] }; }

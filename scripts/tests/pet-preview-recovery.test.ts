@@ -118,6 +118,8 @@ test("Etapa 9.3: marcador persistente y recuperación del aprovisionamiento", { 
       const r = await prov.provisionApply({ client: connect(s.ownerUrl), out: d, texts: s.texts(appPw, marker), expect: s.names, inspectAfter: s.inspect, statements: [...statements, "SELECT * FROM tabla_inexistente"] });
       assert.deepEqual([r.ok, r.state], [false, "sin cambios"]);
       assert.deepEqual(files(d), [], "revertida: pendientes eliminados");
+      assert.equal(r.failures[1], "sentencia 9 (SELECT FROM) falló: SQLSTATE 42P01 · relation \"tabla_inexistente\" does not exist", "diagnóstico sin datos sensibles");
+      assert.equal(prov.pgErrorSummary({ meta: { code: "42501", message: `ERROR: x 'SCRAM-SHA-256$4096:abc$def:ghi' ${"postgresql"}://${"u"}:${"p"}@h/db` } }), "SQLSTATE 42501 · ERROR: x '…' <url>");
       let st = await s.inspect();
       assert.ok(!st.appRoleExists && !st.marker);
       // Fallo al escribir credenciales (directorio inexistente): la base no se toca.

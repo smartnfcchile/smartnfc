@@ -4,15 +4,16 @@ import { useState, type ReactNode } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { signIn, signOut } from "next-auth/react";
-import { Check, KeyRound, Nfc, PawPrint, UserRound } from "lucide-react";
+import Link from "next/link";
+import { Check, KeyRound, MailCheck, Nfc, PawPrint, UserRound } from "lucide-react";
 import { PANEL_TAB_KEY } from "../../lib/panel-tab";
-import { activateForCurrentUser, checkCodes, signupAndActivate, type ActivationCodes, type NewPetInput } from "./actions";
+import { activateForCurrentUser, checkCodes, requestSignup, type ActivationCodes, type NewPetInput } from "./actions";
 
 export type ActivationContext =
   | { kind: "anonymous" }
   | { kind: "not-personal" }
   | { kind: "tutor"; name: string; pets: { id: string; name: string; photo: string | null; linkable: boolean }[] };
-type Step = "codes" | "account" | "pet" | "done";
+type Step = "codes" | "account" | "pet" | "check" | "done";
 
 const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600";
 const input = "mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-base outline-none focus:border-amber-600 focus:ring-2 focus:ring-amber-200";
@@ -42,6 +43,8 @@ export default function ActivationWizard({ context, signupEnabled }: { context: 
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [petName, setPetName] = useState("");
+  const [accepted, setAccepted] = useState(false);
+  const [notice, setNotice] = useState("");
 
   const guard = async (fn: () => Promise<void>) => { setBusy(true); setError(""); try { await fn(); } catch { setError("No se pudo completar la acción. Intenta nuevamente."); } finally { setBusy(false); } };
   const afterCodes = () => setStep(context.kind === "anonymous" ? "account" : "pet");
@@ -61,7 +64,7 @@ export default function ActivationWizard({ context, signupEnabled }: { context: 
       <h1 className="mt-6 text-3xl font-extrabold tracking-tight">Activa tu chapita</h1>
       <p className="mt-1 text-stone-600">Crea la ficha de tu mascota en pocos pasos.</p>
 
-      {step !== "done" && <ol className="mt-5 grid grid-cols-3 gap-2" aria-label="Pasos de la activación">
+      {step !== "done" && step !== "check" && <ol className="mt-5 grid grid-cols-3 gap-2" aria-label="Pasos de la activación">
         {steps.filter(([s]) => s !== "account" || context.kind === "anonymous").map(([s, label], i, all) => {
           const current = all.findIndex(([x]) => x === step);
           return <li key={s} aria-current={s === step ? "step" : undefined}
@@ -104,7 +107,11 @@ export default function ActivationWizard({ context, signupEnabled }: { context: 
           <label className="font-medium">Correo<input className={input} type="email" value={account.email} onChange={e => setAccount({ ...account, email: e.target.value })} autoComplete="email" placeholder="nombre@ejemplo.test" required /></label>
           <label className="font-medium">Contraseña<input className={input} type="password" value={account.password} onChange={e => setAccount({ ...account, password: e.target.value })} autoComplete="new-password" minLength={12} maxLength={128} required /></label>
           <label className="font-medium">Repite la contraseña<input className={input} type="password" value={account.confirm} onChange={e => setAccount({ ...account, confirm: e.target.value })} autoComplete="new-password" required /></label>
-          <p className="text-xs text-stone-500">Mínimo 12 caracteres con mayúscula, minúscula, número y símbolo. En el laboratorio solo se aceptan correos ficticios terminados en <b>.test</b>; no se envían correos.</p>
+          <p className="text-xs text-stone-500">Mínimo 12 caracteres con mayúscula, minúscula, número y símbolo. En el laboratorio solo se aceptan correos ficticios terminados en <b>.test</b>; los correos quedan en un buzón simulado y no se envían.</p>
+          <label className="flex items-start gap-2 text-sm text-stone-700">
+            <input type="checkbox" className="mt-1 size-4 accent-amber-600" checked={accepted} onChange={e => setAccepted(e.target.checked)} required />
+            <span>Acepto las <Link href="/activar-chapita/condiciones" target="_blank" className="font-semibold underline">condiciones de uso</Link> y la <Link href="/activar-chapita/privacidad" target="_blank" className="font-semibold underline">política de privacidad</Link> (textos provisionales de laboratorio).</span>
+          </label>
           <button type="submit" className={primary}>Continuar</button>
         </form> : <form method="post" className="grid gap-3" onSubmit={e => { e.preventDefault(); void guard(async () => {
           if (!(await login(account.email, account.password))) { setError("Credenciales incorrectas. Revisa tu correo y contraseña."); return; }
@@ -127,12 +134,9 @@ export default function ActivationWizard({ context, signupEnabled }: { context: 
       {step === "pet" && (signupMode || context.kind === "tutor") && <Card icon={<PawPrint aria-hidden className="text-amber-600" />} title="¿A qué mascota pertenece?">
         <form method="post" className="grid gap-3" onSubmit={e => { e.preventDefault(); void guard(async () => {
           if (signupMode) {
-            const r = await signupAndActivate(codes, account, pet);
+            const r = await requestSignup(codes, account, pet, accepted);
             if (!r.ok) { setError(r.error); return; }
-            const logged = await login(account.email, account.password);
-            setAccount({ name: "", email: "", password: "", confirm: "" });
-            finish(r.petName);
-            if (!logged) setError("La chapita quedó activada, pero no pudimos iniciar tu sesión. Ingresa con tu correo y contraseña.");
+            setNotice(r.message); setCodes(emptyCodes); setAccount(a => ({ ...a, password: "", confirm: "" })); setStep("check");
             return;
           }
           const r = await activateForCurrentUser(codes, target === "new" ? { newPet: pet } : { petId: target });
@@ -158,6 +162,14 @@ export default function ActivationWizard({ context, signupEnabled }: { context: 
           {signupMode && <button type="button" onClick={() => setStep("account")} className={`min-h-11 text-sm font-semibold underline ${focus}`}>Volver a mis datos</button>}
         </form>
       </Card>}
+
+      {step === "check" && <section className="mt-6 rounded-3xl bg-white p-6 text-center shadow-sm" aria-live="polite">
+        <span className="mx-auto grid size-14 place-items-center rounded-full bg-amber-100 text-amber-700"><MailCheck size={30} aria-hidden /></span>
+        <h2 className="mt-4 text-2xl font-extrabold">Revisa tu correo</h2>
+        <p role="status" className="mt-2 text-stone-600">{notice}</p>
+        <p className="mt-2 text-xs text-stone-500">El enlace vence en 30 minutos y solo funciona una vez. La chapita no queda reservada: se activa al confirmar el correo.</p>
+        {signupEnabled && <p className="mt-2 text-xs text-stone-500">Laboratorio: el correo queda en el buzón simulado; no se envía ningún mensaje real.</p>}
+      </section>}
 
       {step === "done" && <section className="mt-6 rounded-3xl bg-white p-6 text-center shadow-sm">
         <span className="mx-auto grid size-14 place-items-center rounded-full bg-emerald-100 text-emerald-700"><Check size={30} aria-hidden /></span>

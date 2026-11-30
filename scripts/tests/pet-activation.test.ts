@@ -14,6 +14,8 @@ test("Activación autónoma: registro, vinculación, un solo uso, concurrencia y
   process.env.PET_ACTIVATION_PEPPER = "pepper-solo-para-pruebas-locales-0123456789";
   process.env.PET_ENABLED = "1";
   process.env.IP_HASH_SECRET = "secreto-ip-solo-para-pruebas-locales-0123456789";
+  process.env.PET_TRUST_PROXY_HEADERS = "1"; // simula un proxy de confianza que fija x-forwarded-for
+  process.env.EMAIL_DELIVERY = "lab-outbox"; // buzón simulado: ningún correo real
   let session: { user: { id: string; companyId: string } } | null = null;
   let fixedIp: string | null = null;
   const randomIp = () => `203.0.113.${Math.floor(Math.random() * 250)}-${randomUUID().slice(0, 8)}`;
@@ -23,6 +25,17 @@ test("Activación autónoma: registro, vinculación, un solo uso, concurrencia y
   const repo = require("../../lib/pet/repo") as typeof import("../../lib/pet/repo");
   const act = require("../../app/activar-chapita/actions") as typeof import("../../app/activar-chapita/actions");
   const bcrypt = require("bcryptjs") as typeof import("bcryptjs");
+  const { labOutbox } = require("../../lib/email/lab-outbox") as typeof import("../../lib/email/lab-outbox");
+  // Registro completo con verificación de correo: solicitud → enlace del buzón simulado → confirmación.
+  const tokenFor = (email: string) => [...labOutbox].reverse().find(m => m.to === email.toLowerCase())?.html.match(/#t=([A-Za-z0-9_-]{43})/)?.[1];
+  type Acc = { name: string; email: string; password: string };
+  const signupAndActivate = async (c: { publicCode: string; activationCode: string }, acc: Acc, p: typeof pet) => {
+    const before = labOutbox.length;
+    const r = await act.requestSignup(c, acc, p, true);
+    if (!r.ok) return r;
+    const token = labOutbox.slice(before).length ? tokenFor(acc.email) : undefined;
+    return token ? act.confirmSignup(token) : { ok: false as const, error: "sin enlace de confirmación" };
+  };
 
   // Ningún código privado debe aparecer en logs.
   const logged: string[] = [];
@@ -40,7 +53,7 @@ test("Activación autónoma: registro, vinculación, un solo uso, concurrencia y
 
   await t.test("el registro solo existe con el indicador de laboratorio", async () => {
     delete process.env.PET_LAB_SIGNUP;
-    const r = await act.signupAndActivate(batch[0], account("x"), pet);
+    const r = await act.requestSignup(batch[0], account("x"), pet, true);
     assert.deepEqual(r, { ok: false, error: "El registro de cuentas nuevas no está disponible." });
     process.env.PET_LAB_SIGNUP = "1";
   });
@@ -58,9 +71,9 @@ test("Activación autónoma: registro, vinculación, un solo uso, concurrencia y
   let signup = { userId: "", companyId: "" };
   await t.test("registro + activación atómica: cuenta PERSONAL, mascota, código invalidado", async () => {
     const c = tag();
-    assert.match((await act.signupAndActivate(c, { ...account("mail"), email: "real@gmail.com" }, pet) as { error: string }).error, /\.test/);
-    assert.match((await act.signupAndActivate(c, { ...account("weak"), password: "corta" }, pet) as { error: string }).error, /12 y 128/);
-    const r = await act.signupAndActivate(c, { ...account("a"), email: `ACT-A-${sfx}@Lab.TEST` }, pet);
+    assert.match((await signupAndActivate(c, { ...account("mail"), email: "real@gmail.com" }, pet) as { error: string }).error, /\.test/);
+    assert.match((await signupAndActivate(c, { ...account("weak"), password: "corta" }, pet) as { error: string }).error, /12 y 128/);
+    const r = await signupAndActivate(c, { ...account("a"), email: `ACT-A-${sfx}@Lab.TEST` }, pet);
     assert.deepEqual(r, { ok: true, petName: "Kira" });
     const user = await db.user.findUniqueOrThrow({ where: { email: `act-a-${sfx}@lab.test` }, include: { company: true } });
     assert.equal(user.company.accountKind, "PERSONAL");
@@ -72,26 +85,32 @@ test("Activación autónoma: registro, vinculación, un solo uso, concurrencia y
     signup = { userId: user.id, companyId: user.companyId };
     // El código privado usado no sirve nunca más, ni para otra cuenta ni para la misma.
     assert.equal((await act.checkCodes(c)).ok, false);
-    const again = await act.signupAndActivate(c, account("reuse"), pet);
+    const again = await signupAndActivate(c, account("reuse"), pet);
     assert.match((again as { error: string }).error, GENERIC);
     assert.equal(await db.user.count({ where: { email: account("reuse").email } }), 0, "un registro fallido no deja cuenta");
     as(signup);
     assert.match((await act.activateForCurrentUser(c, { newPet: pet }) as { error: string }).error, GENERIC);
   });
 
-  await t.test("correo de cuenta empresarial o personal existente: se informa sin modificarla", async () => {
+  await t.test("correo de cuenta empresarial o personal existente: respuesta neutral, aviso al buzón y sin cambios", async () => {
     const org = await db.company.create({ data: { name: `Empresa ${sfx}`, accountKind: "ORGANIZATION" } });
     const orgUser = await db.user.create({ data: { companyId: org.id, email: `Empresa-${sfx}@corp.test`, role: "COMPANY_OWNER", password: "hash-original" } });
     const c = tag();
-    const r = await act.signupAndActivate(c, { ...account("org"), email: `empresa-${sfx}@corp.test` }, pet);
-    assert.match((r as { error: string }).error, /cuenta empresarial/);
+    const neutral = await act.requestSignup(c, account("nuevo-neutral"), pet, true);
+    const r = await act.requestSignup(c, { ...account("org"), email: `empresa-${sfx}@corp.test` }, pet, true);
+    assert.deepEqual(r, neutral, "misma respuesta exista o no la cuenta");
+    const notice = labOutbox.at(-1)!;
+    assert.equal(notice.to, `empresa-${sfx}@corp.test`);
+    assert.ok(/ya existe una cuenta/.test(notice.html) && !/#t=/.test(notice.html), "el aviso no trae enlace de registro");
+    assert.equal(await db.petSignupRequest.count({ where: { email: `empresa-${sfx}@corp.test` } }), 0);
     const after = await db.user.findUniqueOrThrow({ where: { id: orgUser.id } });
     assert.deepEqual([after.password, after.companyId, after.role], ["hash-original", org.id, "COMPANY_OWNER"]);
     assert.equal((await db.petTag.findUniqueOrThrow({ where: { publicCode: c.publicCode } })).status, "UNASSIGNED", "la chapita sigue disponible");
     const legacy = await db.company.create({ data: { name: `Legacy ${sfx}` } }); // accountKind null: tampoco se reutiliza
     await db.user.create({ data: { companyId: legacy.id, email: `legacy-${sfx}@corp.test`, role: "COMPANY_OWNER" } });
-    assert.match((await act.signupAndActivate(c, { ...account("l"), email: `legacy-${sfx}@corp.test` }, pet) as { error: string }).error, /cuenta empresarial/);
-    assert.match((await act.signupAndActivate(c, { ...account("dup"), email: `act-a-${sfx}@lab.test` }, pet) as { error: string }).error, /Ya existe una cuenta personal/);
+    assert.deepEqual(await signupAndActivate(c, { ...account("l"), email: `legacy-${sfx}@corp.test` }, pet), { ok: false, error: "sin enlace de confirmación" });
+    assert.deepEqual(await signupAndActivate(c, { ...account("dup"), email: `act-a-${sfx}@lab.test` }, pet), { ok: false, error: "sin enlace de confirmación" });
+    assert.equal(await db.user.count({ where: { email: { in: [`legacy-${sfx}@corp.test`, `act-a-${sfx}@lab.test`] } } }), 2, "no se duplican cuentas");
     // Una sesión empresarial no puede activar chapitas Pet.
     as({ userId: orgUser.id, companyId: org.id });
     assert.equal((await act.activateForCurrentUser(c, { newPet: pet })).ok, false);
@@ -106,7 +125,7 @@ test("Activación autónoma: registro, vinculación, un solo uso, concurrencia y
     const nueva = await act.activateForCurrentUser(tag(), { newPet: { ...pet, name: "Milo" } });
     assert.deepEqual(nueva, { ok: true, petName: "Milo" });
     // B (otra cuenta personal) no puede vincular chapitas a mascotas de A.
-    const b = await act.signupAndActivate(tag(), account("b"), { ...pet, name: "Toby" });
+    const b = await signupAndActivate(tag(), account("b"), { ...pet, name: "Toby" });
     assert.equal(b.ok, true);
     const B = await db.user.findUniqueOrThrow({ where: { email: account("b").email } });
     as({ userId: B.id, companyId: B.companyId });
@@ -123,17 +142,18 @@ test("Activación autónoma: registro, vinculación, un solo uso, concurrencia y
 
   await t.test("concurrencia: cinco registros simultáneos con la misma chapita → exactamente uno", async () => {
     const c = tag();
-    const results = await Promise.all([1, 2, 3, 4, 5].map(i => act.signupAndActivate(c, account(`conc${i}`), pet)));
+    const results = await Promise.all([1, 2, 3, 4, 5].map(i => signupAndActivate(c, account(`conc${i}`), pet)));
     assert.equal(results.filter(r => r.ok).length, 1, JSON.stringify(results));
     assert.equal(await db.user.count({ where: { email: { in: [1, 2, 3, 4, 5].map(i => account(`conc${i}`).email) } } }), 1, "solo se crea la cuenta ganadora");
     const row = await db.petTag.findUniqueOrThrow({ where: { publicCode: c.publicCode } });
     assert.equal(await db.petProfileRight.count({ where: { tagId: row.id } }), 1);
   });
 
-  await t.test("enfriamiento temporal de la chapita tras 10 códigos privados erróneos", async () => {
+  await t.test("C3: tras 10 fallos de terceros la chapita queda en periodo anómalo, pero el código correcto se acepta", async () => {
     const c = tag();
     for (let i = 0; i < 10; i++) await act.checkCodes({ ...c, activationCode: "B".repeat(15) + String(i % 8 + 2) });
-    assert.equal((await act.checkCodes(c)).ok, false, "durante el enfriamiento incluso el código correcto se rechaza");
+    assert.ok((await db.petTag.findUniqueOrThrow({ where: { publicCode: c.publicCode } })).claimLockedUntil! > new Date());
+    assert.deepEqual(await act.checkCodes(c), { ok: true }, "el comprador con el código correcto no queda bloqueado");
   });
 
   await t.test("límites por IP: activación (10/10 min) y registro (3/hora)", async () => {
@@ -144,8 +164,8 @@ test("Activación autónoma: registro, vinculación, un solo uso, concurrencia y
     assert.match((await act.checkCodes(batch[13]) as { error: string }).error, /Demasiados intentos/);
     await freshWindow(3600);
     fixedIp = randomIp();
-    for (let i = 0; i < 3; i++) await act.signupAndActivate({ publicCode: "x", activationCode: "y" }, account(`rl${i}`), pet);
-    assert.match((await act.signupAndActivate(batch[13], account("rl9"), pet) as { error: string }).error, /Demasiados intentos/);
+    for (let i = 0; i < 3; i++) await signupAndActivate({ publicCode: "x", activationCode: "y" }, account(`rl${i}`), pet);
+    assert.match((await signupAndActivate(batch[13], account("rl9"), pet) as { error: string }).error, /Demasiados intentos/);
     fixedIp = null;
   });
 

@@ -14,10 +14,13 @@ test("Etapa 8.2: riesgos críticos de SmartNFC Pet", { skip: !allowed }, async t
   selectDisposableDatabase(raw, { requireNameIncludes: "pet_disposable" });
   process.env.PET_ACTIVATION_PEPPER = "pepper-solo-para-pruebas-locales-0123456789";
   process.env.IP_HASH_SECRET = "secreto-ip-solo-para-pruebas-locales-0123456789";
+  process.env.PET_TRUST_PROXY_HEADERS = "1"; // simula un proxy de confianza que fija x-forwarded-for
   process.env.PET_ENABLED = "1";
   let session: { user: { id: string; companyId: string } } | null = null;
   require("next-auth"); require.cache[require.resolve("next-auth")]!.exports = { getServerSession: async () => session };
   require("next/headers"); require.cache[require.resolve("next/headers")]!.exports = { headers: async () => new Headers({ "x-forwarded-for": `198.51.100.${Math.floor(Math.random() * 250)}-${randomUUID()}` }) };
+  // Fuera de Next no hay ámbito de solicitud: connection() (que marca las páginas Pet como dinámicas) es un no-op aquí.
+  { const ns = require("next/server"); require.cache[require.resolve("next/server")]!.exports = { ...ns, connection: async () => undefined }; }
   const { prisma: db } = require("../../lib/prisma") as { prisma: PrismaClient };
   const repo = require("../../lib/pet/repo") as typeof import("../../lib/pet/repo");
   const inv = require("../../lib/pet/inventory") as typeof import("../../lib/pet/inventory");
@@ -48,7 +51,7 @@ test("Etapa 8.2: riesgos críticos de SmartNFC Pet", { skip: !allowed }, async t
   };
   const codes = await repo.createTagBatch({ label: `Endurecimiento ${sfx}`, quantity: 8 });
 
-  await t.test("C3: enfriamiento temporal sin prolongación y recuperación automática del comprador", async () => {
+  await t.test("C3: periodo anómalo acotado sin prolongación; el comprador nunca queda bloqueado", async () => {
     const c = codes[0];
     const before = Date.now();
     for (let i = 0; i < repo.MAX_FAILED_CLAIMS; i++) await wrong(c.publicCode);
@@ -57,7 +60,7 @@ test("Etapa 8.2: riesgos críticos de SmartNFC Pet", { skip: !allowed }, async t
     assert.equal(row.failedClaims, 0, "el conteo se reinicia al iniciar el enfriamiento");
     const until = +row.claimLockedUntil!;
     assert.ok(until - before >= 15 * 60_000 - 5_000 && until - Date.now() <= 15 * 60_000, "primer enfriamiento: 15 minutos");
-    assert.equal(await repo.checkClaimableCodes(c), false, "durante el enfriamiento el código correcto también espera");
+    assert.equal(await repo.checkClaimableCodes(c), true, "C3 (8.4): el código correcto se acepta aunque terceros hayan fallado");
     for (let i = 0; i < 25; i++) await wrong(c.publicCode);
     row = await tagRow(c.publicCode);
     assert.deepEqual([+row.claimLockedUntil!, row.claimLockCount, row.failedClaims], [until, 1, 0], "los intentos durante el enfriamiento no cuentan ni lo prolongan");
@@ -167,7 +170,8 @@ test("Etapa 8.2: riesgos críticos de SmartNFC Pet", { skip: !allowed }, async t
       as(tutor);
       assert.deepEqual(await activation.checkCodes(codes[6]), UNAV);
       assert.deepEqual(await activation.activateForCurrentUser(codes[6], { newPet: { name: "x", species: "Perro", breed: "", age: "" } }), UNAV);
-      assert.deepEqual(await activation.signupAndActivate(codes[6], { name: "x", email: "x@lab.test", password: "Clave-Laboratorio-2026" }, { name: "x", species: "Perro", breed: "", age: "" }), UNAV);
+      assert.deepEqual(await activation.requestSignup(codes[6], { name: "x", email: "x@lab.test", password: "Clave-Laboratorio-2026" }, { name: "x", species: "Perro", breed: "", age: "" }, true), UNAV);
+      assert.deepEqual(await activation.confirmSignup("x"), UNAV);
       assert.deepEqual(await panel.savePet("cualquiera", { name: "x" } as never), UNAV);
       assert.deepEqual(await panel.claimTag(codes[6], { newPet: { name: "x", species: "Perro" } } as never), UNAV);
       assert.deepEqual(await panel.createPet({ name: "x", species: "Perro" } as never), UNAV);

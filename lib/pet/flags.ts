@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { connection } from "next/server";
 import { checkPetDatabaseIdentity } from "./db-guard";
 
 // Interruptor maestro de SmartNFC Pet (C2). Deshabilitado salvo PET_ENABLED=1 explícito.
@@ -20,6 +21,9 @@ export async function petAvailable(env: Env = process.env): Promise<boolean> {
   return (previewVerified = r.ok);
 }
 
+// Las páginas Pet se resuelven siempre en tiempo de solicitud: el interruptor es de ejecución, no de compilación
+// (sin connection() el build prerenderizaba un 404 estático que persistía aunque luego se habilitara Pet).
 export async function requirePetPage() {
+  await connection();
   if (!(await petAvailable())) notFound();
 }

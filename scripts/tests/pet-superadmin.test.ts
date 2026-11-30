@@ -148,7 +148,7 @@ test("Superadmin Pet: permisos, inventario, exportaciones y auditoría", { skip:
     as(SA);
     const [, , pub, priv] = rows[2];
     for (let i = 0; i < repo.MAX_FAILED_CLAIMS; i++) await repo.checkClaimableCodes({ publicCode: pub, activationCode: "C".repeat(16) });
-    assert.equal(await repo.checkClaimableCodes({ publicCode: pub, activationCode: priv }), false, "bloqueada incluso con el código correcto");
+    assert.equal(await repo.checkClaimableCodes({ publicCode: pub, activationCode: priv }), true, "C3 (8.4): el periodo anómalo no rechaza el código correcto");
     const locked = ok(await act.findTags({ locked: true, batchId: created.batchId }));
     assert.deepEqual(locked.rows.map(r => r.publicCode), [pub]);
     const tagId = locked.rows[0].id;

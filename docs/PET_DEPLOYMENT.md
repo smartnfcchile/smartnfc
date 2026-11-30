@@ -4,7 +4,7 @@ Estado: **preparado, no ejecutado**. NO GO para producción y Preview. Ningún p
 
 ## Principios
 
-- Las migraciones Pet son **exclusivamente aditivas**: `20261129200000_pet_v1`, `20261130120000_pet_batch_kind` y `20261130120100_pet_claim_cooldown`.
+- Las migraciones Pet son **exclusivamente aditivas**: `20261129200000_pet_v1`, `20261130120000_pet_batch_kind`, `20261130120100_pet_claim_cooldown` y `20261130130000_pet_signup_request` (tabla nueva).
   - No contienen DROP, RENAME, ALTER COLUMN TYPE ni SET NOT NULL sobre datos existentes.
   - El único cambio en una tabla existente es la columna `Company.accountKind`, que es nullable.
   - Los triggers nuevos sobre `Company` solo se disparan con `UPDATE OF "accountKind"`.
@@ -41,3 +41,41 @@ Estado: **preparado, no ejecutado**. NO GO para producción y Preview. Ningún p
 
 - No se crearon proyectos Neon ni se modificó Vercel.
 - `vercel.json` no excluye `feat/pet-v1-lab`: **un push dispararía un Preview con las variables actuales de Preview**. Antes de cualquier push hay que excluir la rama o configurar el entorno independiente y verificarlo con el paso 2.
+
+## Seguridad de activación (C3, etapa 8.4)
+
+- **El código privado correcto siempre se acepta.** El contador global de fallos de la chapita ya no bloquea:
+  - al llegar a 10 fallos inicia un periodo de intentos anómalos acotado (15 → 30 → 60 min);
+  - durante ese periodo endurece los límites por solicitante;
+  - registra `PET_TAG_ANOMALY` en la auditoría como máximo una vez cada 24 h por chapita.
+- **Límites por solicitante** (`lib/pet/attempts.ts`). Todas las vías que verifican códigos (asistente, registro y panel: activar y reponer) pasan por ellos:
+  - `PET_ACTIVATION`: 10 intentos cada 10 min por IP y, con sesión, por cuenta;
+  - `PET_ACTIVATION_TAG`: 5 fallos cada 30 min por IP y chapita;
+  - `PET_ACTIVATION_TAG_STRICT`: 1 fallo cada 10 min por IP y chapita mientras dura el periodo anómalo.
+- **IP del solicitante** (`clientIp`):
+  - en Vercel se toma de `x-vercel-forwarded-for` o `x-real-ip`, que fija la plataforma;
+  - fuera de Vercel, `x-forwarded-for` solo se usa con `PET_TRUST_PROXY_HEADERS=1` (proxy propio de confianza, nunca en producción);
+  - en cualquier otro caso todas las solicitudes comparten la clave `local`, que es más estricta.
+- **Riesgo residual por IP compartida** (NAT de operador móvil, redes corporativas o Wi-Fi pública):
+  - un atacante detrás de la misma IP que el comprador puede agotar el cupo `PET_ACTIVATION` de esa IP o el cupo por IP y chapita;
+  - el bloqueo es temporal (10 a 30 min) y afecta solo a esa IP, sin consecuencias para la chapita ni para otros compradores;
+  - con sesión iniciada, el límite por cuenta se suma al límite por IP, nunca lo reemplaza;
+  - **mitigación pendiente**: limitar también por identificador de navegador o sesión, y dar a soporte el desbloqueo por IP.
+- **Fuerza bruta:**
+  - el código privado tiene unas 2^77,7 combinaciones;
+  - 10.000 IPs al máximo permitido prueban unos 2^20,5 códigos al día, con una probabilidad de acierto cercana a 2^-57.
+
+## Registro de tutores con verificación de correo (etapa 8.4)
+
+- **Disponible solo en el laboratorio** (`PET_LAB_SIGNUP=1`, nunca con `VERCEL_ENV=production`). El registro comercial real **no está habilitado**.
+- **Flujo:**
+  - la solicitud verifica los códigos con los límites por solicitante;
+  - guarda `PetSignupRequest` sin reservar la chapita (solo el HMAC del código, la contraseña en bcrypt y el token en SHA-256; el token vence a los 30 min);
+  - envía un enlace con el token en el fragmento (`#t=`), así que no llega al servidor ni a los registros.
+- **Confirmación:** consume el token de forma atómica (un solo uso) y crea la cuenta PERSONAL más la activación en una sola transacción. Si otro comprador activó la chapita antes, la confirmación falla sin crear la cuenta.
+- **Respuesta neutral:** el mensaje es el mismo aunque el correo ya tenga cuenta, en cuyo caso solo se envía un aviso al buzón. Hay límite por buzón (`PET_SIGNUP_EMAIL`) y por IP para solicitar (`PET_SIGNUP`) y para confirmar (`PET_SIGNUP_VERIFY`).
+- **Aceptación de condiciones y privacidad:**
+  - se registra la versión aceptada (`PET_TERMS_VERSION` y `PET_PRIVACY_VERSION`) junto con la auditoría `PET_SIGNUP_COMPLETED`;
+  - los textos actuales son **provisionales de laboratorio**: antes de habilitar el registro comercial hay que reemplazarlos por textos aprobados con una versión nueva.
+- **Correo:** `sendEmail` usa el buzón simulado cuando `EMAIL_DELIVERY=lab-outbox` y no se ejecuta en Vercel (`lib/email/lab-outbox.ts`). En ese modo no se envían correos reales.
+- **Mantenimiento:** `scripts/pet/maintenance.ts --apply` también purga las solicitudes vencidas hace más de 24 h.

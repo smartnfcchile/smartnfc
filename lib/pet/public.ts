@@ -40,4 +40,13 @@ export async function registerPublicScan(rawCode: string, ip: string, source: Pe
   return recordScan(code, source);
 }
 
-export const clientIp = (h: Headers) => h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "127.0.0.1";
+// IP del solicitante para los límites Pet. No confía en cabeceras que el cliente pueda fijar:
+// - en Vercel usa x-vercel-forwarded-for / x-real-ip, que la plataforma sobrescribe en cada solicitud;
+// - fuera de Vercel solo usa x-forwarded-for si PET_TRUST_PROXY_HEADERS=1 (proxy propio de confianza) y no es
+//   producción; en otro caso todas las solicitudes comparten la clave "local" (más restrictivo, nunca más laxo).
+export function clientIp(h: Headers, env: Record<string, string | undefined> = process.env) {
+  const first = (v: string | null) => v?.split(",")[0]?.trim() || "";
+  if (env.VERCEL === "1") return first(h.get("x-vercel-forwarded-for")) || first(h.get("x-real-ip")) || "unknown";
+  if (env.PET_TRUST_PROXY_HEADERS === "1" && env.VERCEL_ENV !== "production") return first(h.get("x-forwarded-for")) || "unknown";
+  return "local";
+}

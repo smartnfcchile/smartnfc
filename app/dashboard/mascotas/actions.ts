@@ -1,6 +1,9 @@
 "use server";
 
+import { headers } from "next/headers";
 import { getCurrentUserContext } from "../../../lib/permissions";
+import { activationAttemptBlocked, recordActivationFailure } from "../../../lib/pet/attempts";
+import { clientIp } from "../../../lib/pet/public";
 import * as repo from "../../../lib/pet/repo";
 import { loadPanel } from "../../../lib/pet/panel-view";
 import type { PanelResult, PetDraft, TagCodes } from "../../demo/pet/panel/PetPanel";
@@ -26,6 +29,18 @@ async function run(op: (a: repo.PetActor) => Promise<unknown>): Promise<PanelRes
     console.error("[pet-panel]", e);
     return { ok: false, error: "No se pudo guardar. Intenta nuevamente." };
   }
+}
+
+// Operaciones que verifican códigos de activación: límites por solicitante antes y registro del fallo después.
+async function runWithCodes(publicCode: string, op: (a: repo.PetActor) => Promise<unknown>): Promise<PanelResult> {
+  if (!(await petAvailable())) return { ok: false, error: PET_UNAVAILABLE };
+  let req: { ip: string; userId: string };
+  try { req = { ip: clientIp(await headers()), userId: (await actor()).userId }; }
+  catch { return { ok: false, error: "Tu sesión expiró. Vuelve a ingresar." }; }
+  if (await activationAttemptBlocked(req, publicCode)) return { ok: false, error: "Demasiados intentos. Espera unos minutos y vuelve a intentarlo." };
+  const r = await run(op);
+  if (!r.ok && r.error === "Código de chapita inválido.") await recordActivationFailure(req, publicCode);
+  return r;
 }
 
 const id = (v: unknown) => {
@@ -66,7 +81,7 @@ export async function createPet(input: PetDraft & { species: string }) {
   return run(a => repo.createPet(a, newPet(input)));
 }
 export async function claimTag(c: TagCodes, target: { petId: string } | { newPet: PetDraft & { species: string } }) {
-  return run(a => repo.claimTag(a, "petId" in (target ?? {})
+  return runWithCodes(codes(c).publicCode, a => repo.claimTag(a, "petId" in (target ?? {})
     ? { ...codes(c), petId: id((target as { petId: string }).petId) }
     : { ...codes(c), newPet: newPet((target as { newPet: PetDraft & { species: string } }).newPet) }));
 }
@@ -74,5 +89,5 @@ export async function setTagStatus(tagId: string, action: "suspend" | "reactivat
   return run(a => action === "suspend" ? repo.suspendTag(a, id(tagId)) : action === "reactivate" ? repo.reactivateTag(a, id(tagId)) : Promise.reject(new repo.PetError("Solicitud inválida.")));
 }
 export async function replaceTag(tagId: string, c: TagCodes) {
-  return run(a => repo.replaceTag(a, id(tagId), codes(c)));
+  return runWithCodes(codes(c).publicCode, a => repo.replaceTag(a, id(tagId), codes(c)));
 }

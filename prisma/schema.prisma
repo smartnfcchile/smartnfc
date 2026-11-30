@@ -1367,3 +1367,27 @@ model PetScanDaily {
   @@id([petId, day])
   @@index([companyId])
 }
+
+// Solicitud de registro Pet pendiente de verificación de correo (etapa 8.4). No reserva la chapita: guarda solo el
+// HMAC del código privado y, al verificar, la activación se completa de forma atómica si la chapita sigue disponible.
+// Token aleatorio de un solo uso guardado como SHA-256; vence a los 30 minutos. El mantenimiento purga las vencidas.
+model PetSignupRequest {
+  id                 String    @id @default(cuid())
+  email              String
+  name               String
+  passwordHash       String
+  publicCode         String
+  activationCodeHash String
+  petDraft           Json
+  termsVersion       String
+  privacyVersion     String
+  acceptedAt         DateTime
+  tokenHash          String    @unique
+  expiresAt          DateTime
+  usedAt             DateTime?
+  userId             String?
+  createdAt          DateTime  @default(now())
+
+  @@index([email])
+  @@index([expiresAt])
+}

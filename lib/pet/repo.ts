@@ -13,9 +13,12 @@ type Tx = Prisma.TransactionClient;
 
 export class PetError extends Error {}
 export const SCAN_RETENTION_DAYS = 90;
-// Intentos fallidos por chapita antes de un enfriamiento temporal (C3). Nunca hay bloqueo permanente:
-// el enfriamiento crece 15 → 30 → 60 minutos y se detiene ahí; vence solo, sin intervención de Superadmin.
-// Los intentos durante el enfriamiento no cuentan ni lo prolongan. Los límites por solicitante siguen aparte.
+// Contador global de fallos por chapita (C3, etapa 8.4). Ya NO bloquea la activación: el código privado correcto
+// siempre se acepta. Al llegar a MAX_FAILED_CLAIMS fallos (de cualquier origen) la chapita entra en un periodo de
+// "intentos anómalos" (15 → 30 → 60 minutos, acotado) durante el cual las acciones aplican límites estrictos por
+// solicitante y se registra una anomalía deduplicada en la auditoría. Los fallos dentro del periodo no lo prolongan.
+// La protección contra fuerza bruta la dan los límites por solicitante (IP, IP+chapita y cuenta) y la entropía
+// del código privado (~2^77,7).
 export const MAX_FAILED_CLAIMS = 10;
 export const CLAIM_COOLDOWN_MINUTES = [15, 30, 60] as const;
 export const claimCooldownMs = (lockCount: number) => CLAIM_COOLDOWN_MINUTES[Math.min(Math.max(0, lockCount), CLAIM_COOLDOWN_MINUTES.length - 1)] * 60_000;
@@ -147,10 +150,10 @@ export const revokeContactConsent = (actor: PetActor, contactId: string, db: Db 
   updateOwnedContact(actor, contactId, { consentRevokedAt: new Date(), showPublic: false, allowWhatsapp: false, allowCall: false }, db);
 
 type ClaimableRow = { id: string; claimLockedUntil: Date | null; kind: "LAB" | "COMMERCIAL" | null };
-// Reclamable = ambos códigos vigentes, sin asignar, fuera de enfriamiento y, en producción, solo de un lote COMMERCIAL
-// (las chapitas LAB o sin lote nunca se activan en producción). Comparación de tiempo en la app (sin zonas horarias SQL).
+// Reclamable = ambos códigos vigentes, sin asignar y, en producción, solo de un lote COMMERCIAL (las chapitas LAB o
+// sin lote nunca se activan en producción). El periodo de intentos anómalos no impide el código correcto.
 const claimable = (r: ClaimableRow | undefined): r is ClaimableRow =>
-  !!r && !isClaimCoolingDown(r) && (!isProductionDeployment() || r.kind === "COMMERCIAL");
+  !!r && (!isProductionDeployment() || r.kind === "COMMERCIAL");
 // Bloquea una chapita reclamable: exige a la vez código público y código privado vigente.
 async function lockClaimableTag(tx: Tx, publicCode: string, activationHash: string) {
   const [row] = await tx.$queryRaw<ClaimableRow[]>`
@@ -159,8 +162,10 @@ async function lockClaimableTag(tx: Tx, publicCode: string, activationHash: stri
   if (!claimable(row)) throw new PetError("Código de chapita inválido.");
   return row.id;
 }
-// Registra un intento fallido sobre una chapita sin asignar. Fuera de enfriamiento suma el fallo y, al llegar al
-// máximo, inicia un enfriamiento acotado y reinicia el conteo. Durante el enfriamiento no hace nada.
+export const PET_SYSTEM_ACTOR = "system:smartnfc-pet";
+const ANOMALY_AUDIT_DEDUP_MS = 24 * 3_600_000;
+// Registra un intento fallido sobre una chapita sin asignar. Fuera de un periodo anómalo suma el fallo y, al llegar
+// al máximo, inicia el periodo (acotado), reinicia el conteo y audita la anomalía como máximo una vez cada 24 h.
 async function countFailedClaim(db: Db, publicCode: string) {
   const now = new Date();
   await db.$transaction(async tx => {
@@ -169,9 +174,18 @@ async function countFailedClaim(db: Db, publicCode: string) {
     const t = await tx.petTag.findUniqueOrThrow({ where: { id: locked.id }, select: { failedClaims: true, claimLockCount: true, claimLockedUntil: true } });
     if (isClaimCoolingDown(t, now)) return;
     const fails = t.failedClaims + 1;
-    await tx.petTag.update({ where: { id: locked.id }, data: fails < MAX_FAILED_CLAIMS ? { failedClaims: fails }
-      : { failedClaims: 0, claimLockCount: t.claimLockCount + 1, claimLockedUntil: new Date(+now + claimCooldownMs(t.claimLockCount)) } });
+    if (fails < MAX_FAILED_CLAIMS) { await tx.petTag.update({ where: { id: locked.id }, data: { failedClaims: fails } }); return; }
+    const until = new Date(+now + claimCooldownMs(t.claimLockCount));
+    await tx.petTag.update({ where: { id: locked.id }, data: { failedClaims: 0, claimLockCount: t.claimLockCount + 1, claimLockedUntil: until } });
+    const recent = await tx.adminAuditLog.findFirst({ where: { action: "PET_TAG_ANOMALY", entityId: locked.id, createdAt: { gt: new Date(+now - ANOMALY_AUDIT_DEDUP_MS) } }, select: { id: true } });
+    if (!recent) await tx.adminAuditLog.create({ data: { actorUserId: PET_SYSTEM_ACTOR, action: "PET_TAG_ANOMALY", entityType: "PetTag", entityId: locked.id,
+      metadata: JSON.stringify({ publicCode, episode: t.claimLockCount + 1, strictUntil: until.toISOString(), failures: MAX_FAILED_CLAIMS }) } });
   });
+}
+// ¿La chapita está en un periodo de intentos anómalos? Lo usan las acciones para endurecer los límites por solicitante.
+export async function tagAnomalyActive(publicCode: string, db: Db = prisma) {
+  const t = await db.petTag.findUnique({ where: { publicCode: normalizeCode(publicCode) }, select: { status: true, claimLockedUntil: true } });
+  return !!t && t.status === "UNASSIGNED" && isClaimCoolingDown(t);
 }
 
 export type ClaimInput = { publicCode: string; activationCode: string } & ({ petId: string; newPet?: never } | { newPet: PetInput; petId?: never });
@@ -227,22 +241,30 @@ export async function checkClaimableCodes(input: { publicCode: string; activatio
 // Registro de laboratorio + activación en una sola transacción: si la chapita no puede activarse,
 // la cuenta tampoco se crea. Nunca reutiliza ni modifica una cuenta existente (empresarial o personal).
 export type TutorSignup = { name: string; email: string; passwordHash: string };
+// Validaciones previas del registro (sin escribir): nombre y datos de la mascota.
+export function validateTutorSignup(name: unknown, newPet: PetInput) {
+  text(name, 60, "El nombre", true);
+  cleanPet(newPet, false);
+}
+// Núcleo transaccional del registro: cuenta PERSONAL nueva + activación. Nunca toca cuentas existentes.
+// Recibe el HMAC del código privado (la verificación de correo no conserva el código en claro).
+export async function registerTutorAndClaimTx(tx: Tx, signup: TutorSignup, publicCode: string, activationHash: string, newPet: PetInput) {
+  const email = String(signup.email ?? "").trim().toLowerCase();
+  const name = text(signup.name, 60, "El nombre", true)!;
+  const existing = await tx.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, select: { company: { select: { accountKind: true } } } });
+  if (existing) throw new PetError(existing.company.accountKind === "PERSONAL"
+    ? "Ya existe una cuenta personal con este correo. Inicia sesión para activar la chapita."
+    : "Este correo pertenece a una cuenta empresarial de SmartNFC. Para SmartNFC Pet usa otro correo.");
+  const company = await tx.company.create({ data: { name: `Cuenta personal de ${name}`, accountKind: "PERSONAL" } });
+  const user = await tx.user.create({ data: { companyId: company.id, email, name, password: signup.passwordHash, role: "COMPANY_OWNER" } });
+  const actor = { userId: user.id, companyId: company.id };
+  return { ...actor, ...(await claimTagTx(tx, actor, normalizeCode(publicCode), activationHash, { publicCode, activationCode: "", newPet })) };
+}
 export async function registerTutorAndClaim(signup: TutorSignup, codes: { publicCode: string; activationCode: string }, newPet: PetInput, db: Db = prisma) {
   const publicCode = normalizeCode(codes.publicCode);
   const hash = hashActivationCode(codes.activationCode);
-  const email = String(signup.email ?? "").trim().toLowerCase();
-  const name = text(signup.name, 60, "El nombre", true)!;
   try {
-    return await db.$transaction(async tx => {
-      const existing = await tx.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, select: { company: { select: { accountKind: true } } } });
-      if (existing) throw new PetError(existing.company.accountKind === "PERSONAL"
-        ? "Ya existe una cuenta personal con este correo. Inicia sesión para activar la chapita."
-        : "Este correo pertenece a una cuenta empresarial de SmartNFC. Para SmartNFC Pet usa otro correo.");
-      const company = await tx.company.create({ data: { name: `Cuenta personal de ${name}`, accountKind: "PERSONAL" } });
-      const user = await tx.user.create({ data: { companyId: company.id, email, name, password: signup.passwordHash, role: "COMPANY_OWNER" } });
-      const actor = { userId: user.id, companyId: company.id };
-      return { ...actor, ...(await claimTagTx(tx, actor, publicCode, hash, { publicCode, activationCode: codes.activationCode, newPet })) };
-    });
+    return await db.$transaction(tx => registerTutorAndClaimTx(tx, signup, publicCode, hash, newPet));
   } catch (e) {
     if (e instanceof PetError && e.message === "Código de chapita inválido.") await countFailedClaim(db, publicCode);
     if (isUnique(e)) throw new PetError("No se pudo completar el registro. Si ya tienes cuenta, inicia sesión.");

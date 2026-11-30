@@ -8,6 +8,9 @@ const nextConfig: NextConfig = {
   compress: true,
   // Keep the original Flight request visible to the panel session guard.
   skipProxyUrlNormalize: true,
+  // En desarrollo Next registra los argumentos de cada acción de servidor: incluiría códigos privados de activación
+  // y contraseñas. Se desactiva (producción no los registra).
+  logging: { serverFunctions: false },
   experimental: {
     serverActions: {
       bodySizeLimit: "2mb",

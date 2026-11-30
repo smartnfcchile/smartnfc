@@ -15,6 +15,8 @@ test("Panel del tutor: acciones de servidor persistentes y aisladas por cuenta",
   process.env.PET_ENABLED = "1";
   let session: { user: { id: string; companyId: string } } | null = null;
   require("next-auth"); require.cache[require.resolve("next-auth")]!.exports = { getServerSession: async () => session };
+  process.env.PET_TRUST_PROXY_HEADERS = "1"; // simula un proxy de confianza que fija x-forwarded-for
+  require("next/headers"); require.cache[require.resolve("next/headers")]!.exports = { headers: async () => new Headers({ "x-forwarded-for": `192.0.2.${Math.floor(Math.random() * 250)}-${randomUUID().slice(0, 8)}` }) };
   const { prisma: db } = require("../../lib/prisma") as { prisma: PrismaClient };
   const repo = require("../../lib/pet/repo") as typeof import("../../lib/pet/repo");
   const act = require("../../app/dashboard/mascotas/actions") as typeof import("../../app/dashboard/mascotas/actions");

@@ -24,10 +24,14 @@ export async function getCermaqSession() {
   }
 }
 
-export async function createCermaqSession(code: string) {
+export function verifyCermaqAccessCode(code: string) {
   const expected = process.env.SMARTNFC_UV_CERMAQ_CODE_SHA256 ?? "";
-  if (!cermaqEnabled() || !/^[a-f0-9]{64}$/.test(expected) || code.length < 32 || code.length > 128 ||
-      !timingSafeEqual(Buffer.from(hash(code), "hex"), Buffer.from(expected, "hex"))) return false;
+  return cermaqEnabled() && /^[a-f0-9]{64}$/.test(expected) && code.length >= 32 && code.length <= 128 &&
+    timingSafeEqual(Buffer.from(hash(code), "hex"), Buffer.from(expected, "hex"));
+}
+
+export async function createCermaqSession(code: string) {
+  if (!verifyCermaqAccessCode(code)) return false;
   try {
     const minute = new Date(Math.floor(Date.now() / 60000) * 60000);
     const rows = await prisma.$queryRaw<{ count: number }[]>`

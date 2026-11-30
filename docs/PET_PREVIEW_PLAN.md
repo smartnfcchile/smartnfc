@@ -14,7 +14,7 @@ explícita antes de realizarse. NO GO para producción y Preview hasta completar
   - `20261130130000_pet_signup_request`
   - `20261201090000_pet_signup_confirm_password`
 
-  La base del Preview se crea desde cero con las **36 migraciones** del repositorio (9.2 agrega `20261202090000_pet_preview_storage`).
+  La base del Preview se crea desde cero con las **35 migraciones** del repositorio (34 + `20261202090000_pet_preview_storage`, agregada en 9.2).
 - **Riesgo detectado:** `vercel.json` solo desactiva los despliegues automáticos de `uv2` y `uv21`. Hoy, un push de `feat/pet-v1-lab` generaría un Preview automático en el proyecto principal, con sus variables de Preview compartidas. Ver §6.
 
 ## 1. Arquitectura propuesta
@@ -295,7 +295,7 @@ Solo el dueño de la base puede fijar cualquiera de los dos. El rol de aplicaci�
   - `finalize` quita al rol de aplicación todo acceso a `_prisma_migrations`.
   - `verify` es de solo lectura y comprueba:
     - la identidad en vivo de ambas conexiones, sin caché;
-    - el historial completo de las 36 migraciones;
+    - el historial completo de las 35 migraciones (comparado directorio por directorio con el repositorio);
     - los atributos y membresías del rol;
     - que no pueda crear objetos ni sea dueño de la base;
     - DML en todas las tablas, sin `TRUNCATE`, `REFERENCES` ni `TRIGGER`;
@@ -325,3 +325,26 @@ ewpg16-portablepet-preview` (`$D`). En el procedimiento: `H=ep-sweet-night-bc5vb
 8. **Escritura (autorizar):** `npx tsx scripts/pet/seed-preview.ts --vars $D/pet-preview.vars --accounts-out $D/pet-preview-accounts.txt`.
 
 **Costo previsto:** $0 en el plan Free de Neon. Base pequeña con fotos limitadas a 20 MB; el cómputo se suspende sin uso.
+
+### Avance de la ejecución (etapa 9.3)
+
+**Corrección del conteo de migraciones.** El repositorio tiene **35** migraciones, no 36. Entre la etapa 9.2 y la 9.3 se contaron las entradas de `prisma/migrations`, y eso incluía `migration_lock.toml`. El conjunto real no cambió: 35 directorios con `migration.sql` desde `3ebf65f`, los mismos que se probaron en local.
+
+Estado del Preview, en orden:
+
+1. **`apply` completado** (`de92e26`):
+   - `pet_lab_app` sin privilegios administrativos ni membresías;
+   - marcador en el comentario persistente de la base;
+   - TLS con certificado verificado;
+   - archivos de variables protegidos.
+2. **Comprobaciones previas a migrar (solo lectura):** el verificador con `--check-db --migrate` y `migrate-preview --dry-run` pasan. `prisma migrate status` contra la conexión directa muestra 35 pendientes, idénticas en conjunto y orden al repositorio.
+3. **Pendiente:** migraciones, `finalize`, `verify` con drift y `seed-preview`, a la espera de confirmar el conteo de 35.
+
+### Incidencias en observación
+
+- **`pet-preview-lab`, fallo transitorio (2026-11-30):**
+  - una ejecución aislada falló 2 de 13 pruebas, justo después de `pet-preview-provision`;
+  - no se reprodujo en tres ejecuciones posteriores (la suite sola, la misma secuencia e integración completa 136/136);
+  - no se conservó la salida detallada.
+  - Sospecha, sin confirmar: dependencia temporal en la caché de identidad (5 min) o en el vencimiento del buzón.
+  - **Acción:** si se repite, guardar la salida completa y aislar la prueba afectada. No bloquea, pero no debe ignorarse.

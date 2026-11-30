@@ -116,7 +116,7 @@ test("Etapa 9.3: aprovisionamiento del Preview", { skip: !allowed }, async t => 
       await assert.rejects(wrong.$queryRawUnsafe("SELECT 1"), "la contraseña incorrecta no entra");
     });
 
-    await t.test("las 36 migraciones aplican como propietario sin superusuario", () => {
+    await t.test("todas las migraciones del repositorio aplican como propietario sin superusuario", () => {
       const env = { ...process.env };
       for (const k of Object.keys(env)) if (/^(DATABASE_URL|DIRECT_URL|PG)/.test(k)) delete env[k];
       const p = spawnSync("npx", ["prisma", "migrate", "deploy"], { env: { ...env, DATABASE_URL: ownerUrl }, encoding: "utf8", shell: process.platform === "win32" });

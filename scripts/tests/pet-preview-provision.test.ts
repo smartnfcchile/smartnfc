@@ -165,7 +165,26 @@ test("Etapa 9.3: aprovisionamiento del Preview", { skip: !allowed }, async t => 
       const repo = require("../../lib/pet/repo") as typeof import("../../lib/pet/repo");
       const bcrypt = require("bcryptjs") as typeof import("bcryptjs");
       const { seedFictitiousPetLab } = require("../pet/seed-data") as typeof import("../pet/seed-data");
+      const sp = await import("../pet/seed-preview");
+      // Ejecución única: dos reclamos simultáneos (bloqueo de transacción, válido con pooler) → exactamente uno.
+      const claims = await Promise.all(["run-a", "run-b"].map(id => sp.claimPreviewSeed(db, id, repo.PET_SYSTEM_ACTOR)));
+      assert.deepEqual(claims.map(c => c.ok).sort(), [false, true]);
+      assert.match(claims.find(c => !c.ok)!.failures.join(), /semilla parcial detectada/);
+      const winner = claims[0].ok ? "run-a" : "run-b";
+      // Mientras no se complete, cualquier nuevo intento ve la semilla parcial y no siembra.
+      assert.match((await sp.claimPreviewSeed(db, "run-c", repo.PET_SYSTEM_ACTOR)).failures.join(), /parcial/);
       const r = await seedFictitiousPetLab({ db, repo, bcrypt, header: "prueba" });
+      await sp.completePreviewSeed(db, winner, repo.PET_SYSTEM_ACTOR);
+      const again = await sp.claimPreviewSeed(db, "run-d", repo.PET_SYSTEM_ACTOR);
+      assert.ok(!again.ok && /ya se completó/.test(again.failures.join()) && /datos preexistentes \(usuarios 3, empresas 3, mascotas 3, chapitas 9, lotes 1\)/.test(again.failures.join()), again.failures.join());
+      const audit = await db.adminAuditLog.findMany({ where: { entityType: "PetPreviewSeed" }, select: { action: true, entityId: true, metadata: true } });
+      assert.deepEqual(audit.map(a => [a.action, a.entityId]).sort(), [["PET_PREVIEW_SEED_COMPLETED", winner], ["PET_PREVIEW_SEED_STARTED", winner]]);
+      assert.deepEqual(JSON.parse(audit.find(a => a.action.endsWith("COMPLETED"))!.metadata!), { users: 3, pets: 3, tags: 9, batches: 1 });
+      // Bloqueos puros: datos preexistentes sin registro y semilla parcial con datos.
+      const base = { users: 0, companies: 0, pets: 0, tags: 0, batches: 0, started: 0, completed: 0 };
+      assert.deepEqual(sp.previewSeedBlockers(base), []);
+      assert.match(sp.previewSeedBlockers({ ...base, batches: 1 }).join(), /datos preexistentes/);
+      assert.equal(sp.previewSeedBlockers({ ...base, started: 1, users: 2 }).length, 2);
       assert.equal(r.accounts, 2);
       const users = await db.user.findMany({ select: { email: true, role: true } });
       assert.equal(users.length, 3);

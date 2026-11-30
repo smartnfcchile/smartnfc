@@ -3,7 +3,7 @@ import { AlertTriangle, Heart, MapPin, MessageCircle, Phone, ShieldCheck, Sparkl
 
 // Ficha pública de SmartNFC Pet. Componente único para la demostración, la vista previa
 // del panel y la futura ruta pública: el diseño aprobado vive solo aquí.
-export type PublicPetContact = { id: string; name: string; relation?: string | null; phone?: string | null; whatsapp: boolean; call: boolean };
+export type PublicPetContact = { id: string; name: string; relation?: string | null; phone?: string | null; whatsapp: boolean; call: boolean; whatsappHref?: string | null; callHref?: string | null };
 export type PublicPetView = {
   name: string; species: string; breed?: string | null; age?: string | null;
   photo: string | null; photoAlt: string; traits: string[]; approach: string[];
@@ -28,7 +28,7 @@ export default function PetPublicCard({ pet, as: Root = "main", preload, sizes =
       <div className="relative aspect-[4/5] w-full overflow-hidden sm:rounded-b-[2rem]">
         {pet.photo
           ? <Image src={pet.photo} alt={pet.photoAlt} fill preload={preload} loading={preload ? undefined : "eager"} sizes={sizes}
-              unoptimized={pet.photo.startsWith("blob:")} className="object-cover object-[50%_60%]" />
+              unoptimized={pet.photo.startsWith("blob:") || pet.photo.startsWith("/api/pet/photo/")} className="object-cover object-[50%_60%]" />
           : <div aria-hidden className="grid h-full w-full place-items-center bg-gradient-to-br from-amber-100 to-amber-300 text-7xl font-extrabold text-amber-900">{pet.name.charAt(0)}</div>}
         <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent" />
         <div className="absolute left-4 top-4 flex items-center gap-2 rounded-full bg-white/85 py-1.5 pl-1.5 pr-3 text-xs font-bold backdrop-blur">
@@ -77,14 +77,14 @@ export default function PetPublicCard({ pet, as: Root = "main", preload, sizes =
           <p className="mt-1 text-sm text-stone-300">{[c.name, c.relation].filter(Boolean).join(" · ")}</p>
           {c.phone && <p className="mt-1 text-sm text-stone-400">{phoneLabel}: {c.phone}</p>}
           {(c.whatsapp || c.call) && <div className="mt-4 grid gap-3">
-            {c.whatsapp && <button type="button" onClick={() => onContact?.("whatsapp", c)}
+            {c.whatsapp && <ContactAction href={onContact ? null : c.whatsappHref} onClick={() => onContact?.("whatsapp", c)}
               className="flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-[#25D366] text-base font-bold text-[#06301a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
               <MessageCircle aria-hidden /> {pet.lost ? "Avisar que lo encontré" : "Escribir por WhatsApp"}
-            </button>}
-            {c.call && <button type="button" onClick={() => onContact?.("call", c)}
+            </ContactAction>}
+            {c.call && <ContactAction href={onContact ? null : c.callHref} onClick={() => onContact?.("call", c)}
               className="flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-white text-base font-bold text-stone-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
               <Phone aria-hidden /> Llamar a su familia
-            </button>}
+            </ContactAction>}
           </div>}
         </div>)}
         {notice && <p role="status" className="mt-3 rounded-xl bg-white/10 p-3 text-sm text-stone-200">{notice}</p>}
@@ -101,4 +101,10 @@ export default function PetPublicCard({ pet, as: Root = "main", preload, sizes =
       {photoCredit && <p className="mt-1">Foto: <a href={photoCredit.source} className="underline" rel="noopener noreferrer" target="_blank">{photoCredit.author}</a>, {photoCredit.license}</p>}
     </footer>
   </Root>;
+}
+
+// Con enlace real (producción habilitada) es un <a>; en simulación o en la demostración, un botón sin navegación.
+function ContactAction({ href, onClick, className, children }: { href?: string | null; onClick: () => void; className: string; children: React.ReactNode }) {
+  if (href) return <a href={href} target={href.startsWith("https:") ? "_blank" : undefined} rel="noopener noreferrer" className={className}>{children}</a>;
+  return <button type="button" onClick={onClick} className={className}>{children}</button>;
 }

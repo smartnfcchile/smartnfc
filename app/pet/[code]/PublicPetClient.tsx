@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import PetPublicCard, { type PublicPetView } from "../../../components/pet/PetPublicCard";
 
-// Ficha pública real. En el laboratorio WhatsApp y llamada se simulan: no se abre wa.me ni tel:.
-export default function PublicPetClient({ code, source, pet }: { code: string; source: string | null; pet: PublicPetView }) {
+// Ficha pública real. Con simulate (obligatorio fuera de producción) WhatsApp y llamada no abren wa.me ni tel::
+// se muestra el enlace exacto que se usaría, sin enviar mensajes ni llamar.
+export default function PublicPetClient({ code, source, pet, simulate }: { code: string; source: string | null; pet: PublicPetView; simulate: boolean }) {
   const [notice, setNotice] = useState("");
   const sent = useRef(false);
 
@@ -26,6 +27,6 @@ export default function PublicPetClient({ code, source, pet }: { code: string; s
 
   return <div className="min-h-screen bg-[#f6f3ee] text-[#1c1917]">
     <PetPublicCard preload pet={pet} notice={notice} footerNote="Ficha publicada por su tutor mediante SmartNFC Pet."
-      onContact={(kind, c) => setNotice(`Simulación de laboratorio: ${kind === "call" ? `llamada a ${c.name}` : `${pet.lost ? "aviso" : "mensaje"} por WhatsApp a ${c.name}`}. No se envió ningún mensaje ni se realizó ninguna llamada.`)} />
+      onContact={simulate ? (kind, c) => setNotice(`Simulación de laboratorio: ${kind === "call" ? `se abriría ${c.callHref ?? "la llamada"}` : `se abriría WhatsApp (${c.whatsappHref ?? "sin enlace"})`}. No se envió ningún mensaje ni se realizó ninguna llamada.`) : undefined} />
   </div>;
 }

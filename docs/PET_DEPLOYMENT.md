@@ -79,3 +79,31 @@ Estado: **preparado, no ejecutado**. NO GO para producción y Preview. Ningún p
   - los textos actuales son **provisionales de laboratorio**: antes de habilitar el registro comercial hay que reemplazarlos por textos aprobados con una versión nueva.
 - **Correo:** `sendEmail` usa el buzón simulado cuando `EMAIL_DELIVERY=lab-outbox` y no se ejecuta en Vercel (`lib/email/lab-outbox.ts`). En ese modo no se envían correos reales.
 - **Mantenimiento:** `scripts/pet/maintenance.ts --apply` también purga las solicitudes vencidas hace más de 24 h.
+
+## Fotografías, contactos y eliminación de cuenta (etapa 8.5)
+
+- **Fotos** (`lib/pet/photo-image.ts`, `photo-store.ts`, `photos.ts`):
+  - formatos: JPG, PNG, WebP o AVIF de hasta 2 MB;
+  - validaciones: contenido real con sharp, mínimo 200 px, máximo 40 MP, proporción hasta 4:1 y sin animaciones;
+  - salida: WebP de hasta 1200 px, con la orientación EXIF aplicada y **sin metadatos** (EXIF, GPS, XMP, IPTC e ICC; verificado en la salida).
+  - **HEIC/HEVC no se admite:** sharp no lo decodifica y no se agregan dependencias. En iPhone, el selector (`accept` sin HEIC) entrega JPG; un archivo HEIC recibe un mensaje claro.
+  - **Almacenamiento mediante adaptador:**
+    - solo local y aislado en `PET_PHOTO_DIR` (ruta absoluta fuera del repositorio), con claves aleatorias de 128 bits;
+    - en Vercel no está disponible y no se usa Blob;
+    - para producción hará falta un adaptador nuevo (por ejemplo, Blob privado) aprobado aparte.
+  - **Lectura** en `/api/pet/photo/<clave>`: pública solo si la mascota tiene ficha activa; si no, solo para su cuenta. En cualquier otro caso responde 404.
+  - **Carga** en `POST /api/pet/photo`, con sesión, propietario verificado y 20 cargas cada 10 min por cuenta. Al cambiar o quitar una foto se borra el archivo anterior; el mantenimiento retira los archivos huérfanos.
+- **Contactos** (`lib/pet/contact-links.ts`):
+  - teléfonos en E.164;
+  - los enlaces `https://wa.me/…?text=` y `tel:` solo se generan para contactos públicos, con consentimiento vigente y para el canal autorizado;
+  - si la mascota está extraviada, el mensaje de WhatsApp es otro;
+  - **la simulación es obligatoria** salvo con `VERCEL_ENV=production` y `PET_CONTACT_LINKS=1`;
+  - el panel advierte que los teléfonos públicos quedan accesibles para cualquier persona.
+- **Eliminación de cuenta** (`lib/pet/account-deletion.ts`): exige la contraseña actual (5 intentos cada 30 min) y escribir `ELIMINAR`. Solo admite cuentas PERSONAL sin otros usuarios, tarjetas ni licencias. En una sola transacción:
+  - borra mascotas, contactos, lecturas, agregados y derechos;
+  - deja las chapitas `RETIRED`, que nunca se reasignan;
+  - borra solicitudes de registro y tokens;
+  - anonimiza y desactiva el usuario y la cuenta. Con eso se cortan las sesiones abiertas y el correo queda libre;
+  - registra la auditoría `PET_ACCOUNT_DELETED` sin datos personales.
+
+  Después borra los archivos de fotos. `verifyPetAccountDeletion` comprueba el resultado, y un segundo intento no tiene efectos.

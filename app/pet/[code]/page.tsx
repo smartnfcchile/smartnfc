@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { clientIp, resolvePublicPet } from "../../../lib/pet/public";
 import PublicPetClient from "./PublicPetClient";
 import { requirePetPage } from "../../../lib/pet/flags";
+import { contactLinksLive } from "../../../lib/pet/contact-links";
 
 // Pública y sin sesión. Siempre dinámica (lee cabeceras) y nunca indexable; las cabeceras
 // no-store, no-referrer y X-Robots-Tag se fijan en next.config.ts para /pet/*.
@@ -14,7 +15,7 @@ export default async function PublicPetPage({ params, searchParams }: { params: 
   const [{ code }, { s }] = await Promise.all([params, searchParams]);
   const result = await resolvePublicPet(code, clientIp(await headers()));
   if (result.state !== "active") return <InactiveTag />;
-  return <PublicPetClient code={result.code} source={s === "qr" || s === "nfc" ? s : null} pet={result.pet} />;
+  return <PublicPetClient code={result.code} source={s === "qr" || s === "nfc" ? s : null} pet={result.pet} simulate={!contactLinksLive()} />;
 }
 
 // Estado neutral único: no revela si el código existe, ni el motivo, ni datos del tutor.

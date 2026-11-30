@@ -5,6 +5,9 @@ import { getCurrentUserContext } from "../../../lib/permissions";
 import { activationAttemptBlocked, recordActivationFailure } from "../../../lib/pet/attempts";
 import { clientIp } from "../../../lib/pet/public";
 import * as repo from "../../../lib/pet/repo";
+import { removePetPhoto, setLabPetPhoto } from "../../../lib/pet/photos";
+import { deletePetAccount } from "../../../lib/pet/account-deletion";
+import { checkRateLimit } from "../../../lib/rateLimit";
 import { loadPanel } from "../../../lib/pet/panel-view";
 import type { PanelResult, PetDraft, TagCodes } from "../../demo/pet/panel/PetPanel";
 import type { Visibility } from "../../../lib/pet/panel-types";
@@ -60,7 +63,10 @@ export async function savePet(petId: string, data: PetDraft) {
   return run(a => repo.updatePet(a, id(petId), draft(data)));
 }
 export async function setPhoto(petId: string, photo: string) {
-  return run(a => repo.setPetPhoto(a, id(petId), String(photo)));
+  return run(a => setLabPetPhoto(a, id(petId), String(photo)));
+}
+export async function removePhoto(petId: string) {
+  return run(a => removePetPhoto(a, id(petId)));
 }
 export async function setVisibility(petId: string, v: Visibility) {
   return run(a => repo.updatePet(a, id(petId), { showBreed: bool(v?.breed), showAge: bool(v?.age), showTraits: bool(v?.traits), showApproach: bool(v?.approach) }));
@@ -90,4 +96,20 @@ export async function setTagStatus(tagId: string, action: "suspend" | "reactivat
 }
 export async function replaceTag(tagId: string, c: TagCodes) {
   return runWithCodes(codes(c).publicCode, a => repo.replaceTag(a, id(tagId), codes(c)));
+}
+
+// Eliminación de la cuenta Pet: reautenticación con la contraseña actual, confirmación escrita y límite por cuenta.
+export async function deleteMyPetAccount(password: string, confirmation: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!(await petAvailable())) return { ok: false, error: PET_UNAVAILABLE };
+  try {
+    const a = await actor();
+    if (!(await checkRateLimit(`user:${a.userId}`, "PET_ACCOUNT_DELETE")).allowed) return { ok: false, error: "Demasiados intentos. Espera unos minutos." };
+    await deletePetAccount(a, { password: String(password ?? "").slice(0, 200), confirmation: String(confirmation ?? "").slice(0, 20) });
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof repo.PetError) return { ok: false, error: e.message };
+    if (e instanceof Error && e.message === "No autorizado") return { ok: false, error: "Tu sesión expiró. Vuelve a ingresar." };
+    console.error("[pet-delete] error interno", e instanceof Error ? e.name : "desconocido");
+    return { ok: false, error: "No se pudo eliminar la cuenta. Intenta nuevamente." };
+  }
 }

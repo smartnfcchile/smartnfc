@@ -18,6 +18,7 @@ export type TagCodes = { publicCode: string; activationCode: string };
 export type PanelActions = {
   savePet: (petId: string, data: PetDraft) => Promise<PanelResult>;
   setPhoto: (petId: string, photo: string) => Promise<PanelResult>;
+  removePhoto?: (petId: string) => Promise<PanelResult>;
   setVisibility: (petId: string, visibility: Visibility) => Promise<PanelResult>;
   setLost: (petId: string, lost: boolean, place?: string) => Promise<PanelResult>;
   addContact: (petId: string, input: { name: string; relation: string; phone: string; consent: boolean }) => Promise<PanelResult>;
@@ -28,7 +29,18 @@ export type PanelActions = {
   setTagStatus: (tagId: string, action: "suspend" | "reactivate") => Promise<PanelResult>;
   replaceTag: (tagId: string, codes: TagCodes) => Promise<PanelResult>;
 };
-type Live = { actions: PanelActions; userName: string };
+// photoUploads: el entorno tiene almacenamiento de fotos (adaptador local aislado); si no, solo fotos de prueba.
+type Live = { actions: PanelActions; userName: string; photoUploads?: boolean };
+const PHOTO_MAX_BYTES = 2 * 1024 * 1024;
+// Carga mediante el Route Handler /api/pet/photo (multipart); devuelve el panel persistido o un error legible.
+async function uploadPhoto(petId: string, file: File): Promise<PanelResult> {
+  if (file.size > PHOTO_MAX_BYTES) return { ok: false, error: "La imagen supera 2 MB." };
+  const body = new FormData(); body.set("petId", petId); body.set("file", file);
+  try {
+    const r = await fetch("/api/pet/photo", { method: "POST", body });
+    return await r.json() as PanelResult;
+  } catch { return { ok: false, error: "No se pudo subir la foto. Revisa tu conexión." }; }
+}
 type Run = (p: Promise<PanelResult>, ok: string) => Promise<boolean>;
 
 type Tab = "perfil" | "contactos" | "chapita" | "lecturas";
@@ -47,7 +59,7 @@ const primary = `min-h-12 rounded-2xl bg-amber-600 font-bold text-white disabled
 
 function PetPhoto({ pet, sizes, className = "", eager }: { pet: Pet; sizes: string; className?: string; eager?: boolean }) {
   if (!pet.photo) return <div aria-hidden className={`grid h-full w-full place-items-center bg-gradient-to-br from-amber-100 to-amber-300 text-3xl font-extrabold text-amber-900 ${className}`}>{pet.name.charAt(0)}</div>;
-  return <Image src={pet.photo} alt={pet.photoAlt} fill sizes={sizes} unoptimized={pet.photo.startsWith("blob:")} loading={eager ? "eager" : undefined} className={`object-cover ${className}`} />;
+  return <Image src={pet.photo} alt={pet.photoAlt} fill sizes={sizes} unoptimized={pet.photo.startsWith("blob:") || pet.photo.startsWith("/api/pet/photo/")} loading={eager ? "eager" : undefined} className={`object-cover ${className}`} />;
 }
 
 function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
@@ -190,7 +202,7 @@ export default function PetPanel({ initial = initialPets, live }: { initial?: Pe
 
       <footer className="mt-10 text-center text-xs text-stone-500">
         <p className="text-sm font-bold text-stone-700">SmartNFC Pet</p>
-        <p className="mt-1">{live ? "Los cambios se guardan en tu cuenta. Las fotos son imágenes de prueba locales." : "Panel de demostración con datos ficticios. Nada se guarda ni se envía."}</p>
+        <p className="mt-1">{live ? `Los cambios se guardan en tu cuenta.${live.photoUploads ? "" : " Las fotos son imágenes de prueba locales."}` : "Panel de demostración con datos ficticios. Nada se guarda ni se envía."}</p>
         <p className="mt-1">{photoCredits}</p>
       </footer>
     </main>
@@ -239,9 +251,15 @@ export default function PetPanel({ initial = initialPets, live }: { initial?: Pe
 function ProfileTab({ pet, onSave, live, run, busy }: { pet: Pet; onSave: (patch: Partial<Pet>) => void; live?: Live; run: Run; busy: boolean }) {
   const [draft, setDraft] = useState({ name: pet.name, breed: pet.breed, age: pet.age, traits: pet.traits.join(", "), approach: pet.approach.join("\n") });
   const [pendingPhoto, setPendingPhoto] = useState<string | null>(null);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [picking, setPicking] = useState(false);
   const set = (k: keyof typeof draft) => (e: { target: { value: string } }) => setDraft(d => ({ ...d, [k]: e.target.value }));
-  const discardPhoto = () => { if (pendingPhoto?.startsWith("blob:")) URL.revokeObjectURL(pendingPhoto); setPendingPhoto(null); };
+  const discardPhoto = () => { if (pendingPhoto?.startsWith("blob:")) URL.revokeObjectURL(pendingPhoto); setPendingPhoto(null); setPendingFile(null); };
+  const pickFile = (f: File | undefined) => {
+    if (!f) return;
+    if (f.size > PHOTO_MAX_BYTES) { void run(Promise.resolve({ ok: false, error: "La imagen supera 2 MB." }), ""); return; }
+    discardPhoto(); setPendingFile(f); setPendingPhoto(URL.createObjectURL(f));
+  };
 
   return <>
     <section className={card}>
@@ -253,13 +271,26 @@ function ProfileTab({ pet, onSave, live, run, busy }: { pet: Pet; onSave: (patch
         {pendingPhoto ? <div className="grid gap-2">
           <p className="text-sm text-stone-600">Vista previa de la nueva foto.</p>
           <button type="button" disabled={busy} onClick={async () => {
-            if (live) { if (await run(live.actions.setPhoto(pet.id, pendingPhoto), "Foto actualizada")) { setPendingPhoto(null); setPicking(false); } return; }
+            if (live) {
+              const saved = await run(pendingFile ? uploadPhoto(pet.id, pendingFile) : live.actions.setPhoto(pet.id, pendingPhoto), "Foto actualizada");
+              if (saved) { discardPhoto(); setPicking(false); }
+              return;
+            }
             onSave({ photo: pendingPhoto, photoAlt: `Foto de ${pet.name}` }); setPendingPhoto(null);
           }} className={`min-h-11 rounded-2xl bg-[#1c1917] px-4 font-bold text-white disabled:opacity-60 ${focus}`}>Usar esta foto</button>
           <button type="button" onClick={discardPhoto} className={`min-h-11 rounded-2xl bg-stone-100 px-4 font-bold ${focus}`}>Descartar</button>
-        </div> : live ? <button type="button" aria-expanded={picking} onClick={() => setPicking(v => !v)} className={`flex min-h-11 items-center gap-2 rounded-2xl bg-stone-100 px-4 font-bold ${focus}`}>
-          <Camera size={18} aria-hidden /> Cambiar foto
-        </button> : <label className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-2xl bg-stone-100 px-4 font-bold has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-blue-600`}>
+        </div> : live ? <div className="grid gap-2">
+          {live.photoUploads && <label className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-2xl bg-stone-100 px-4 font-bold has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-blue-600`}>
+            <Camera size={18} aria-hidden /> {pet.photo ? "Cambiar foto" : "Subir foto"}
+            {/* Sin HEIC en accept: iPhone convierte la foto a JPG al elegirla. */}
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" className="sr-only" onChange={e => { pickFile(e.target.files?.[0]); e.target.value = ""; }} />
+          </label>}
+          <button type="button" aria-expanded={picking} onClick={() => setPicking(v => !v)} className={`flex min-h-11 items-center gap-2 rounded-2xl bg-stone-100 px-4 font-bold ${focus}`}>
+            <Camera size={18} aria-hidden /> {live.photoUploads ? "Fotos de prueba" : "Cambiar foto"}
+          </button>
+          {pet.photo && live.actions.removePhoto && <button type="button" disabled={busy} onClick={() => void run(live.actions.removePhoto!(pet.id), "Foto eliminada")}
+            className={`min-h-11 rounded-2xl px-1 text-left text-sm font-semibold text-red-700 underline disabled:opacity-60 ${focus}`}>Eliminar foto</button>}
+        </div> : <label className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-2xl bg-stone-100 px-4 font-bold has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-blue-600`}>
           <Camera size={18} aria-hidden /> Cambiar foto
           <input type="file" accept="image/*" className="sr-only" onChange={e => { const f = e.target.files?.[0]; if (f) setPendingPhoto(URL.createObjectURL(f)); e.target.value = ""; }} />
         </label>}
@@ -273,7 +304,9 @@ function ProfileTab({ pet, onSave, live, run, busy }: { pet: Pet; onSave: (patch
           </button>)}
         </div>
       </div>}
-      <p className="mt-3 text-xs text-stone-500">{live ? "En el laboratorio solo se usan fotos de prueba locales; no se suben imágenes." : "La imagen solo se muestra en tu navegador; no se sube a ningún servidor."}</p>
+      <p className="mt-3 text-xs text-stone-500">{live ? (live.photoUploads
+        ? "JPG, PNG, WebP o AVIF de hasta 2 MB. Se convierte a WebP, se corrige su orientación y se eliminan sus metadatos, incluida la ubicación GPS. Laboratorio: se guarda en un almacenamiento local aislado."
+        : "En este entorno solo se usan fotos de prueba locales; no se suben imágenes.") : "La imagen solo se muestra en tu navegador; no se sube a ningún servidor."}</p>
     </section>
 
     <form className={`${card} grid gap-4`} onSubmit={e => {
@@ -339,7 +372,7 @@ function ContactsTab({ pet, update, live, run, busy }: { pet: Pet; update: (patc
       <label className="font-medium">Teléfono<input className={input} type="tel" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="+56 9 0000 0000" required /></label>
       <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-1 size-5 accent-amber-600" checked={form.consent} onChange={e => setForm({ ...form, consent: e.target.checked })} required />
         <span>Declaro que esta persona aceptó ser contacto de {pet.name}. Podrá revocarse en cualquier momento.</span></label>
-      <p className="text-xs text-stone-500">El contacto queda oculto hasta que actives su visibilidad.</p>
+      <p className="text-xs text-stone-500">El contacto queda oculto hasta que actives su visibilidad. <b>Importante:</b> al mostrarlo en la ficha pública, su teléfono y los botones autorizados (WhatsApp o llamada) quedan accesibles para cualquier persona que lea la chapita.</p>
       <button type="submit" disabled={busy} className={primary}>Agregar contacto</button>
     </form>}
     <section className={card}>

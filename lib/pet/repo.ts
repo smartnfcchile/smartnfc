@@ -2,6 +2,8 @@ import { Prisma, type PetScanSource, type PrismaClient } from "@prisma/client";
 import { prisma } from "../prisma";
 import { getCompanyEntitlements } from "../entitlements";
 import { LAB_PET_PHOTOS } from "./panel-types";
+import { keyFromPhotoUrl } from "./photo-store";
+import { normalizeE164 } from "./contact-links";
 import { ACTIVATION_CODE_LENGTH, PUBLIC_CODE_LENGTH, hashActivationCode, normalizeCode, randomCode } from "./codes";
 import { isProductionDeployment } from "./flags";
 
@@ -111,17 +113,38 @@ export function setLostMode(actor: PetActor, petId: string, lost: boolean, place
     : { isLost: false, lostSince: null, lostPlace: null }, db);
 }
 
-// Sin almacenamiento externo en V1: solo se aceptan las fotos locales permitidas.
+// Fotos de prueba del laboratorio (rutas fijas) o fotos subidas (/api/pet/photo/<clave>, ver photo-store.ts).
+// Cambiar o quitar la foto bloquea la fila de la mascota y devuelve la URL anterior para borrar su archivo.
+export async function replacePetPhoto(actor: PetActor, petId: string, photoUrl: string | null, db: Db = prisma) {
+  if (photoUrl !== null && !(LAB_PET_PHOTOS as readonly string[]).includes(photoUrl) && !keyFromPhotoUrl(photoUrl))
+    throw new PetError("Foto no permitida.");
+  return db.$transaction(async tx => {
+    await assertTutor(tx, actor);
+    const [pet] = await tx.$queryRaw<{ photoUrl: string | null }[]>`
+      SELECT "photoUrl" FROM "Pet" WHERE id = ${petId} AND "companyId" = ${actor.companyId} AND "ownerUserId" = ${actor.userId} AND "archivedAt" IS NULL FOR UPDATE`;
+    if (!pet) throw new PetError("Mascota no encontrada.");
+    await tx.pet.update({ where: { id_companyId: { id: petId, companyId: actor.companyId } }, data: { photoUrl } });
+    return { previous: pet.photoUrl };
+  });
+}
 export function setPetPhoto(actor: PetActor, petId: string, photoUrl: string, db: Db = prisma) {
   if (!(LAB_PET_PHOTOS as readonly string[]).includes(photoUrl)) throw new PetError("Foto no permitida.");
-  return updateOwnedPet(actor, petId, { photoUrl }, db);
+  return replacePetPhoto(actor, petId, photoUrl, db);
+}
+// ¿Quién puede ver una foto subida? Cualquiera si su mascota tiene ficha pública activa; si no, solo su cuenta.
+export async function photoAccess(photoUrl: string, viewerCompanyId: string | null, db: Db = prisma) {
+  const pet = await db.pet.findFirst({ where: { photoUrl }, select: { companyId: true, archivedAt: true, company: { select: { isActive: true } },
+    tags: { where: { status: "ACTIVE" }, select: { id: true }, take: 1 } } });
+  if (!pet) return false;
+  if (viewerCompanyId && viewerCompanyId === pet.companyId) return true;
+  return !pet.archivedAt && pet.company.isActive && pet.tags.length > 0;
 }
 
 export type ContactInput = { name: string; relation?: string; phone: string; showPublic?: boolean; allowWhatsapp?: boolean; allowCall?: boolean; consentDeclared: boolean };
 export async function addContact(actor: PetActor, petId: string, input: ContactInput, db: Db = prisma) {
   if (input.consentDeclared !== true) throw new PetError("Debes declarar el consentimiento del contacto.");
-  const phone = String(input.phone ?? "").replace(/[\s().-]/g, "");
-  if (!/^\+[1-9][0-9]{7,14}$/.test(phone)) throw new PetError("Teléfono inválido (formato internacional, ej.: +569…).");
+  const phone = normalizeE164(input.phone);
+  if (!phone) throw new PetError("Teléfono inválido (formato internacional, ej.: +569…).");
   return db.$transaction(async tx => {
     await assertTutor(tx, actor);
     const pet = await ownedPet(tx, actor, petId);
@@ -405,17 +428,20 @@ export async function purgeExpiredScans(now = new Date(), db: Db = prisma) {
 // Eliminación de cuenta (D6): borra los datos Pet del tenant y retira sus chapitas de forma terminal.
 // Uso interno del flujo de eliminación de cuenta; nunca invocable con un companyId del cliente.
 export async function deletePetAccountData(companyId: string, db: Db = prisma) {
-  return db.$transaction(async tx => {
-    await lockTenant(tx, companyId);
-    await tx.petScan.deleteMany({ where: { companyId } });
-    await tx.petScanDaily.deleteMany({ where: { companyId } });
-    await tx.petContact.deleteMany({ where: { companyId } });
-    await tx.petProfileRight.deleteMany({ where: { companyId } });
-    await tx.petTag.updateMany({ where: { companyId }, data: {
-      status: "RETIRED", petId: null, companyId: null, activePetId: null, replacedById: null, activationCodeHash: null,
-    } });
-    return (await tx.pet.deleteMany({ where: { companyId } })).count;
-  });
+  return db.$transaction(tx => deletePetAccountDataTx(tx, companyId));
+}
+// Núcleo transaccional (lo usa la eliminación de cuenta para hacerlo todo en una sola transacción).
+// Las chapitas quedan RETIRED (estado terminal): nunca vuelven a activarse ni a reasignarse.
+export async function deletePetAccountDataTx(tx: Tx, companyId: string) {
+  await lockTenant(tx, companyId);
+  await tx.petScan.deleteMany({ where: { companyId } });
+  await tx.petScanDaily.deleteMany({ where: { companyId } });
+  await tx.petContact.deleteMany({ where: { companyId } });
+  await tx.petProfileRight.deleteMany({ where: { companyId } });
+  await tx.petTag.updateMany({ where: { companyId }, data: {
+    status: "RETIRED", petId: null, companyId: null, activePetId: null, replacedById: null, activationCodeHash: null,
+  } });
+  return (await tx.pet.deleteMany({ where: { companyId } })).count;
 }
 
 // Generación de lotes (uso interno/Superadmin). Devuelve los códigos privados en claro UNA sola vez para imprimirlos.

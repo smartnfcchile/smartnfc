@@ -2,6 +2,7 @@ import type { PetScanSource } from "@prisma/client";
 import { checkRateLimit, isRateLimited } from "../rateLimit";
 import { isPublicCodeShape, normalizeCode } from "./codes";
 import { getPublicProfile, recordScan } from "./repo";
+import { contactLinks } from "./contact-links";
 import type { PublicPetView } from "../../components/pet/PetPublicCard";
 
 // Superficie pública de /pet/[code]. Sin sesión. La IP solo se usa para limitar abuso y se
@@ -23,7 +24,10 @@ export async function resolvePublicPet(rawCode: string, ip: string): Promise<Pub
   return { state: "active", code, pet: {
     name: p.name, species: p.species, breed: p.breed, age: p.ageLabel, photo: p.photoUrl, photoAlt: `Foto de ${p.name}`,
     traits: p.traits, approach: p.approachTips, lost: p.isLost, lostSince: p.lostSince ? day.format(p.lostSince) : null, lostPlace: p.lostPlace,
-    contacts: p.contacts.map((c, i) => ({ id: String(i), name: c.name, relation: c.relation, phone: c.phone, whatsapp: c.whatsapp, call: c.call })),
+    contacts: p.contacts.map((c, i) => {
+      const links = contactLinks(c, p.name, p.isLost);
+      return { id: String(i), name: c.name, relation: c.relation, phone: c.phone, whatsapp: !!links.whatsappHref, call: !!links.callHref, ...links };
+    }),
   } };
 }
 

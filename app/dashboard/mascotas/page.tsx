@@ -4,7 +4,9 @@ import { getCurrentUserContext } from "../../../lib/permissions";
 import { loadPanel } from "../../../lib/pet/panel-view";
 import PetPanel from "../../demo/pet/panel/PetPanel";
 import * as actions from "./actions";
+import DeleteAccountCard from "./DeleteAccountCard";
 import { requirePetPage } from "../../../lib/pet/flags";
+import { petPhotoStore } from "../../../lib/pet/photo-store";
 
 export const metadata = { title: "Mis mascotas | SmartNFC Pet", robots: { index: false } };
 
@@ -21,10 +23,11 @@ export default async function MascotasPage() {
   }
   const pets = await loadPanel({ userId: user.id, companyId: user.companyId });
   return <div className="-m-4 sm:m-0">
-    <PetPanel initial={pets} live={{ userName: user.name ?? "tutor", actions: {
-      savePet: actions.savePet, setPhoto: actions.setPhoto, setVisibility: actions.setVisibility, setLost: actions.setLost,
+    <PetPanel initial={pets} live={{ userName: user.name ?? "tutor", photoUploads: !!petPhotoStore(), actions: {
+      savePet: actions.savePet, setPhoto: actions.setPhoto, removePhoto: actions.removePhoto, setVisibility: actions.setVisibility, setLost: actions.setLost,
       addContact: actions.addContact, setContact: actions.setContact, revokeContact: actions.revokeContact, createPet: actions.createPet,
       claimTag: actions.claimTag, setTagStatus: actions.setTagStatus, replaceTag: actions.replaceTag,
     } }} />
+    <DeleteAccountCard />
   </div>;
 }

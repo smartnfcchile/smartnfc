@@ -1,7 +1,7 @@
 import { prisma } from "./prisma";
 import { hashIp } from "./security";
 
-export type RateLimitAction = "LOCAL_VIEW" | "LOCAL_SUBSCRIBE" | "LOCAL_WHATSAPP_REDIRECT" | "LOCAL_VCF_DOWNLOAD" | "PUBLIC_LEAD_CAPTURE" | "PUBLIC_EVENT_TRACK" | "PASSWORD_RESET" | "LOCAL_BRAND_UPLOAD" | "CAMPAIGN_IMAGE_UPLOAD" | "PET_VIEW" | "PET_LOOKUP_MISS" | "PET_SCAN" | "PET_ACTIVATION" | "PET_ACTIVATION_TAG" | "PET_ACTIVATION_TAG_STRICT" | "PET_SIGNUP" | "PET_SIGNUP_EMAIL" | "PET_SIGNUP_VERIFY";
+export type RateLimitAction = "LOCAL_VIEW" | "LOCAL_SUBSCRIBE" | "LOCAL_WHATSAPP_REDIRECT" | "LOCAL_VCF_DOWNLOAD" | "PUBLIC_LEAD_CAPTURE" | "PUBLIC_EVENT_TRACK" | "PASSWORD_RESET" | "LOCAL_BRAND_UPLOAD" | "CAMPAIGN_IMAGE_UPLOAD" | "PET_VIEW" | "PET_LOOKUP_MISS" | "PET_SCAN" | "PET_ACTIVATION" | "PET_ACTIVATION_TAG" | "PET_ACTIVATION_TAG_STRICT" | "PET_SIGNUP" | "PET_SIGNUP_EMAIL" | "PET_SIGNUP_VERIFY" | "PET_PHOTO_UPLOAD" | "PET_ACCOUNT_DELETE";
 
 interface RateLimitConfig {
   limit: number;
@@ -26,7 +26,9 @@ const ACTION_CONFIGS: Record<RateLimitAction, RateLimitConfig> = {
   PET_ACTIVATION_TAG_STRICT: { limit: 1, windowSeconds: 600 }, // fallos por IP y chapita mientras la chapita registra intentos anómalos
   PET_SIGNUP: { limit: 3, windowSeconds: 3600 },           // solicitudes de registro Pet por IP
   PET_SIGNUP_EMAIL: { limit: 3, windowSeconds: 3600 },     // solicitudes de registro por correo (evita inundar un buzón)
-  PET_SIGNUP_VERIFY: { limit: 10, windowSeconds: 600 }     // confirmaciones de correo por IP
+  PET_SIGNUP_VERIFY: { limit: 10, windowSeconds: 600 },    // confirmaciones de correo por IP
+  PET_PHOTO_UPLOAD: { limit: 20, windowSeconds: 600 },     // fotos Pet subidas por cuenta
+  PET_ACCOUNT_DELETE: { limit: 5, windowSeconds: 1800 }    // intentos de eliminación de cuenta Pet (reautenticación) por cuenta
 };
 
 /**

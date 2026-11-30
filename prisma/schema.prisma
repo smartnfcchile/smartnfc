@@ -1375,7 +1375,7 @@ model PetSignupRequest {
   id                 String    @id @default(cuid())
   email              String
   name               String
-  passwordHash       String
+  passwordHash       String? // obsoleto (etapa 8.6): la contraseña se define al confirmar; siempre nulo
   publicCode         String
   activationCodeHash String
   petDraft           Json
@@ -1385,9 +1385,25 @@ model PetSignupRequest {
   tokenHash          String    @unique
   expiresAt          DateTime
   usedAt             DateTime?
+  rejectedAt         DateTime?
   userId             String?
   createdAt          DateTime  @default(now())
 
   @@index([email])
   @@index([expiresAt])
+}
+
+// Aceptación de condiciones y privacidad registrada al confirmar el registro. Se conserva aunque se purguen las
+// solicitudes temporales y aunque la cuenta se elimine (sin datos personales: solo identificadores y versiones).
+model PetLegalAcceptance {
+  id             String   @id @default(cuid())
+  userId         String
+  companyId      String
+  termsVersion   String
+  privacyVersion String
+  acceptedAt     DateTime
+  source         String
+  createdAt      DateTime @default(now())
+
+  @@index([userId])
 }

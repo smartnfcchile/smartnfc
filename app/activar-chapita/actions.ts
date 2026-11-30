@@ -10,7 +10,7 @@ import { clientIp } from "../../lib/pet/public";
 import { activationAttemptBlocked, recordActivationFailure, type Requester } from "../../lib/pet/attempts";
 import { petSignupEnabled } from "../../lib/pet/activation";
 import { PET_UNAVAILABLE, petAvailable } from "../../lib/pet/flags";
-import { SIGNUP_NEUTRAL, confirmTutorSignup, requestTutorSignup } from "../../lib/pet/signup";
+import { SIGNUP_NEUTRAL, confirmTutorSignup, inspectTutorSignup, rejectTutorSignup, requestTutorSignup } from "../../lib/pet/signup";
 
 // Activación autónoma de chapitas. Los códigos llegan solo en el cuerpo de la acción (nunca en la URL),
 // no se registran en logs y nunca se devuelven. Los errores de código son genéricos.
@@ -75,20 +75,27 @@ export async function activateForCurrentUser(codes: ActivationCodes, target: { p
   } catch (e) { return failed(req, c.publicCode, fail(e)); }
 }
 
+const WEAK_PASSWORD = "La contraseña debe tener entre 12 y 128 caracteres e incluir mayúscula, minúscula, número y símbolo.";
+const strongPassword = (p: string) => p.length >= 12 && p.length <= 128 && /[A-Z]/.test(p) && /[a-z]/.test(p) && /[0-9]/.test(p) && /[^A-Za-z0-9]/.test(p);
+const INVALID_LINK = "El enlace no es válido o ya venció. Vuelve a iniciar la activación.";
+const tokenShape = (t: unknown) => /^[A-Za-z0-9_-]{43}$/.test(String(t ?? ""));
+async function signupGate(): Promise<string | null> {
+  if (!(await petAvailable())) return PET_UNAVAILABLE;
+  if (!petSignupEnabled()) return "El registro de cuentas nuevas no está disponible.";
+  return null;
+}
+
 // Registro con verificación de correo (solo laboratorio): valida y verifica los códigos con los límites por
-// solicitante, guarda una solicitud sin reservar la chapita y envía el enlace (buzón simulado, sin correos reales).
-// La respuesta exitosa es neutral: no revela si el correo ya tiene cuenta.
+// solicitante, guarda una solicitud sin reservar la chapita ni contraseña y envía el enlace (buzón simulado).
+// La contraseña la define solo el destinatario del correo al confirmar. La respuesta exitosa es neutral.
 export type SignupRequestResult = { ok: true; message: string } | { ok: false; error: string };
-export async function requestSignup(codes: ActivationCodes, account: { name: string; email: string; password: string }, pet: NewPetInput, acceptedTerms: boolean): Promise<SignupRequestResult> {
+export async function requestSignup(codes: ActivationCodes, account: { name: string; email: string }, pet: NewPetInput, acceptedTerms: boolean): Promise<SignupRequestResult> {
   if (!(await petAvailable())) return { ok: false, error: PET_UNAVAILABLE };
   if (!petSignupEnabled()) return { ok: false, error: "El registro de cuentas nuevas no está disponible." };
   if (await limited("PET_SIGNUP")) return { ok: false, error: LIMITED };
   const email = String(account?.email ?? "").trim().toLowerCase();
-  const password = String(account?.password ?? "");
   if (!/^[^\s@]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*\.test$/.test(email) || email.length > 120)
     return { ok: false, error: "En el laboratorio solo se aceptan correos ficticios terminados en .test." };
-  if (password.length < 12 || password.length > 128 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password))
-    return { ok: false, error: "La contraseña debe tener entre 12 y 128 caracteres e incluir mayúscula, minúscula, número y símbolo." };
   if (acceptedTerms !== true) return { ok: false, error: "Debes aceptar las condiciones y la política de privacidad." };
   const req = await requester();
   if (await activationAttemptBlocked(req, String(codes?.publicCode ?? ""))) return { ok: false, error: LIMITED };
@@ -97,21 +104,42 @@ export async function requestSignup(codes: ActivationCodes, account: { name: str
   try {
     if (!(await repo.checkClaimableCodes(c))) { await recordActivationFailure(req, c.publicCode); return { ok: false, error: GENERIC }; }
     // Límite por buzón (sin revelarlo: se responde igual que un envío correcto).
-    const passwordHash = await bcrypt.hash(password, 12);
     if (!(await checkRateLimit(email, "PET_SIGNUP_EMAIL")).allowed) return { ok: true, message: SIGNUP_NEUTRAL };
-    return { ok: true, ...(await requestTutorSignup({ name: String(account?.name ?? ""), email, passwordHash, codes: c, pet: newPet(pet), acceptedTerms })) };
+    return { ok: true, ...(await requestTutorSignup({ name: String(account?.name ?? ""), email, codes: c, pet: newPet(pet), acceptedTerms })) };
   } catch (e) { return fail(e) as { ok: false; error: string }; }
 }
 
-// Confirmación del correo: consume el token y completa cuenta + activación de forma atómica.
-export async function confirmSignup(token: string): Promise<ActivationResult> {
-  if (!(await petAvailable())) return { ok: false, error: PET_UNAVAILABLE };
-  if (!petSignupEnabled()) return { ok: false, error: "El registro de cuentas nuevas no está disponible." };
+// Vista previa del enlace (sin consumirlo): qué chapita y mascota se registran y con qué correo.
+export type SignupPreview = { email: string; tutorName: string; publicCode: string; petName: string; species: string; breed: string };
+export async function inspectSignup(token: string): Promise<{ ok: true; preview: SignupPreview } | { ok: false; error: string }> {
+  const gate = await signupGate(); if (gate) return { ok: false, error: gate };
   if (!(await checkRateLimit(clientIp(await headers()), "PET_SIGNUP_VERIFY")).allowed) return { ok: false, error: LIMITED };
-  const t = String(token ?? "");
-  if (!/^[A-Za-z0-9_-]{43}$/.test(t)) return { ok: false, error: "El enlace no es válido o ya venció. Vuelve a iniciar la activación." };
+  if (!tokenShape(token)) return { ok: false, error: INVALID_LINK };
   try {
-    const r = await confirmTutorSignup(t);
+    const p = await inspectTutorSignup(String(token));
+    return { ok: true, preview: { email: p.email, tutorName: p.tutorName, publicCode: p.publicCode, petName: p.petName, species: p.species, breed: p.breed } };
+  } catch (e) { return fail(e) as { ok: false; error: string }; }
+}
+
+// Confirmación del correo: el destinatario define su contraseña y acepta las condiciones; se consume el token y se
+// completa cuenta + activación de forma atómica. La contraseña no se registra ni se devuelve.
+export async function confirmSignup(token: string, password: string, acceptedTerms: boolean): Promise<ActivationResult> {
+  const gate = await signupGate(); if (gate) return { ok: false, error: gate };
+  if (!(await checkRateLimit(clientIp(await headers()), "PET_SIGNUP_VERIFY")).allowed) return { ok: false, error: LIMITED };
+  if (!tokenShape(token)) return { ok: false, error: INVALID_LINK };
+  const pw = String(password ?? "");
+  if (!strongPassword(pw)) return { ok: false, error: WEAK_PASSWORD };
+  if (acceptedTerms !== true) return { ok: false, error: "Debes aceptar las condiciones y la política de privacidad." };
+  try {
+    const r = await confirmTutorSignup(String(token), { passwordHash: await bcrypt.hash(pw, 12), acceptedTerms: true });
     return { ok: true, petName: r.petName };
   } catch (e) { return fail(e); }
+}
+
+// «No fui yo»: anula la solicitud (y las demás pendientes del mismo correo) sin crear cuenta ni activar la chapita.
+export async function rejectSignup(token: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const gate = await signupGate(); if (gate) return { ok: false, error: gate };
+  if (!(await checkRateLimit(clientIp(await headers()), "PET_SIGNUP_VERIFY")).allowed) return { ok: false, error: LIMITED };
+  if (!tokenShape(token)) return { ok: false, error: INVALID_LINK };
+  try { await rejectTutorSignup(String(token)); return { ok: true }; } catch (e) { return fail(e) as { ok: false; error: string }; }
 }

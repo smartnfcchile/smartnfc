@@ -261,8 +261,8 @@ test("Etapa 8.5: fotos, contactos, eliminación de cuenta y seguridad", { skip: 
     assert.ok(files().includes(orphan), "el diagnóstico no borra");
   });
 
-  // ───────────── Diagnósticos de seguridad (punto 4): se informan, no se corrigen aquí ─────────────
-  await t.test("diagnóstico: consumo concurrente del token de recuperación (flujo general)", async () => {
+  // ───────────── Riesgos del punto 4 (diagnosticados en 8.5, corregidos en 8.6): ahora son regresiones ─────────────
+  await t.test("regresión: consumo concurrente del token de recuperación (flujo general)", async () => {
     const reset = require("../../app/superadmin/actions") as typeof import("../../app/superadmin/actions");
     const D = await tutor("reset-concurrente");
     const token = randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, "");
@@ -271,24 +271,21 @@ test("Etapa 8.5: fotos, contactos, eliminación de cuenta y seguridad", { skip: 
     const r = await Promise.allSettled(["Clave-Uno-2026!a", "Clave-Dos-2026!b", "Clave-Tres-2026!c", "Clave-Cuatro-2026!d"].map(p => reset.completePasswordResetAction(token, p)));
     const ok = r.filter(x => x.status === "fulfilled").length;
     const audits = await db.adminAuditLog.count({ where: { action: "PASSWORD_RESET_COMPLETED", entityId: D.userId } });
-    t.diagnostic(`recuperación concurrente: ${ok} de 4 consumos aceptados con el mismo token; ${audits} auditorías PASSWORD_RESET_COMPLETED`);
-    console.info(`[diagnostico-8.5] reset-concurrente aceptados=${ok} auditorias=${audits}`);
-    assert.ok(ok >= 1);
+    assert.deepEqual([ok, audits], [1, 1], "un solo consumo del token");
   });
 
-  await t.test("diagnóstico: registro iniciado por un tercero y confirmado por el dueño del correo", async () => {
+  await t.test("regresión: registro iniciado por un tercero y confirmado por el dueño del correo", async () => {
     const act = require("../../app/activar-chapita/actions") as typeof import("../../app/activar-chapita/actions");
     const { labOutbox } = require("../../lib/email/lab-outbox") as typeof import("../../lib/email/lab-outbox");
     const [tag] = await repo.createTagBatch({ label: `Prehijack ${sfx}`, quantity: 1 });
     const victim = `victima-${sfx}@lab.test`, attackerPw = "Clave-Atacante-2026!";
-    fresh(); await act.requestSignup(tag, { name: "Atacante", email: victim, password: attackerPw }, { name: "Señuelo", species: "Perro", breed: "", age: "" }, true);
+    fresh(); await act.requestSignup(tag, { name: "Atacante", email: victim, password: attackerPw } as never, { name: "Señuelo", species: "Perro", breed: "", age: "" }, true);
     const token = [...labOutbox].reverse().find(m => m.to === victim)!.html.match(/#t=([A-Za-z0-9_-]{43})/)![1];
-    fresh(); await act.confirmSignup(token); // el dueño del correo pulsa el enlace sin haberlo pedido
+    fresh(); await act.confirmSignup(token, "Clave-Victima-2026!x", true); // el dueño del correo define su contraseña
     const u = await db.user.findUniqueOrThrow({ where: { email: victim } });
     const attackerCanLogin = await bcrypt.compare(attackerPw, u.password!);
-    t.diagnostic(`preapropiación: el tercero ${attackerCanLogin ? "SÍ" : "no"} conoce la contraseña de la cuenta creada con el correo de la víctima`);
-    console.info(`[diagnostico-8.5] preapropiacion=${attackerCanLogin}`);
-    assert.equal(typeof attackerCanLogin, "boolean");
+    assert.equal(attackerCanLogin, false, "la contraseña enviada por el tercero se ignora");
+    assert.ok(await bcrypt.compare("Clave-Victima-2026!x", u.password!));
   });
 
   await t.test("ningún teléfono, contraseña ni código privado en logs", () => {

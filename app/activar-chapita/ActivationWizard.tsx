@@ -100,14 +100,11 @@ export default function ActivationWizard({ context, signupEnabled }: { context: 
         </div>}
         {mode === "signup" ? <form method="post" className="grid gap-3" onSubmit={e => {
           e.preventDefault();
-          if (account.password !== account.confirm) { setError("Las contraseñas no coinciden."); return; }
           setError(""); setStep("pet");
         }}>
           <label className="font-medium">Nombre<input className={input} value={account.name} onChange={e => setAccount({ ...account, name: e.target.value })} autoComplete="name" required maxLength={60} /></label>
           <label className="font-medium">Correo<input className={input} type="email" value={account.email} onChange={e => setAccount({ ...account, email: e.target.value })} autoComplete="email" placeholder="nombre@ejemplo.test" required /></label>
-          <label className="font-medium">Contraseña<input className={input} type="password" value={account.password} onChange={e => setAccount({ ...account, password: e.target.value })} autoComplete="new-password" minLength={12} maxLength={128} required /></label>
-          <label className="font-medium">Repite la contraseña<input className={input} type="password" value={account.confirm} onChange={e => setAccount({ ...account, confirm: e.target.value })} autoComplete="new-password" required /></label>
-          <p className="text-xs text-stone-500">Mínimo 12 caracteres con mayúscula, minúscula, número y símbolo. En el laboratorio solo se aceptan correos ficticios terminados en <b>.test</b>; los correos quedan en un buzón simulado y no se envían.</p>
+          <p className="text-xs text-stone-500">Te enviaremos un enlace: al abrirlo verás la chapita y la mascota, y ahí definirás tu contraseña. En el laboratorio solo se aceptan correos ficticios terminados en <b>.test</b>; los correos quedan en un buzón simulado y no se envían.</p>
           <label className="flex items-start gap-2 text-sm text-stone-700">
             <input type="checkbox" className="mt-1 size-4 accent-amber-600" checked={accepted} onChange={e => setAccepted(e.target.checked)} required />
             <span>Acepto las <Link href="/activar-chapita/condiciones" target="_blank" className="font-semibold underline">condiciones de uso</Link> y la <Link href="/activar-chapita/privacidad" target="_blank" className="font-semibold underline">política de privacidad</Link> (textos provisionales de laboratorio).</span>
@@ -134,7 +131,7 @@ export default function ActivationWizard({ context, signupEnabled }: { context: 
       {step === "pet" && (signupMode || context.kind === "tutor") && <Card icon={<PawPrint aria-hidden className="text-amber-600" />} title="¿A qué mascota pertenece?">
         <form method="post" className="grid gap-3" onSubmit={e => { e.preventDefault(); void guard(async () => {
           if (signupMode) {
-            const r = await requestSignup(codes, account, pet, accepted);
+            const r = await requestSignup(codes, { name: account.name, email: account.email }, pet, accepted);
             if (!r.ok) { setError(r.error); return; }
             setNotice(r.message); setCodes(emptyCodes); setAccount(a => ({ ...a, password: "", confirm: "" })); setStep("check");
             return;

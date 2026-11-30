@@ -115,3 +115,19 @@ Estado: **preparado, no ejecutado**. NO GO para producción y Preview. Ningún p
 - Pendiente de evaluación, sin aplicar:
   - **cerrar sesiones anteriores** al cambiar la contraseña. Las sesiones JWT de NextAuth no se guardan en la base; habría que agregar una versión de credenciales en el usuario y comprobarla en cada solicitud. Es un cambio de autenticación general con migración.
   - **token en el fragmento** (`#t=`). Requiere leer el token en el cliente y aceptar también `?token=` para los enlaces ya emitidos (60 min), hasta que venzan.
+
+## Registro seguro SmartNFC Pet (etapa 8.6, R2)
+
+- **Solicitud** (`requestSignup`): nombre, correo, mascota y códigos, **sin contraseña**. No se crea cuenta ni se reserva la chapita, y la respuesta sigue siendo neutral.
+- **Confirmación** (`/activar-chapita/confirmar#t=…`):
+  - abrir el enlace no consume nada: `inspectSignup` muestra el correo, la chapita (código público), la mascota y el nombre indicado;
+  - el destinatario define su contraseña, acepta las condiciones y pulsa el botón;
+  - `confirmTutorSignup` consume el token **en la misma transacción** que crea la cuenta PERSONAL, activa la chapita y registra la aceptación.
+- **«No fui yo»** (`rejectSignup`): anula la solicitud y todas las demás del mismo correo, sin crear cuenta ni tocar la chapita. Se audita como `PET_SIGNUP_REJECTED`, sin el correo.
+- **Cuentas existentes:** nunca se vinculan; si el correo ya tiene cuenta, el registro falla sin modificarla.
+- **Migración aditiva** `20261201090000_pet_signup_confirm_password`:
+  - `passwordHash` pasa a ser opcional y queda nulo, incluidos los hashes de solicitudes anteriores;
+  - se agrega `rejectedAt`;
+  - se crea `PetLegalAcceptance`, con usuario, cuenta, versiones, fecha y origen. Se conserva aunque se purguen las solicitudes y aunque se elimine la cuenta.
+
+  Las solicitudes pendientes de antes de la migración se completan solo con la contraseña del destinatario.

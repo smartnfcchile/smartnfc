@@ -47,13 +47,14 @@ test("Etapa 8.4: seguridad de activación, registro verificado y recuperación",
   const acc = (k: string) => ({ name: `Tutor ${k}`, email: `sig-${k}-${sfx}@lab.test`, password: pw });
   const wrong = (c: { publicCode: string }, i = 0) => ({ publicCode: c.publicCode, activationCode: "W".repeat(15) + "ABCDEFGHJK"[i % 10] });
   const row = (publicCode: string) => db.petTag.findUniqueOrThrow({ where: { publicCode } });
+  const confirm = (token: string) => act.confirmSignup(token, pw, true); // el destinatario define la contraseña
   const tokenOf = (email: string) => [...labOutbox].reverse().find(m => m.to === email)?.html.match(/#t=([A-Za-z0-9_-]{43})/)?.[1];
   const register = async (c: { publicCode: string; activationCode: string }, k: string) => {
     fresh();
     const r = await act.requestSignup(c, acc(k), pet, true);
     assert.equal(r.ok, true, JSON.stringify(r));
     fresh();
-    const done = await act.confirmSignup(tokenOf(acc(k).email)!);
+    const done = await confirm(tokenOf(acc(k).email)!);
     assert.equal(done.ok, true, JSON.stringify(done));
     const u = await db.user.findUniqueOrThrow({ where: { email: acc(k).email } });
     return { userId: u.id, companyId: u.companyId };
@@ -150,7 +151,7 @@ test("Etapa 8.4: seguridad de activación, registro verificado y recuperación",
       for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
       fresh();
       assert.deepEqual(await act.requestSignup(c, acc("off"), pet, true), { ok: false, error: "El registro de cuentas nuevas no está disponible." });
-      assert.deepEqual(await act.confirmSignup("x".repeat(43)), { ok: false, error: "El registro de cuentas nuevas no está disponible." });
+      assert.deepEqual(await confirm("x".repeat(43)), { ok: false, error: "El registro de cuentas nuevas no está disponible." });
       process.env = prev;
     }
     fresh();
@@ -163,7 +164,7 @@ test("Etapa 8.4: seguridad de activación, registro verificado y recuperación",
     // Otro comprador con los códigos puede activarla; la solicitud pendiente falla sin crear cuenta.
     const other = await register(c, "gana");
     fresh();
-    const late = await act.confirmSignup(tokenOf(acc("pend").email)!);
+    const late = await confirm(tokenOf(acc("pend").email)!);
     assert.deepEqual(late, { ok: false, error: "La chapita ya fue activada o sus códigos cambiaron. Vuelve a iniciar la activación." });
     assert.equal(await db.user.count({ where: { email: acc("pend").email } }), 0);
     assert.equal((await row(c.publicCode)).companyId, other.companyId, "sin apropiación");
@@ -179,26 +180,26 @@ test("Etapa 8.4: seguridad de activación, registro verificado y recuperación",
     const reqs = await db.petSignupRequest.findMany({ where: { email: acc("tok").email } });
     assert.equal(reqs.length, 2);
     assert.ok(reqs.every(q => q.tokenHash.length === 64 && q.tokenHash !== first && q.tokenHash !== second && !JSON.stringify(q).includes(c.activationCode)), "solo hashes");
-    assert.ok(reqs.every(q => q.passwordHash.startsWith("$2")), "contraseña solo como bcrypt");
+    assert.ok(reqs.every(q => q.passwordHash === null), "la solicitud no guarda contraseña (etapa 8.6)");
     fresh();
-    assert.equal((await act.confirmSignup(first)).ok, false, "una nueva solicitud invalida la anterior");
+    assert.equal((await confirm(first)).ok, false, "una nueva solicitud invalida la anterior");
     await db.petSignupRequest.updateMany({ where: { tokenHash: signup.hashSignupToken(second) }, data: { expiresAt: new Date(Date.now() - 1000) } });
     fresh();
-    assert.match((await act.confirmSignup(second) as { error: string }).error, /no es válido o ya venció/, "token vencido");
+    assert.match((await confirm(second) as { error: string }).error, /no es válido o ya venció/, "token vencido");
     fresh(); await act.requestSignup(c, acc("tok"), pet, true);
     const third = tokenOf(acc("tok").email)!;
-    const results = await Promise.all([1, 2, 3, 4, 5].map(() => { fresh(); return act.confirmSignup(third); }));
+    const results = await Promise.all([1, 2, 3, 4, 5].map(() => { fresh(); return confirm(third); }));
     assert.equal(results.filter(r => r.ok).length, 1, "concurrencia: una sola confirmación");
     fresh();
-    assert.equal((await act.confirmSignup(third)).ok, false, "un solo uso");
+    assert.equal((await confirm(third)).ok, false, "un solo uso");
     const user = await db.user.findUniqueOrThrow({ where: { email: acc("tok").email }, include: { company: true } });
     assert.equal(user.company.accountKind, "PERSONAL");
     const used = await db.petSignupRequest.findUniqueOrThrow({ where: { tokenHash: signup.hashSignupToken(third) } });
-    assert.deepEqual([used.userId, used.passwordHash, used.termsVersion, used.privacyVersion], [user.id, "", signup.PET_TERMS_VERSION, signup.PET_PRIVACY_VERSION]);
+    assert.deepEqual([used.userId, used.passwordHash, used.termsVersion, used.privacyVersion], [user.id, null, signup.PET_TERMS_VERSION, signup.PET_PRIVACY_VERSION]);
     const audit = await db.adminAuditLog.findFirstOrThrow({ where: { action: "PET_SIGNUP_COMPLETED", entityId: user.id } });
     assert.equal(JSON.parse(audit.metadata!).termsVersion, signup.PET_TERMS_VERSION, "aceptación versionada registrada");
     fresh();
-    assert.match((await act.confirmSignup("bad-token") as { error: string }).error, /no es válido/);
+    assert.match((await confirm("bad-token") as { error: string }).error, /no es válido/);
   });
 
   await t.test("registro: sin enumeración, sin duplicados y cuentas existentes intactas", async () => {

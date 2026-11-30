@@ -170,8 +170,8 @@ test("Etapa 8.2: riesgos críticos de SmartNFC Pet", { skip: !allowed }, async t
       as(tutor);
       assert.deepEqual(await activation.checkCodes(codes[6]), UNAV);
       assert.deepEqual(await activation.activateForCurrentUser(codes[6], { newPet: { name: "x", species: "Perro", breed: "", age: "" } }), UNAV);
-      assert.deepEqual(await activation.requestSignup(codes[6], { name: "x", email: "x@lab.test", password: "Clave-Laboratorio-2026" }, { name: "x", species: "Perro", breed: "", age: "" }, true), UNAV);
-      assert.deepEqual(await activation.confirmSignup("x"), UNAV);
+      assert.deepEqual(await activation.requestSignup(codes[6], { name: "x", email: "x@lab.test" }, { name: "x", species: "Perro", breed: "", age: "" }, true), UNAV);
+      assert.deepEqual(await activation.confirmSignup("x", "x", true), UNAV);
       assert.deepEqual(await panel.savePet("cualquiera", { name: "x" } as never), UNAV);
       assert.deepEqual(await panel.claimTag(codes[6], { newPet: { name: "x", species: "Perro" } } as never), UNAV);
       assert.deepEqual(await panel.createPet({ name: "x", species: "Perro" } as never), UNAV);

@@ -34,7 +34,7 @@ test("Activación autónoma: registro, vinculación, un solo uso, concurrencia y
     const r = await act.requestSignup(c, acc, p, true);
     if (!r.ok) return r;
     const token = labOutbox.slice(before).length ? tokenFor(acc.email) : undefined;
-    return token ? act.confirmSignup(token) : { ok: false as const, error: "sin enlace de confirmación" };
+    return token ? act.confirmSignup(token, acc.password, true) : { ok: false as const, error: "sin enlace de confirmación" };
   };
 
   // Ningún código privado debe aparecer en logs.

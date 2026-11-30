@@ -1,6 +1,6 @@
 # SmartNFC Pet — Plan de Preview independiente (etapa 9.1)
 
-Estado: pasos **A y B implementados en laboratorio (etapa 9.2)**; C a G sin ejecutar. Cada paso marcado con 🔐 requiere autorización
+Estado: A y B implementados (9.2). C: proyecto Neon creado (9.3); aprovisionamiento preparado y probado en local, **pendiente de autorización**. D a G sin ejecutar. Cada paso marcado con 🔐 requiere autorización
 explícita antes de realizarse. NO GO para producción y Preview hasta completar la fase de validación.
 
 ## 0. Estado de partida (verificado el 2026-11-30)
@@ -256,3 +256,72 @@ Sin servicios nuevos contratados.
 3. Tras crear Neon y fijar el marcador: `node scripts/pet/migrate-preview.mjs --vars pet-preview-migrate.vars --dry-run` y luego sin `--dry-run`.
 4. `node scripts/pet/verify-preview-env.mjs --vars pet-preview.vars --check-db`.
 5. Cargar en el proyecto Vercel Pet exactamente las variables del archivo verificado (sin `DIRECT_URL`). El `prebuild` vuelve a verificarlas en el build.
+
+## 13. Etapa 9.3: base Neon independiente (paso C)
+
+Proyecto creado por el responsable. Identificadores no sensibles:
+
+| Dato | Valor |
+|---|---|
+| Proyecto | `smartnfc-pet-laboratorio` |
+| ID del proyecto | `twilight-salad-61862045` |
+| Rama | `main`, `br-bold-bird-bcqt8sca` |
+| PostgreSQL / región / plan | 17 / aws-us-east-1 / Free |
+| Host directo | `ep-sweet-night-bc5vbw3l.c-16.us-east-1.aws.neon.tech` |
+| Host pooled (derivado) | `ep-sweet-night-bc5vbw3l-pooler.c-16.us-east-1.aws.neon.tech` |
+| Base / propietario | `smartnfc_pet_lab` / `pet_lab_owner` |
+
+### Marcador de identidad en Neon
+
+`ALTER DATABASE … SET smartnfc.pet_env` exige superusuario. Así se comprobó en PostgreSQL local con un propietario sin superusuario (error 42501), y en Neon no existe un superusuario disponible.
+
+El marcador se lee con `PET_MARKER_SQL` (`lib/pet/preview-config.mjs`):
+1. el parámetro `smartnfc.pet_env`, si existe (laboratorio local, sin cambios);
+2. si no, el **comentario de la base** (`COMMENT ON DATABASE`).
+
+Solo el dueño de la base puede fijar cualquiera de los dos. El rol de aplicación los lee, pero no puede cambiarlos (está probado). Usan este marcador la guarda `checkPetDatabaseIdentity`, el verificador y el aprovisionamiento.
+
+### Scripts (probados en PostgreSQL local con el modelo de Neon: propietario sin superusuario)
+
+- **`scripts/pet/provision-preview.mjs`**
+  - `inspect` es de solo lectura.
+  - `plan` muestra el SQL sin contraseñas.
+  - `apply` hace todo en una transacción y revalida la identidad dentro de ella. Si algo falla, no se aplica ni se escribe nada. Concretamente:
+    - crea `pet_lab_app` con `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, con un verificador SCRAM generado localmente (la contraseña en claro nunca llega al servidor);
+    - quita a `PUBLIC` el `CONNECT` a la base y el `CREATE` en `public`;
+    - da al rol de aplicación `USAGE` en el esquema y DML por privilegios predeterminados del propietario;
+    - fija el marcador como comentario de la base.
+  - `apply` también escribe `pet-preview.vars` y `pet-preview-migrate.vars` (la segunda con `DIRECT_URL`), con secretos nuevos y `PET_PHOTO_QUOTA_MB=20`. Ambas pasan el verificador del Preview. Luego verifica la identidad en vivo.
+  - `finalize` quita al rol de aplicación todo acceso a `_prisma_migrations`.
+  - `verify` es de solo lectura y comprueba:
+    - la identidad en vivo de ambas conexiones, sin caché;
+    - el historial completo de las 36 migraciones;
+    - los atributos y membresías del rol;
+    - que no pueda crear objetos ni sea dueño de la base;
+    - DML en todas las tablas, sin `TRUNCATE`, `REFERENCES` ni `TRIGGER`;
+    - que no pueda escribir en el historial y que pueda usar las secuencias.
+- **`scripts/pet/seed-preview.ts`**: semilla ficticia (1 SUPERADMIN, 2 tutores, 3 mascotas y 1 lote LAB con 9 chapitas).
+  - Antes de cargar Prisma verifica el archivo de variables y la identidad en vivo.
+  - Usa el rol de aplicación y el pepper del Preview.
+  - Se niega si hay usuarios fuera de `*.test`.
+  - Escribe las credenciales solo en un archivo nuevo fuera de los repositorios.
+- **`scripts/pet/seed-data.ts`**: los datos ficticios, compartidos con `seed-lab.ts`. La guarda de `seed-lab.ts` (solo loopback desechable) no cambia.
+
+### Procedimiento (cada paso con escritura requiere autorización)
+
+Directorio protegido: `C:Users
+ewpg16-portablepet-preview` (`$D`). En el procedimiento: `H=ep-sweet-night-bc5vbw3l.c-16.us-east-1.aws.neon.tech` y `O=https://smartnfc-pet-lab-preview.vercel.app`.
+
+0. **Responsable:** guardar la cadena directa del propietario en `$Downer.url` sin pasar por el portapapeles (ver el informe de la etapa).
+1. **Solo lectura:** `node scripts/pet/provision-preview.mjs inspect --owner-url $D/owner.url --expect-host $H`.
+2. **Solo lectura:** `… plan --owner-url … --expect-host $H --origin $O`.
+3. **Escritura (autorizar):** `… apply --owner-url … --expect-host $H --origin $O --out $D --confirm smartnfc_pet_lab`.
+4. **Solo lectura:** `node scripts/pet/verify-preview-env.mjs --vars $D/pet-preview-migrate.vars --migrate --check-db`.
+5. `node scripts/pet/migrate-preview.mjs --vars $D/pet-preview-migrate.vars --dry-run`; luego, **con autorización**, sin `--dry-run`.
+6. **Escritura (autorizar):** `node scripts/pet/provision-preview.mjs finalize --vars $D/pet-preview-migrate.vars`.
+7. **Solo lectura:**
+   - `… verify --vars $D/pet-preview-migrate.vars`;
+   - drift con `prisma migrate diff --from-migrations prisma/migrations --to-url <DIRECT_URL> --shadow-database-url <sombra local desechable> --exit-code`, sin imprimir URL.
+8. **Escritura (autorizar):** `npx tsx scripts/pet/seed-preview.ts --vars $D/pet-preview.vars --accounts-out $D/pet-preview-accounts.txt`.
+
+**Costo previsto:** $0 en el plan Free de Neon. Base pequeña con fotos limitadas a 20 MB; el cómputo se suspende sin uso.

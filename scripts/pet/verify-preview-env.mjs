@@ -7,16 +7,16 @@
 //     En prebuild: sin efecto salvo en Vercel con PET_ENABLED=1; ahí exige la configuración completa del Preview.
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { parseEnvFile, verifyPreviewConfig } from "../../lib/pet/preview-config.mjs";
+import { PET_MARKER_SQL, parseEnvFile, verifyPreviewConfig } from "../../lib/pet/preview-config.mjs";
 
-// Identidad declarada por la propia base: nombre y marcador smartnfc.pet_env. Solo lectura.
+// Identidad declarada por la propia base: nombre y marcador (PET_MARKER_SQL). Solo lectura.
 export async function verifyLiveIdentity(env, keys = ["DATABASE_URL"]) {
   const { PrismaClient } = await import("@prisma/client");
   const failures = [];
   for (const key of keys) {
     const client = new PrismaClient({ datasources: { db: { url: env[key] } } });
     try {
-      const [row] = await client.$queryRaw`SELECT current_database() AS db, current_setting('smartnfc.pet_env', true) AS marker`;
+      const [row] = await client.$queryRawUnsafe(PET_MARKER_SQL);
       if (row?.db !== env.PET_DB_EXPECTED_NAME) failures.push(`${key}: la base conectada no coincide`);
       else if (row.marker !== env.PET_DB_MARKER) failures.push(`${key}: marcador de identidad ausente o distinto`);
     } catch { failures.push(`${key}: no se pudo verificar la base`); }

@@ -68,6 +68,20 @@ async function main() {
     lines.push("");
   }
 
+  // Superadmin ficticio del laboratorio (módulo /superadmin/mascotas).
+  {
+    const email = "superadmin@smartnfc-pet.test";
+    const password = randomBytes(12).toString("base64url") + "-A1";
+    const hash = await bcrypt.hash(password, 10);
+    const existing = await db.user.findUnique({ where: { email }, select: { id: true } });
+    if (existing) await db.user.update({ where: { id: existing.id }, data: { password: hash, role: "SUPERADMIN", isActive: true, status: "ACTIVE" } });
+    else {
+      const company = await db.company.create({ data: { name: "Laboratorio Pet · Administración (ficticio)", accountKind: "ORGANIZATION" } });
+      await db.user.create({ data: { companyId: company.id, email, name: "Superadmin Laboratorio", role: "SUPERADMIN", password: hash } });
+    }
+    lines.push("Superadmin (solo laboratorio):", `Correo: ${email}`, `Contraseña: ${password}`, "");
+  }
+
   lines.push("Chapitas de prueba sin activar (código público / código privado):");
   for (const c of batch.slice(next)) lines.push(`${c.publicCode} / ${c.activationCode}`);
   writeFileSync(outFile!, lines.join("\n") + "\n", { encoding: "utf8", mode: 0o600 });

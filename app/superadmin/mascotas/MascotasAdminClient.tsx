@@ -1,0 +1,200 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+import { AlertTriangle, Download, Lock, PawPrint, Plus, QrCode, Search, Unlock, X } from "lucide-react";
+import type { getPetAdminStats, listBatches, listPetAudit, searchTags } from "../../../lib/pet/inventory";
+import { createBatch, downloadTagQr, exportBatch, findTags, refreshOverview, retireTag, unlockLockedTag } from "./actions";
+
+type Stats = Awaited<ReturnType<typeof getPetAdminStats>>;
+type Batch = Awaited<ReturnType<typeof listBatches>>[number];
+type Tags = Awaited<ReturnType<typeof searchTags>>;
+type Audit = Awaited<ReturnType<typeof listPetAudit>>;
+type Status = Tags["rows"][number]["status"];
+
+const card = "rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900";
+const field = "w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-sm text-slate-950 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white";
+const btn = "inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600";
+const statusLabel: Record<Status, { text: string; cls: string }> = {
+  UNASSIGNED: { text: "Sin asignar", cls: "bg-slate-500/10 text-slate-600 dark:text-slate-300" },
+  ACTIVE: { text: "Activa", cls: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" },
+  SUSPENDED: { text: "Pausada", cls: "bg-amber-500/10 text-amber-700 dark:text-amber-400" },
+  REPLACED: { text: "Reemplazada", cls: "bg-blue-500/10 text-blue-700 dark:text-blue-400" },
+  RETIRED: { text: "Retirada", cls: "bg-red-500/10 text-red-600 dark:text-red-400" },
+};
+const date = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("es-CL", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+
+function saveFile(filename: string, content: string, type: string) {
+  const url = content.startsWith("data:") ? content : URL.createObjectURL(new Blob([content], { type }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+  document.body.appendChild(a); a.click(); a.remove();
+  if (!content.startsWith("data:")) setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export default function MascotasAdminClient({ initial, origin }: { initial: { stats: Stats; batches: Batch[]; tags: Tags; audit: Audit }; origin: string }) {
+  const [stats, setStats] = useState(initial.stats);
+  const [batches, setBatches] = useState(initial.batches);
+  const [audit, setAudit] = useState(initial.audit);
+  const [tags, setTags] = useState(initial.tags);
+  const [filters, setFilters] = useState({ q: "", status: "" as Status | "", batchId: "", locked: false });
+  const [newBatch, setNewBatch] = useState({ label: "", quantity: 10 });
+  const [created, setCreated] = useState<{ ref: string; quantity: number } | null>(null);
+  const [action, setAction] = useState<null | { kind: "retire" | "unlock"; tagId: string; code: string }>(null);
+  const [reason, setReason] = useState("");
+  const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const run = async <T,>(p: Promise<({ ok: true } & T) | { ok: false; error: string }>, done: (r: T) => void) => {
+    setBusy(true); setMsg(null);
+    try { const r = await p; if (r.ok) done(r); else setMsg({ text: r.error, error: true }); }
+    catch { setMsg({ text: "No se pudo completar la operación.", error: true }); } finally { setBusy(false); }
+  };
+  const reload = async (page = 1, f = filters) => {
+    const [o, t] = await Promise.all([refreshOverview(), findTags({ ...f, page })]);
+    if (o.ok) { setStats(o.stats); setBatches(o.batches); setAudit(o.audit); }
+    if (t.ok) setTags(t);
+  };
+
+  return <div className="space-y-6">
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 className="flex items-center gap-2 text-2xl font-black text-slate-950 dark:text-white"><PawPrint className="text-amber-600" aria-hidden /> SmartNFC Pet</h1>
+        <p className="mt-1 text-sm text-slate-500">Inventario de chapitas, lotes de fabricación y estado de activación.</p>
+      </div>
+      <span className="rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-red-600">Laboratorio · exportaciones no válidas para comercialización</span>
+    </div>
+
+    {msg && <p role={msg.error ? "alert" : "status"} className={`rounded-xl p-3 text-sm font-semibold ${msg.error ? "bg-red-500/10 text-red-700 dark:text-red-400" : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"}`}>{msg.text}</p>}
+
+    <section aria-label="Estadísticas" className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <Stat label="Mascotas" value={stats.pets} hint={`${stats.lostPets} extraviadas`} />
+      <Stat label="Tutores" value={stats.tutors} hint="Cuentas personales con mascotas" />
+      <Stat label="Chapitas activas" value={stats.tags.ACTIVE} hint={`${stats.tags.SUSPENDED} pausadas`} />
+      <Stat label="Lecturas 30 días" value={stats.reads30} hint={`${stats.batches} lotes`} />
+    </section>
+    <section className={card} aria-label="Chapitas por estado">
+      <h2 className="text-sm font-black uppercase tracking-wider text-slate-500">Chapitas por estado</h2>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {(Object.keys(statusLabel) as Status[]).map(s => <span key={s} className={`rounded-full px-3 py-1.5 text-xs font-bold ${statusLabel[s].cls}`}>{statusLabel[s].text}: {stats.tags[s]}</span>)}
+        <span className="rounded-full bg-red-500/10 px-3 py-1.5 text-xs font-bold text-red-600"><Lock size={12} className="mr-1 inline" aria-hidden />Bloqueadas: {stats.lockedTags}</span>
+      </div>
+    </section>
+
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+      <section className={card}>
+        <h2 className="flex items-center gap-2 text-lg font-black text-slate-950 dark:text-white"><Plus size={18} aria-hidden /> Nuevo lote</h2>
+        <form className="mt-4 grid gap-3" onSubmit={e => { e.preventDefault(); void run(createBatch(newBatch), r => {
+          saveFile(r.filename, r.privateCsv, "text/csv;charset=utf-8");
+          setCreated({ ref: r.ref, quantity: newBatch.quantity }); setNewBatch({ label: "", quantity: 10 });
+          setMsg({ text: `Lote ${r.ref} generado. Se descargó el archivo de códigos privados.` }); void reload();
+        }); }}>
+          <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Identificación comercial
+            <input className={`mt-1 ${field}`} value={newBatch.label} onChange={e => setNewBatch({ ...newBatch, label: e.target.value })} placeholder="Ej.: Piloto acero 25 mm · Proveedor X" maxLength={80} required /></label>
+          <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Cantidad (1 a 1000)
+            <input className={`mt-1 ${field}`} type="number" min={1} max={1000} value={newBatch.quantity} onChange={e => setNewBatch({ ...newBatch, quantity: Number(e.target.value) })} required /></label>
+          <p className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300"><AlertTriangle size={14} className="mr-1 inline" aria-hidden />
+            Los códigos privados se descargan <b>una sola vez</b> al generar el lote y no pueden recuperarse después. Los QR apuntan a {origin}/pet/… y nunca contienen el código privado.</p>
+          <button type="submit" disabled={busy} className={`${btn} bg-blue-600 text-white`}>Generar lote</button>
+        </form>
+        {created && <p className="mt-3 text-xs text-slate-500">Último lote: <b>{created.ref}</b> ({created.quantity} chapitas). El archivo privado ya no se puede volver a descargar.</p>}
+      </section>
+
+      <section className={`${card} min-w-0`}>
+        <h2 className="text-lg font-black text-slate-950 dark:text-white">Lotes de fabricación</h2>
+        <div className="mt-3 max-h-[30rem] overflow-auto">
+          <table className="w-full min-w-[34rem] text-left text-sm">
+            <thead className="sticky top-0 bg-white text-[11px] uppercase tracking-wider text-slate-500 dark:bg-slate-900"><tr><th className="py-2 pr-3">Referencia</th><th className="pr-3">Identificación</th><th className="pr-3">Total</th><th className="pr-3">Activadas</th><th className="pr-3">Disponibles</th><th className="pr-3">Fecha</th><th></th></tr></thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {batches.length === 0 && <tr><td colSpan={7} className="py-4 text-slate-500">Sin lotes.</td></tr>}
+              {batches.map(b => <tr key={b.id}>
+                <td className="whitespace-nowrap py-2 pr-3 font-mono text-xs font-bold">{b.ref}</td><td className="max-w-[12rem] truncate pr-3">{b.label}</td>
+                <td className="pr-3">{b.quantity}</td><td className="pr-3">{b.active}</td><td className="pr-3">{b.unassigned}</td><td className="whitespace-nowrap pr-3 text-xs text-slate-500">{date(b.createdAt)}</td>
+                <td className="whitespace-nowrap py-2 text-right">
+                  <button type="button" disabled={busy} title="Exportar códigos públicos y URL para fabricación" onClick={() => void run(exportBatch(b.id), r => saveFile(r.filename, r.csv, "text/csv;charset=utf-8"))}
+                    className={`${btn} min-h-9 border border-slate-300 px-3 text-xs dark:border-slate-700`}><Download size={14} aria-hidden /> CSV público</button>
+                  <button type="button" onClick={() => { const f = { ...filters, batchId: b.id }; setFilters(f); void run(findTags({ ...f, page: 1 }), r => setTags(r)); }}
+                    className={`${btn} ml-1 min-h-9 px-2 text-xs text-blue-600`}>Ver chapitas</button>
+                </td>
+              </tr>)}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <section className={`${card} min-w-0`}>
+      <h2 className="text-lg font-black text-slate-950 dark:text-white">Chapitas</h2>
+      <form className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_10rem_14rem_auto_auto]" onSubmit={e => { e.preventDefault(); void run(findTags({ ...filters, page: 1 }), r => setTags(r)); }}>
+        <label className="relative"><span className="sr-only">Buscar por código público</span><Search size={16} className="absolute left-3 top-3 text-slate-400" aria-hidden />
+          <input className={`${field} pl-9 font-mono uppercase`} value={filters.q} onChange={e => setFilters({ ...filters, q: e.target.value })} placeholder="Código público" /></label>
+        <label><span className="sr-only">Estado</span><select className={field} value={filters.status} onChange={e => setFilters({ ...filters, status: e.target.value as Status | "" })}>
+          <option value="">Todos los estados</option>{(Object.keys(statusLabel) as Status[]).map(s => <option key={s} value={s}>{statusLabel[s].text}</option>)}</select></label>
+        <label><span className="sr-only">Lote</span><select className={field} value={filters.batchId} onChange={e => setFilters({ ...filters, batchId: e.target.value })}>
+          <option value="">Todos los lotes</option>{batches.map(b => <option key={b.id} value={b.id}>{b.ref}</option>)}</select></label>
+        <label className="flex min-h-10 items-center gap-2 text-sm font-semibold"><input type="checkbox" className="size-4 accent-blue-600" checked={filters.locked} onChange={e => setFilters({ ...filters, locked: e.target.checked })} /> Bloqueadas</label>
+        <button type="submit" disabled={busy} className={`${btn} bg-slate-900 text-white dark:bg-white dark:text-slate-900`}>Filtrar</button>
+      </form>
+
+      <ul className="mt-4 divide-y divide-slate-100 dark:divide-slate-800" aria-label="Resultados">
+        {tags.rows.length === 0 && <li className="py-4 text-sm text-slate-500">Sin resultados.</li>}
+        {tags.rows.map(t => <li key={t.id} className="flex flex-col gap-2 py-3 md:flex-row md:items-center md:justify-between">
+          <div className="min-w-0">
+            <p className="flex flex-wrap items-center gap-2"><span className="break-all font-mono text-sm font-bold">{t.publicCode}</span>
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${statusLabel[t.status].cls}`}>{statusLabel[t.status].text}</span>
+              {t.locked && <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-[10px] font-black uppercase text-red-600">Bloqueada ({t.failedClaims} intentos)</span>}</p>
+            <p className="mt-0.5 text-xs text-slate-500">{t.batch ? `${t.batch.ref} · ${t.batch.label}` : "Sin lote"} · {t.activatedAt ? `Activada el ${date(t.activatedAt)}${t.petName ? ` · ${t.petName}` : ""}` : "Sin activar"}{!t.locked && t.status === "UNASSIGNED" && t.failedClaims ? ` · ${t.failedClaims} intentos fallidos` : ""}</p>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            <button type="button" disabled={busy} onClick={() => void run(downloadTagQr(t.id), r => saveFile(r.filename, r.dataUrl, "image/png"))} className={`${btn} min-h-9 border border-slate-300 px-3 text-xs dark:border-slate-700`}><QrCode size={14} aria-hidden /> QR PNG</button>
+            {t.locked && <button type="button" onClick={() => { setAction({ kind: "unlock", tagId: t.id, code: t.publicCode }); setReason(""); }} className={`${btn} min-h-9 border border-blue-500/40 px-3 text-xs text-blue-600`}><Unlock size={14} aria-hidden /> Desbloquear</button>}
+            {t.status === "UNASSIGNED" && <button type="button" onClick={() => { setAction({ kind: "retire", tagId: t.id, code: t.publicCode }); setReason(""); }} className={`${btn} min-h-9 border border-red-500/40 px-3 text-xs text-red-600`}>Retirar</button>}
+          </div>
+        </li>)}
+      </ul>
+      <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
+        <span>{tags.total} chapitas · página {tags.page} de {Math.max(1, Math.ceil(tags.total / tags.pageSize))}</span>
+        <span className="flex gap-1">
+          <button type="button" disabled={busy || tags.page <= 1} onClick={() => void run(findTags({ ...filters, page: tags.page - 1 }), r => setTags(r))} className={`${btn} min-h-9 border border-slate-300 px-3 text-xs dark:border-slate-700`}>Anterior</button>
+          <button type="button" disabled={busy || tags.page * tags.pageSize >= tags.total} onClick={() => void run(findTags({ ...filters, page: tags.page + 1 }), r => setTags(r))} className={`${btn} min-h-9 border border-slate-300 px-3 text-xs dark:border-slate-700`}>Siguiente</button>
+        </span>
+      </div>
+    </section>
+
+    <section className={card}>
+      <h2 className="text-lg font-black text-slate-950 dark:text-white">Auditoría reciente</h2>
+      <ul className="mt-3 space-y-2 text-sm">
+        {audit.length === 0 && <li className="text-slate-500">Sin registros.</li>}
+        {audit.map(a => <li key={a.id} className="flex flex-col gap-0.5 rounded-xl bg-slate-50 p-3 dark:bg-slate-950 sm:flex-row sm:justify-between">
+          <span><b className="font-mono text-xs">{a.action}</b> <span className="text-slate-600 dark:text-slate-300">{a.detail}</span></span>
+          <span className="text-xs text-slate-500">{a.actor} · {new Date(a.createdAt).toLocaleString("es-CL")}</span>
+        </li>)}
+      </ul>
+    </section>
+
+    {action && <div role="dialog" aria-modal="true" aria-label={action.kind === "retire" ? "Retirar chapita" : "Desbloquear chapita"} className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
+      <form className={`${card} w-full max-w-md`} onSubmit={e => { e.preventDefault(); void run(action.kind === "retire" ? retireTag(action.tagId, reason) : unlockLockedTag(action.tagId, reason), () => {
+        setMsg({ text: action.kind === "retire" ? "Chapita retirada. Quedó registrada en la auditoría." : "Chapita desbloqueada. Quedó registrada en la auditoría." }); setAction(null); void reload(tags.page);
+      }); }}>
+        <div className="flex items-start justify-between gap-3">
+          <h2 className="text-lg font-black text-slate-950 dark:text-white">{action.kind === "retire" ? "Retirar chapita" : "Desbloquear chapita"}</h2>
+          <button type="button" onClick={() => setAction(null)} aria-label="Cerrar" className={`${btn} min-h-9 px-2`}><X size={16} aria-hidden /></button>
+        </div>
+        <p className="mt-1 break-all font-mono text-sm">{action.code}</p>
+        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{action.kind === "retire" ? "El retiro es definitivo: la chapita no podrá activarse nunca." : "Se reinicia el contador de intentos fallidos para permitir una nueva activación."}</p>
+        <label className="mt-3 block text-xs font-bold text-slate-600 dark:text-slate-300">Motivo (queda en la auditoría)
+          <input className={`mt-1 ${field}`} value={reason} onChange={e => setReason(e.target.value)} minLength={5} maxLength={200} required /></label>
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <button type="button" onClick={() => setAction(null)} className={`${btn} border border-slate-300 dark:border-slate-700`}>Cancelar</button>
+          <button type="submit" disabled={busy} className={`${btn} text-white ${action.kind === "retire" ? "bg-red-600" : "bg-blue-600"}`}>{action.kind === "retire" ? "Retirar" : "Desbloquear"}</button>
+        </div>
+      </form>
+    </div>}
+  </div>;
+}
+
+function Stat({ label, value, hint }: { label: string; value: number; hint: ReactNode }) {
+  return <div className={card.replace("p-5", "p-4")}>
+    <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">{label}</p>
+    <p className="mt-1 text-3xl font-black text-slate-950 dark:text-white">{value}</p>
+    <p className="mt-0.5 text-xs text-slate-500">{hint}</p>
+  </div>;
+}

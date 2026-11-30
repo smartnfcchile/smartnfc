@@ -12,7 +12,7 @@ type Tx = Prisma.TransactionClient;
 
 export class PetError extends Error {}
 export const SCAN_RETENTION_DAYS = 90;
-const MAX_FAILED_CLAIMS = 10;
+export const MAX_FAILED_CLAIMS = 10;
 
 const text = (value: unknown, max: number, field: string, required = false) => {
   const v = typeof value === "string" ? value.trim() : "";
@@ -375,11 +375,24 @@ export async function deletePetAccountData(companyId: string, db: Db = prisma) {
 
 // Generación de lotes (uso interno/Superadmin). Devuelve los códigos privados en claro UNA sola vez para imprimirlos.
 export async function createTagBatch(input: { label: string; quantity: number; createdByUserId?: string }, db: Db = prisma) {
+  return (await createTagBatchWithId(input, db)).codes;
+}
+// Igual que createTagBatch, devolviendo también el lote. Ante una colisión de código (P2002, improbable con
+// ~131 bits) el lote completo se revierte y se regenera: nunca quedan códigos duplicados ni lotes parciales.
+export async function createTagBatchWithId(input: { label: string; quantity: number; createdByUserId?: string }, db: Db = prisma) {
   if (!Number.isSafeInteger(input.quantity) || input.quantity < 1 || input.quantity > 5000) throw new PetError("Cantidad de lote inválida.");
-  const codes = Array.from({ length: input.quantity }, () => ({ publicCode: randomCode(PUBLIC_CODE_LENGTH), activationCode: randomCode(ACTIVATION_CODE_LENGTH) }));
-  await db.$transaction(async tx => {
-    const batch = await tx.petTagBatch.create({ data: { label: text(input.label, 80, "La etiqueta", true)!, quantity: input.quantity, createdByUserId: input.createdByUserId } });
-    await tx.petTag.createMany({ data: codes.map(c => ({ publicCode: c.publicCode, activationCodeHash: hashActivationCode(c.activationCode), batchId: batch.id })) });
-  });
-  return codes;
+  const label = text(input.label, 80, "La identificación del lote", true)!;
+  for (let attempt = 1; ; attempt++) {
+    const codes = Array.from({ length: input.quantity }, () => ({ publicCode: randomCode(PUBLIC_CODE_LENGTH), activationCode: randomCode(ACTIVATION_CODE_LENGTH) }));
+    try {
+      const batchId = await db.$transaction(async tx => {
+        const batch = await tx.petTagBatch.create({ data: { label, quantity: input.quantity, createdByUserId: input.createdByUserId } });
+        await tx.petTag.createMany({ data: codes.map(c => ({ publicCode: c.publicCode, activationCodeHash: hashActivationCode(c.activationCode), batchId: batch.id })) });
+        return batch.id;
+      });
+      return { batchId, codes };
+    } catch (e) {
+      if (!isUnique(e) || attempt >= 3) throw e;
+    }
+  }
 }

@@ -51,6 +51,11 @@ export default function SuperadminSidebar() {
       href: "/superadmin/produccion",
       icon: "🖨️",
     },
+    {
+      title: "SmartNFC Pet",
+      href: "/superadmin/mascotas",
+      icon: "🐾",
+    },
   ];
 
   return (

@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-import { AlertTriangle, Download, Lock, PawPrint, Plus, QrCode, Search, Unlock, X } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { AlertTriangle, Download, KeyRound, Lock, PawPrint, Plus, QrCode, Search, Unlock, X } from "lucide-react";
 import type { getPetAdminStats, listBatches, listPetAudit, searchTags } from "../../../lib/pet/inventory";
-import { createBatch, downloadTagQr, exportBatch, findTags, refreshOverview, retireTag, unlockLockedTag } from "./actions";
+import { createBatch, downloadTagQr, exportBatch, findTags, refreshOverview, reissueBatch, retireTag, unlockLockedTag } from "./actions";
 
 type Stats = Awaited<ReturnType<typeof getPetAdminStats>>;
 type Batch = Awaited<ReturnType<typeof listBatches>>[number];
@@ -38,7 +38,20 @@ export default function MascotasAdminClient({ initial, origin, commercialAllowed
   const [filters, setFilters] = useState({ q: "", status: "" as Status | "", batchId: "", locked: false });
   const [newBatch, setNewBatch] = useState({ label: "", quantity: 10, kind: "LAB" as "LAB" | "COMMERCIAL" });
   const [created, setCreated] = useState<{ ref: string; quantity: number } | null>(null);
-  const [action, setAction] = useState<null | { kind: "retire" | "unlock"; tagId: string; code: string }>(null);
+  const [action, setAction] = useState<null | { kind: "retire" | "unlock" | "reissue"; tagId: string; code: string; count?: number }>(null);
+  // Archivo privado pendiente: vive solo en la memoria de esta página hasta que el operador confirma que lo guardó.
+  const [pending, setPending] = useState<null | { ref: string; filename: string; csv: string; count: number; reissue: boolean }>(null);
+  const [savedOk, setSavedOk] = useState(false);
+  useEffect(() => {
+    if (!pending) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [pending]);
+  const deliver = (p: { ref: string; filename: string; privateCsv: string; count: number }, reissue: boolean) => {
+    setPending({ ref: p.ref, filename: p.filename, csv: p.privateCsv, count: p.count, reissue }); setSavedOk(false);
+    saveFile(p.filename, p.privateCsv, "text/csv;charset=utf-8");
+  };
   const [reason, setReason] = useState("");
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -83,9 +96,9 @@ export default function MascotasAdminClient({ initial, origin, commercialAllowed
       <section className={card}>
         <h2 className="flex items-center gap-2 text-lg font-black text-slate-950 dark:text-white"><Plus size={18} aria-hidden /> Nuevo lote</h2>
         <form className="mt-4 grid gap-3" onSubmit={e => { e.preventDefault(); void run(createBatch(newBatch), r => {
-          saveFile(r.filename, r.privateCsv, "text/csv;charset=utf-8");
+          deliver(r, false);
           setCreated({ ref: r.ref, quantity: newBatch.quantity }); setNewBatch({ label: "", quantity: 10, kind: "LAB" });
-          setMsg({ text: `Lote ${r.ref} generado. Se descargó el archivo de códigos privados.` }); void reload();
+          setMsg({ text: `Lote ${r.ref} generado. Se inició la descarga del archivo de códigos privados: confirma que lo guardaste.` }); void reload();
         }); }}>
           <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Identificación comercial
             <input className={`mt-1 ${field}`} value={newBatch.label} onChange={e => setNewBatch({ ...newBatch, label: e.target.value })} placeholder="Ej.: Piloto acero 25 mm · Proveedor X" maxLength={80} required /></label>
@@ -97,7 +110,7 @@ export default function MascotasAdminClient({ initial, origin, commercialAllowed
                 <option value="LAB">Laboratorio (PET-LAB, no comercializable)</option><option value="COMMERCIAL">Comercial (PET-COM)</option></select></label>
             : <p className="text-xs font-bold text-slate-600 dark:text-slate-300">Tipo de lote: <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-red-600">Laboratorio · PET-LAB</span> <span className="font-normal text-slate-500">(los lotes comerciales solo se generan en producción)</span></p>}
           <p className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300"><AlertTriangle size={14} className="mr-1 inline" aria-hidden />
-            Los códigos privados se descargan <b>una sola vez</b> al generar el lote y no pueden recuperarse después. Los QR apuntan a {origin}/pet/… y nunca contienen el código privado.</p>
+            Los códigos privados se entregan <b>una sola vez</b> al generar el lote y no pueden recuperarse. Si el archivo se pierde, puedes reemitir los códigos de las chapitas sin activar (invalida los anteriores). Los QR apuntan a {origin}/pet/… y nunca contienen el código privado.</p>
           <button type="submit" disabled={busy} className={`${btn} bg-blue-600 text-white`}>Generar lote</button>
         </form>
         {created && <p className="mt-3 text-xs text-slate-500">Último lote: <b>{created.ref}</b> ({created.quantity} chapitas). El archivo privado ya no se puede volver a descargar.</p>}
@@ -118,6 +131,8 @@ export default function MascotasAdminClient({ initial, origin, commercialAllowed
                     className={`${btn} min-h-9 border border-slate-300 px-3 text-xs dark:border-slate-700`}><Download size={14} aria-hidden /> CSV público</button>
                   <button type="button" onClick={() => { const f = { ...filters, batchId: b.id }; setFilters(f); void run(findTags({ ...f, page: 1 }), r => setTags(r)); }}
                     className={`${btn} ml-1 min-h-9 px-2 text-xs text-blue-600`}>Ver chapitas</button>
+                  {b.kind === "LAB" && b.unassigned > 0 && <button type="button" title="Generar nuevos códigos privados para las chapitas sin activar" onClick={() => { setAction({ kind: "reissue", tagId: b.id, code: b.ref, count: b.unassigned }); setReason(""); }}
+                    className={`${btn} ml-1 min-h-9 px-2 text-xs text-amber-700 dark:text-amber-400`}><KeyRound size={14} aria-hidden /> Reemitir privados</button>}
                 </td>
               </tr>)}
             </tbody>
@@ -175,26 +190,52 @@ export default function MascotasAdminClient({ initial, origin, commercialAllowed
       </ul>
     </section>
 
-    {action && <div role="dialog" aria-modal="true" aria-label={action.kind === "retire" ? "Retirar chapita" : "Desbloquear chapita"} className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
-      <form className={`${card} w-full max-w-md`} onSubmit={e => { e.preventDefault(); void run(action.kind === "retire" ? retireTag(action.tagId, reason) : unlockLockedTag(action.tagId, reason), () => {
+    {action && <div role="dialog" aria-modal="true" aria-label={ACTION_TEXT[action.kind].title} className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
+      <form className={`${card} w-full max-w-md`} onSubmit={e => { e.preventDefault();
+        if (action.kind === "reissue") { void run(reissueBatch(action.tagId, reason), r => { setAction(null); deliver(r, true); setMsg({ text: `Códigos de ${r.ref} reemitidos (${r.count}). Los anteriores quedaron invalidados. Confirma que guardaste el archivo.` }); void reload(tags.page); }); return; }
+        void run(action.kind === "retire" ? retireTag(action.tagId, reason) : unlockLockedTag(action.tagId, reason), () => {
         setMsg({ text: action.kind === "retire" ? "Chapita retirada. Quedó registrada en la auditoría." : "Chapita desbloqueada. Quedó registrada en la auditoría." }); setAction(null); void reload(tags.page);
       }); }}>
         <div className="flex items-start justify-between gap-3">
-          <h2 className="text-lg font-black text-slate-950 dark:text-white">{action.kind === "retire" ? "Retirar chapita" : "Desbloquear chapita"}</h2>
+          <h2 className="text-lg font-black text-slate-950 dark:text-white">{ACTION_TEXT[action.kind].title}</h2>
           <button type="button" onClick={() => setAction(null)} aria-label="Cerrar" className={`${btn} min-h-9 px-2`}><X size={16} aria-hidden /></button>
         </div>
         <p className="mt-1 break-all font-mono text-sm">{action.code}</p>
-        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{action.kind === "retire" ? "El retiro es definitivo: la chapita no podrá activarse nunca." : "El enfriamiento vence solo; desbloquear lo termina ahora y reinicia la escalada de intentos fallidos."}</p>
+        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{action.kind === "reissue" ? `Se generarán nuevos códigos privados para ${action.count} chapitas sin activar. Los códigos anteriores dejarán de funcionar de inmediato. El código público, el QR y las chapitas ya activadas no cambian.` : ACTION_TEXT[action.kind].detail}</p>
         <label className="mt-3 block text-xs font-bold text-slate-600 dark:text-slate-300">Motivo (queda en la auditoría)
           <input className={`mt-1 ${field}`} value={reason} onChange={e => setReason(e.target.value)} minLength={5} maxLength={200} required /></label>
         <div className="mt-4 grid grid-cols-2 gap-2">
           <button type="button" onClick={() => setAction(null)} className={`${btn} border border-slate-300 dark:border-slate-700`}>Cancelar</button>
-          <button type="submit" disabled={busy} className={`${btn} text-white ${action.kind === "retire" ? "bg-red-600" : "bg-blue-600"}`}>{action.kind === "retire" ? "Retirar" : "Desbloquear"}</button>
+          <button type="submit" disabled={busy} className={`${btn} text-white ${action.kind === "retire" ? "bg-red-600" : action.kind === "reissue" ? "bg-amber-600" : "bg-blue-600"}`}>{ACTION_TEXT[action.kind].submit}</button>
         </div>
       </form>
     </div>}
+
+    {pending && <div role="alertdialog" aria-modal="true" aria-labelledby="pending-title" className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4">
+      <div className={`${card} w-full max-w-lg`}>
+        <h2 id="pending-title" className="flex items-center gap-2 text-lg font-black text-slate-950 dark:text-white"><KeyRound size={18} className="text-amber-600" aria-hidden /> Archivo confidencial de códigos privados</h2>
+        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">Tu navegador inició la descarga de <b className="break-all font-mono text-xs">{pending.filename}</b> ({pending.count} códigos{pending.reissue ? ", reemisión" : ""}). SmartNFC no puede comprobar que el archivo se haya guardado.</p>
+        <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-slate-600 dark:text-slate-300">
+          <li>Permite activar las chapitas: guárdalo en un lugar seguro y no lo envíes junto al archivo de códigos públicos.</li>
+          <li>Abre el archivo y verifica que contiene los códigos antes de confirmar.</li>
+          <li>Al confirmar, los códigos se borran de esta página y no podrán volver a descargarse.</li>
+        </ul>
+        <button type="button" onClick={() => saveFile(pending.filename, pending.csv, "text/csv;charset=utf-8")} className={`${btn} mt-4 w-full border border-slate-300 dark:border-slate-700`}><Download size={16} aria-hidden /> Descargar de nuevo</button>
+        <label className="mt-4 flex items-start gap-2 text-sm font-semibold"><input type="checkbox" className="mt-0.5 size-4 accent-blue-600" checked={savedOk} onChange={e => setSavedOk(e.target.checked)} /> Guardé el archivo en un lugar seguro y verifiqué que se abre correctamente.</label>
+        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          <button type="button" onClick={() => { setPending(null); setMsg({ text: `Archivo de ${pending.ref} descartado sin confirmar. Si no lo tienes, reemite los códigos del lote.`, error: true }); }} className={`${btn} border border-red-500/40 text-red-600`}>No lo guardé: descartar</button>
+          <button type="button" disabled={!savedOk} onClick={() => { setPending(null); setMsg({ text: `Confirmaste que guardaste el archivo de ${pending.ref}. Los códigos se borraron de esta página.` }); }} className={`${btn} bg-blue-600 text-white`}>Confirmar y borrar de la página</button>
+        </div>
+      </div>
+    </div>}
   </div>;
 }
+
+const ACTION_TEXT = {
+  retire: { title: "Retirar chapita", submit: "Retirar", detail: "El retiro es definitivo: la chapita no podrá activarse nunca." },
+  unlock: { title: "Desbloquear chapita", submit: "Desbloquear", detail: "El enfriamiento vence solo; desbloquear lo termina ahora y reinicia la escalada de intentos fallidos." },
+  reissue: { title: "Reemitir códigos privados", submit: "Reemitir", detail: "" },
+} as const;
 
 function Stat({ label, value, hint }: { label: string; value: number; hint: ReactNode }) {
   return <div className={card.replace("p-5", "p-4")}>

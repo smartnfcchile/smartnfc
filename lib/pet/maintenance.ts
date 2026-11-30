@@ -1,0 +1,28 @@
+import type { PrismaClient } from "@prisma/client";
+import { prisma } from "../prisma";
+import { checkPetDatabaseIdentity } from "./db-guard";
+import { PetError, SCAN_RETENTION_DAYS } from "./repo";
+
+// Mantenimiento SmartNFC Pet. Por defecto solo diagnostica (sin escribir). Con apply:
+// - purga lecturas detalladas (PetScan) con más de SCAN_RETENTION_DAYS días;
+// - conserva los agregados diarios (PetScanDaily), que se acumulan al registrar cada lectura;
+// - elimina limitadores Pet vencidos según la política de lib/rateLimit.ts (registros de más de 24 h).
+// Antes de escribir exige la identidad verificada de la base (host, base y marcador exactos).
+export const RATE_LIMIT_RETENTION_HOURS = 24;
+type Env = Record<string, string | undefined>;
+
+export async function petMaintenance(opts: { apply?: boolean; now?: Date; db?: PrismaClient; env?: Env } = {}) {
+  const { apply = false, now = new Date(), db = prisma, env = process.env } = opts;
+  const scanCutoff = new Date(+now - SCAN_RETENTION_DAYS * 86_400_000);
+  const limiterCutoff = new Date(+now - RATE_LIMIT_RETENTION_HOURS * 3_600_000);
+  const scanWhere = { createdAt: { lt: scanCutoff } };
+  const limiterWhere = { action: { startsWith: "PET_" }, windowStart: { lt: limiterCutoff } };
+  const [scans, limiters, dailyRows] = await Promise.all([db.petScan.count({ where: scanWhere }), db.publicRateLimit.count({ where: limiterWhere }), db.petScanDaily.count()]);
+  const base = { scanCutoff: scanCutoff.toISOString(), limiterCutoff: limiterCutoff.toISOString(), dailyRows };
+  if (!apply) return { mode: "diagnostico" as const, ...base, scansToPurge: scans, limitersToPurge: limiters };
+
+  const identity = await checkPetDatabaseIdentity(env, db);
+  if (!identity.ok) throw new PetError(`Base Pet no verificada (${identity.reason}). No se modificó nada.`);
+  const [purgedScans, purgedLimiters] = await db.$transaction([db.petScan.deleteMany({ where: scanWhere }), db.publicRateLimit.deleteMany({ where: limiterWhere })]);
+  return { mode: "aplicado" as const, ...base, purgedScans: purgedScans.count, purgedLimiters: purgedLimiters.count, dailyRowsAfter: await db.petScanDaily.count() };
+}

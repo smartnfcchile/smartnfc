@@ -1,9 +1,9 @@
-import type { PetTagBatchKind, PetTagStatus, Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PetTagBatchKind, type PetTagStatus, type PrismaClient } from "@prisma/client";
 import QRCode from "qrcode";
 import sharp from "sharp";
 import { prisma } from "../prisma";
 import { PetError, isClaimCoolingDown } from "./repo";
-import { isPublicCodeShape, normalizeCode } from "./codes";
+import { ACTIVATION_CODE_LENGTH, hashActivationCode, isPublicCodeShape, normalizeCode, randomCode } from "./codes";
 
 // Inventario comercial SmartNFC Pet (uso exclusivo de Superadmin: la autorización se valida en cada
 // acción de servidor antes de llamar a estas funciones). Nunca expone ni reconstruye códigos privados.
@@ -110,9 +110,55 @@ export async function listPetAudit(db: Db = prisma) {
     detail: (() => { try { const m = JSON.parse(r.metadata ?? "{}"); return [m.publicCode ?? m.label, m.quantity && `${m.quantity} chapitas`, m.reason].filter(Boolean).join(" · "); } catch { return ""; } })() }));
 }
 
-const csvCell = (v: unknown) => { const s = String(v ?? ""); return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+// Celdas CSV: evita la inyección de fórmulas (=, +, -, @, tabulación o retorno al inicio se anteponen con ')
+// y escapa comillas, separadores y saltos de línea.
+export const csvCell = (v: unknown) => {
+  let s = String(v ?? "");
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return /[",\r\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
 export const toCsv = (header: string[], rows: unknown[][], notice: string[]) =>
   "﻿" + [...notice.map(n => `# ${n}`), header.join(","), ...rows.map(r => r.map(csvCell).join(","))].join("\r\n") + "\r\n";
+
+// Reemisión de códigos privados de un lote LAB (p. ej. descarga fallida del archivo privado). Solo afecta
+// chapitas UNASSIGNED: el código público y el QR no cambian, y las activadas, pausadas o retiradas quedan intactas.
+// Atómica: bloquea el lote (NOWAIT: rechaza reemisiones simultáneas) y las chapitas (FOR UPDATE, serializa con
+// la activación). Los códigos anteriores dejan de valer al confirmar. Solo los HMAC nuevos quedan en la base.
+export async function reissueLabBatchCodes(batchId: string, actorUserId: string, reason: string, db: Db = prisma) {
+  const why = reasonText(reason);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await db.$transaction(async tx => {
+        let batch;
+        try {
+          [batch] = await tx.$queryRaw<{ id: string; label: string; kind: PetTagBatchKind; createdAt: Date }[]>`
+            SELECT id, label, kind::text AS kind, "createdAt" FROM "PetTagBatch" WHERE id = ${batchId} FOR UPDATE NOWAIT`;
+        } catch (e) {
+          // SQLSTATE 55P03 (lock_not_available): otra reemisión tiene el lote bloqueado.
+          if (/55P03/.test(JSON.stringify((e as { meta?: unknown })?.meta ?? {}) + String(e))) throw new PetError("Ya hay una reemisión en curso para este lote. Espera y vuelve a intentarlo.");
+          throw e;
+        }
+        if (!batch) throw new PetError("Lote no encontrado.");
+        if (batch.kind !== "LAB") throw new PetError("Solo se pueden reemitir códigos de lotes de laboratorio.");
+        const tags = await tx.$queryRaw<{ id: string; publicCode: string }[]>`
+          SELECT id, "publicCode" FROM "PetTag" WHERE "batchId" = ${batch.id} AND status = 'UNASSIGNED' ORDER BY id FOR UPDATE`;
+        if (!tags.length) throw new PetError("El lote no tiene chapitas sin activar.");
+        const codes = tags.map(t => ({ id: t.id, publicCode: t.publicCode, activationCode: randomCode(ACTIVATION_CODE_LENGTH) }));
+        for (const c of codes) {
+          const { count } = await tx.petTag.updateMany({ where: { id: c.id, status: "UNASSIGNED" }, data: { activationCodeHash: hashActivationCode(c.activationCode) } });
+          if (count !== 1) throw new PetError("El lote cambió durante la reemisión. Vuelve a intentarlo.");
+        }
+        const ref = batchRef(batch.id, batch.createdAt, batch.kind);
+        await tx.adminAuditLog.create({ data: { actorUserId, action: "PET_BATCH_REISSUE", entityType: "PetTagBatch", entityId: batch.id,
+          metadata: JSON.stringify({ ref, label: batch.label, reissued: codes.length, reason: why }) } });
+        return { ref, label: batch.label, kind: batch.kind, codes: codes.map(({ publicCode, activationCode }) => ({ publicCode, activationCode })) };
+      });
+    } catch (e) {
+      // Colisión del HMAC único (improbable, ~78 bits): se revierte todo y se regenera.
+      if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") || attempt >= 3) throw e;
+    }
+  }
+}
 
 // Exportación para fabricación: solo códigos públicos y sus URL (sin códigos privados).
 export async function exportBatchPublic(batchId: string, db: Db = prisma) {

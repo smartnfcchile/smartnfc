@@ -35,7 +35,7 @@
     "test:local-location-backfill-idempotency": "tsx --test scripts/tests/local-location-backfill-idempotency.test.ts",
     "test:db-isolation": "tsx --test scripts/tests/test-database-isolation.test.ts",
     "test:pet": "tsx --test scripts/tests/pet-entitlements.test.ts scripts/tests/pet-guard.test.ts",
-    "test:pet:integration": "tsx --test --test-concurrency=1 scripts/tests/pet-integration.test.ts scripts/tests/pet-panel-actions.test.ts scripts/tests/pet-public.test.ts scripts/tests/pet-activation.test.ts scripts/tests/pet-superadmin.test.ts scripts/tests/pet-hardening.test.ts",
+    "test:pet:integration": "tsx --test --test-concurrency=1 scripts/tests/pet-integration.test.ts scripts/tests/pet-panel-actions.test.ts scripts/tests/pet-public.test.ts scripts/tests/pet-activation.test.ts scripts/tests/pet-superadmin.test.ts scripts/tests/pet-hardening.test.ts scripts/tests/pet-inventory-ops.test.ts",
     "ci:assert-block2-db": "tsx scripts/ci/assert-block2-test-database.ts",
     "prebuild": "node scripts/ci/verify-soluciones-preview.mjs",
     "audit:card-images": "tsx scripts/maintenance/optimize-card-images.ts"

@@ -24,6 +24,20 @@ const id = (v: unknown) => { if (typeof v !== "string" || !/^[A-Za-z0-9_-]{1,64}
 const STATUSES: PetTagStatus[] = ["UNASSIGNED", "ACTIVE", "SUSPENDED", "REPLACED", "RETIRED"];
 const MAX_LAB_BATCH = 1000;
 
+// Archivo privado (única entrega de los códigos en claro). Las celdas pasan por csvCell (sin inyección de fórmulas).
+function privateExport(ref: string, label: string, kind: "LAB" | "COMMERCIAL", codes: { publicCode: string; activationCode: string }[], reissue = false) {
+  const lab = kind !== "COMMERCIAL";
+  return {
+    filename: `${ref}-codigos-PRIVADOS${reissue ? "-REEMISION" : ""}${lab ? "-NO-VALIDO-LAB" : ""}.csv`,
+    count: codes.length,
+    privateCsv: inv.toCsv(["lote", "identificacion", "codigo_publico", "codigo_privado", "tipo"],
+      codes.map(c => [ref, label, c.publicCode, c.activationCode, kind]),
+      [...(lab ? [inv.LAB_EXPORT_NOTICE] : []), "CONFIDENCIAL: códigos privados de activación. Se entregan una sola vez y no pueden recuperarse.",
+        ...(reissue ? ["REEMISIÓN: los códigos privados anteriores de estas chapitas quedaron invalidados."] : []),
+        "Guárdalo de forma segura y no lo envíes junto al archivo de códigos públicos."]),
+  };
+}
+
 // Genera un lote. Es el ÚNICO momento en que existen los códigos privados en claro: se devuelven una vez
 // en el CSV privado y solo su HMAC queda en la base. La auditoría no incluye códigos.
 export async function createBatch(input: { label: string; quantity: number; kind?: "LAB" | "COMMERCIAL" }) {
@@ -35,11 +49,17 @@ export async function createBatch(input: { label: string; quantity: number; kind
     if (kind === "COMMERCIAL" && !isProductionDeployment()) throw new PetError("Los lotes comerciales solo pueden generarse en producción.");
     const { batchId, codes } = await createTagBatchWithId({ label: String(input?.label ?? ""), quantity, createdByUserId: actorId, kind });
     const batch = await prisma.petTagBatch.findUniqueOrThrow({ where: { id: batchId } });
-    const ref = inv.batchRef(batch.id, batch.createdAt, batch.kind), lab = inv.isLabBatch(batch);
+    const ref = inv.batchRef(batch.id, batch.createdAt, batch.kind);
     await prisma.adminAuditLog.create({ data: { actorUserId: actorId, action: "PET_BATCH_CREATE", entityType: "PetTagBatch", entityId: batchId, metadata: JSON.stringify({ ref, kind, label: batch.label, quantity }) } });
-    return { batchId, ref, filename: `${ref}-codigos-PRIVADOS${lab ? "-NO-VALIDO-LAB" : ""}.csv`, privateCsv: inv.toCsv(["lote", "identificacion", "codigo_publico", "codigo_privado", "tipo"],
-      codes.map(c => [ref, batch.label, c.publicCode, c.activationCode, kind]),
-      [...(lab ? [inv.LAB_EXPORT_NOTICE] : []), "CONFIDENCIAL: códigos privados de activación. Se entregan una sola vez y no pueden recuperarse.", "Guárdalo de forma segura y no lo envíes junto al archivo de códigos públicos."]) };
+    return { batchId, ref, ...privateExport(ref, batch.label, kind, codes) };
+  });
+}
+
+// Reemisión de códigos privados de las chapitas sin activar de un lote LAB. Exige motivo; queda auditada.
+export async function reissueBatch(batchId: string, reason: string) {
+  return guarded(async actorId => {
+    const r = await inv.reissueLabBatchCodes(id(batchId), actorId, String(reason ?? ""), prisma);
+    return { ref: r.ref, ...privateExport(r.ref, r.label, r.kind, r.codes, true) };
   });
 }
 

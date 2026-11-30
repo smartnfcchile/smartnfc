@@ -56,7 +56,7 @@ const location = (r: Response) => new URL(r.headers.get("location") ?? "", ORIGI
 
 // Inventario real de app/: cada página y handler queda clasificado; lo no listado aquí se niega por defecto.
 const ALLOWED = new Set(["/activar-chapita", "/activar-chapita/condiciones", "/activar-chapita/confirmar", "/activar-chapita/privacidad",
-  "/dashboard/mascotas", "/login", "/olvide-mi-contrasena", "/restablecer-contrasena", "/pet/[code]", "/superadmin/mascotas",
+  "/dashboard/configuracion", "/dashboard/mascotas", "/login", "/olvide-mi-contrasena", "/restablecer-contrasena", "/pet/[code]", "/superadmin/mascotas",
   "/superadmin/mascotas/buzon", "/api/auth/[...nextauth]", "/api/pet/photo", "/api/pet/photo/[key]", "/api/pet/scan"]);
 const SPECIAL: Record<string, string> = { "/": "redirect", "/dashboard": "dashboard", "/superadmin": "redirect" };
 const SAMPLE: Record<string, string> = { "[code]": CODE, "[key]": KEY, "[...nextauth]": "session" };
@@ -105,11 +105,11 @@ test("lista explícita: el inventario completo de app/ queda clasificado y lo de
 test("rutas dinámicas, variantes y optimizador de imágenes", () => {
   const kind = (p: string, q = "") => petLabRoute(p, new URLSearchParams(q)).kind;
   for (const p of [`/pet/${CODE}`, `/pet/${CODE}/`, "/api/auth/csrf", "/api/auth/callback/credentials", "/api/auth/_log", `/api/pet/photo/${KEY}`,
-    "/images/pet/luna.webp", "/brand/smartnfc-icon.png", "/icon.png"]) assert.equal(kind(p), "allow", p);
+    "/images/pet/luna.webp", "/brand/smartnfc-icon.png", "/brand/smartnfc-logo-nav.png", "/icon.png"]) assert.equal(kind(p), "allow", p);
   for (const p of [`/PET/${CODE}`, `/pet/${CODE}/extra`, "/pet/ABC", "/pet/%2E%2E", `//pet/${CODE}`, "/api/auth/callback/google",
     "/api/auth/signin/google", "/api/pet/photo/../x", `/api/pet/photo/${KEY.replace(".webp", ".png")}`, "/api/pet/photo/%2E%2E%2Fx",
-    "/api/pet", "/images/pet/../personas/x.webp", "/images/personas/x.png", "/brand/smartnfc-logo-nav.png", "/sitemap.xml",
-    "/opengraph-image.png", "/favicon.ico", "/.well-known/x", "/demo/pet", "/privacidad", "/activar-cuenta", "/dashboard/configuracion"])
+    "/api/pet", "/images/pet/../personas/x.webp", "/images/personas/x.png", "/brand/smartnfc-logo-horizontal.png", "/sitemap.xml",
+    "/opengraph-image.png", "/favicon.ico", "/.well-known/x", "/demo/pet", "/privacidad", "/activar-cuenta", "/dashboard/configuracion/perfiles"])
     assert.equal(kind(p), "deny", p);
   assert.equal(kind("/_next/image", "url=/images/pet/luna.webp&w=64&q=75"), "allow");
   for (const url of ["/images/personas/x.png", "/images/pet/../personas/x.webp", "//evil.example/x.webp", "https://evil.example/x.webp",

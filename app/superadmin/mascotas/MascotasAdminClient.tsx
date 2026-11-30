@@ -21,7 +21,7 @@ const statusLabel: Record<Status, { text: string; cls: string }> = {
   REPLACED: { text: "Reemplazada", cls: "bg-blue-500/10 text-blue-700 dark:text-blue-400" },
   RETIRED: { text: "Retirada", cls: "bg-red-500/10 text-red-600 dark:text-red-400" },
 };
-const date = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("es-CL", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+const date = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("es-CL", { day: "2-digit", month: "short", year: "numeric", timeZone: "America/Santiago" }) : "—";
 
 function saveFile(filename: string, content: string, type: string) {
   const url = content.startsWith("data:") ? content : URL.createObjectURL(new Blob([content], { type }));
@@ -160,7 +160,7 @@ export default function MascotasAdminClient({ initial, origin, labOrigin, commer
           <div className="min-w-0">
             <p className="flex flex-wrap items-center gap-2"><span className="break-all font-mono text-sm font-bold">{t.publicCode}</span>
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${statusLabel[t.status].cls}`}>{statusLabel[t.status].text}</span>
-              {t.locked && <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-[10px] font-black uppercase text-red-600">En enfriamiento hasta {new Date(t.lockedUntil!).toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" })}</span>}</p>
+              {t.locked && <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-[10px] font-black uppercase text-red-600">En enfriamiento hasta {new Date(t.lockedUntil!).toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", timeZone: "America/Santiago" })}</span>}</p>
             <p className="mt-0.5 text-xs text-slate-500">{t.batch ? `${t.batch.ref} · ${t.batch.label}` : "Sin lote"} · {t.activatedAt ? `Activada el ${date(t.activatedAt)}${t.petName ? ` · ${t.petName}` : ""}` : "Sin activar"}{!t.locked && t.status === "UNASSIGNED" && t.failedClaims ? ` · ${t.failedClaims} intentos fallidos` : ""}</p>
           </div>
           <div className="flex flex-wrap gap-1">
@@ -185,7 +185,7 @@ export default function MascotasAdminClient({ initial, origin, labOrigin, commer
         {audit.length === 0 && <li className="text-slate-500">Sin registros.</li>}
         {audit.map(a => <li key={a.id} className="flex flex-col gap-0.5 rounded-xl bg-slate-50 p-3 dark:bg-slate-950 sm:flex-row sm:justify-between">
           <span><b className="font-mono text-xs">{a.action}</b> <span className="text-slate-600 dark:text-slate-300">{a.detail}</span></span>
-          <span className="text-xs text-slate-500">{a.actor} · {new Date(a.createdAt).toLocaleString("es-CL")}</span>
+          <span className="text-xs text-slate-500">{a.actor} · {new Date(a.createdAt).toLocaleString("es-CL", { timeZone: "America/Santiago" })}</span>
         </li>)}
       </ul>
     </section>

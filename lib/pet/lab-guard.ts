@@ -25,11 +25,11 @@ export function petLabGuardMode(env: Env = process.env): PetLabGuardMode {
 }
 
 // Recursos estáticos indispensables para Pet: fotos de la semilla, ícono de marca y favicon.
-const PET_STATIC = [/^\/images\/pet\/[a-z0-9-]+\.webp$/, /^\/brand\/smartnfc-icon\.png$/, /^\/icon\.png$/];
+const PET_STATIC = [/^\/images\/pet\/[a-z0-9-]+\.webp$/, /^\/brand\/smartnfc-(icon|logo-nav)\.png$/, /^\/icon\.png$/];
 const PET_ROUTES = [
   /^\/pet\/[A-Za-z0-9]{12,27}$/, // ficha pública (URL de la chapita)
   /^\/activar-chapita(\/(confirmar|condiciones|privacidad))?$/, // registro, confirmación y activación
-  /^\/dashboard\/mascotas$/, // panel del tutor
+  /^\/dashboard\/(mascotas|configuracion)$/, // panel del tutor y su Configuración (tema; el menú lateral compartido la muestra a todos)
   /^\/superadmin\/mascotas(\/buzon)?$/, // Superadmin Pet y buzón simulado
   /^\/(login|olvide-mi-contrasena|restablecer-contrasena)$/, // acceso y recuperación de contraseña
   /^\/api\/auth\/(csrf|session|providers|signin(\/credentials)?|callback\/credentials|signout|error|_log)$/, // NextAuth con credenciales

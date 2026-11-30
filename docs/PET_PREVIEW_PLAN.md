@@ -1,0 +1,221 @@
+# SmartNFC Pet — Plan de Preview independiente (etapa 9.1)
+
+Estado: **solo planificación**. Nada de este documento se ha ejecutado. Cada paso marcado con 🔐 requiere autorización
+explícita antes de realizarse. NO GO para producción y Preview hasta completar la fase de validación.
+
+## 0. Estado de partida (verificado el 2026-11-30)
+
+- Rama `feat/pet-v1-lab`, árbol limpio. Está 13 commits por delante de `a72711e` (merge del PR #48, `uv21`). `origin` no se consultó, porque está prohibido tocar GitHub.
+- No hay migraciones en el build (`prisma generate && next build`). Los workflows de Neon de producción son manuales (`workflow_dispatch`) y el resto solo corre en PR hacia `main`, así que un push no ejecuta migraciones.
+- Migraciones de la rama que aún no están en `main`:
+  - `20261129200000_pet_v1`
+  - `20261130120000_pet_batch_kind`
+  - `20261130120100_pet_claim_cooldown`
+  - `20261130130000_pet_signup_request`
+  - `20261201090000_pet_signup_confirm_password`
+
+  La base del Preview se crea desde cero con las **35 migraciones** del repositorio.
+- **Riesgo detectado:** `vercel.json` solo desactiva los despliegues automáticos de `uv2` y `uv21`. Hoy, un push de `feat/pet-v1-lab` generaría un Preview automático en el proyecto principal, con sus variables de Preview compartidas. Ver §6.
+
+## 1. Arquitectura propuesta
+
+| Pieza | Decisión |
+|---|---|
+| Vercel | **Proyecto nuevo e independiente** `smartnfc-pet-lab`, conectado al mismo repositorio, **solo con despliegues Preview** de `feat/pet-v1-lab`. No comparte variables con el proyecto comercial. |
+| Base | Proyecto Neon exclusivo `smartnfc-pet-laboratorio`; nunca una rama del proyecto productivo. |
+| Fotos | Adaptador `DbPhotoStore` en la propia base Pet (§4). No hay servicio nuevo ni Blob. |
+| Correo | Buzón simulado persistente en la base Pet, visible solo para Superadmin (§5). Sin Resend. |
+| Dominio | Alias de rama estable `*.vercel.app` del proyecto Pet, o un subdominio de laboratorio 🔐 (§6). |
+
+## 2. Neon `smartnfc-pet-laboratorio` 🔐
+
+1. 🔐 Crear el proyecto en la cuenta actual:
+   - región `aws-sa-east-1` (São Paulo), si está disponible;
+   - PostgreSQL de la **misma versión mayor que producción** (verificarla antes, en modo de solo lectura).
+2. Base `smartnfc_pet_lab` con dos roles:
+   - `pet_lab_owner`, para migraciones; su URL nunca va a Vercel;
+   - `pet_lab_app`, para la ejecución (DML sobre el esquema `public`, sin DDL).
+3. Marcador de aislamiento, ejecutado como owner:
+   `ALTER DATABASE smartnfc_pet_lab SET smartnfc.pet_env = '<marcador aleatorio de 32+ caracteres>';`
+4. 🔐 Aplicar migraciones desde el equipo local con `DIRECT_URL` (owner, host sin `-pooler`):
+   - primero ejecutar `scripts/pet/assert-pet-db.ts`, que valida host, base y marcador;
+   - luego `prisma migrate deploy`.
+
+   Nunca desde CI ni desde el build.
+5. 🔐 Semilla mínima con `scripts/pet/seed-lab.ts` (`PET_SEED_DATABASE_URL`): un Superadmin de laboratorio y lotes **LAB**. La contraseña la define la persona operadora, fuera del chat.
+6. Sin datos reales: solo correos `*.test` y nombres y teléfonos ficticios.
+
+Costo: el plan Free de Neon debería bastar (una base pequeña, con suspensión automática). Si se exige pasar a un plan de pago, se detiene y se pide autorización. Hay que verificar en la consola el cupo de proyectos del plan.
+
+## 3. Variables del proyecto Vercel `smartnfc-pet-lab` (solo entorno Preview)
+
+Todas son **nuevas y exclusivas**. Ningún secreto se reutiliza del laboratorio local ni de producción.
+
+| Variable | Valor | Notas |
+|---|---|---|
+| `DATABASE_URL` | URL **pooled** de Neon con el rol `pet_lab_app` | Única URL de ejecución |
+| `DIRECT_URL` | **No se carga en Vercel** | La usa solo la persona operadora local para migrar; el esquema no declara `directUrl` |
+| `PET_ENABLED` | `1` | |
+| `PET_DB_EXPECTED_HOST` | host exacto de `DATABASE_URL` (pooler) | `petAvailable` exige la coincidencia en Preview |
+| `PET_DB_EXPECTED_NAME` | `smartnfc_pet_lab` | |
+| `PET_DB_MARKER` | el marcador del §2.3 | |
+| `NEXTAUTH_SECRET` | secreto nuevo de 32+ bytes | |
+| `NEXTAUTH_URL` | URL estable del Preview (§6) | Explícita; no depender de `VERCEL_URL` |
+| `NEXT_PUBLIC_APP_URL` | igual a `NEXTAUTH_URL` | Enlaces de correo; debe existir **antes** del build |
+| `PET_ACTIVATION_PEPPER` | pepper nuevo de 32+ bytes | Los códigos LAB del Preview solo valen ahí |
+| `IP_HASH_SECRET` | secreto nuevo de 32+ bytes | |
+| `PET_LAB_SIGNUP` | `1` | `petSignupEnabled` ya lo bloquea en producción |
+| `EMAIL_DELIVERY` | `preview-outbox` (nuevo, §5) | |
+| `PET_PHOTO_STORE` | `db` (nuevo, §4) | `PET_PHOTO_DIR` no se define (Vercel no tiene disco persistente) |
+| `PET_LAB_TAG_ORIGIN` | URL estable del Preview (nuevo, §7) | Solo para lotes LAB |
+
+**Prohibidas en este proyecto** (la verificación previa al despliegue debe fallar si alguna existe):
+- `RESEND_API_KEY`, `BLOB_READ_WRITE_TOKEN`, `BLOB_STORE_ID`;
+- `PET_CONTACT_LINKS`, `PET_TRUST_PROXY_HEADERS`;
+- `EMAIL_LAB_OUTBOX_FILE`, `PET_PHOTO_DIR`;
+- cualquier credencial de proveedores (UV, pagos, etc.) y cualquier URL de Neon productiva.
+
+Los contactos quedan en simulación de forma automática: `contactLinksLive` exige `VERCEL_ENV=production`, y eso nunca ocurre en este proyecto.
+
+## 4. Fotos persistentes: `DbPhotoStore` (por implementar)
+
+- Implementa la misma interfaz `PetPhotoStore`. Se guarda en una tabla nueva `PetPhotoObject`, con clave de 32 hex, `bytea`, tamaño y fecha, mediante una migración aditiva.
+- Las fotos ya llegan como WebP de hasta 260 KB y sin metadatos. Con 0,5 GB caben unas 1.500.
+- Se activa solo si `PET_PHOTO_STORE=db`, `VERCEL_ENV=preview` y la identidad de la base está verificada. En producción se niega a funcionar.
+- Ventajas:
+  - aislamiento total (la misma base Pet);
+  - la eliminación de cuenta borra filas en la misma transacción;
+  - el mantenimiento ya recorre `list()` y `delete()`.
+- Para producción hará falta un adaptador de Blob **privado** con su propio store, en una etapa aparte 🔐.
+- Alternativa descartada: un store Blob separado para el laboratorio. Implica un servicio externo adicional con costos de uso, y la base resuelve el problema sin nada nuevo.
+
+## 5. Correo simulado en Preview (por implementar)
+
+- Agregar `EMAIL_DELIVERY=preview-outbox` en `lib/email/send-email.ts`. Debe evaluarse **antes** que Resend y solo se activa si:
+  - `VERCEL_ENV=preview`;
+  - la identidad de la base Pet está verificada;
+  - `RESEND_API_KEY` no existe.
+
+  Si falla cualquier condición, el envío se rechaza sin caer a Resend.
+- Tabla `LabOutboxMessage` (migración aditiva) con destinatario, asunto, HTML y vencimiento a 60 min. El mantenimiento la purga.
+- Solo se aceptan destinatarios `*.test`.
+- Lectura **solo para Superadmin** en `/superadmin/pet/buzon`, sin caché y con `noindex`. Nunca hay una ruta pública, y los tokens no se registran en logs.
+- Pruebas: con `RESEND_API_KEY` presente o la identidad fallida, no se guarda ni se envía nada; un usuario sin Superadmin recibe 404.
+
+## 6. Despliegue sin variables compartidas 🔐
+
+1. **Antes de cualquier push** se hace un commit local en `vercel.json`, que solo afecta a la rama que lo contiene, con `"git": { "deploymentEnabled": { "uv2": false, "uv21": false, "feat/pet-*": false } }`. Así el proyecto comercial no despliega ramas Pet aunque reciba el push.
+2. 🔐 En el proyecto nuevo `smartnfc-pet-lab`:
+   - *Production Branch* = una rama inexistente (p. ej. `pet-lab-production-disabled`), para que nada sea `VERCEL_ENV=production`;
+   - *Ignored Build Step* que solo construye `feat/pet-v1-lab`;
+   - variables solo en Preview.
+
+   Problema por resolver: la configuración del punto 1 también aplicaría al proyecto nuevo. Por eso conviene que el proyecto Pet despliegue con `vercel deploy` manual (CLI, sin Git), o bien usar un `ignoreCommand` que distinga el proyecto por `VERCEL_PROJECT_ID`. **Recomendado: despliegue manual con la CLI** desde un árbol limpio, sin integración Git en el proyecto Pet.
+3. **Protección de despliegue:**
+   - con Vercel Authentication activa, un teléfono que lee la chapita llega al login de Vercel;
+   - las opciones son desactivarla **solo** en el proyecto Pet (público, datos ficticios, `noindex`) o usar enlaces compartibles. Estos últimos se descartan porque el token de bypass quedaría grabado en la chapita.
+   - Recomendado: desactivarla en el proyecto Pet 🔐.
+4. **URL estable:**
+   - Recomendado: el alias del proyecto Pet (`smartnfc-pet-lab-…vercel.app`), sin cambios de DNS.
+   - Alternativa: un subdominio `pet-lab.smartnfc.cl` 🔐, que toca la zona DNS comercial.
+5. Exposición: el despliegue es la aplicación SmartNFC completa sobre una base de laboratorio. Las funciones de otros productos fallan cerradas al no tener credenciales; hay que revisarlo en la validación.
+
+## 7. Chapitas LAB con URL del Preview (por implementar)
+
+- Hoy `tagUrl()` usa siempre `https://www.smartnfc.cl` (`PET_COMMERCIAL_ORIGIN`), y eso **no cambia** para los lotes comerciales.
+- Cambio propuesto: los lotes `kind = LAB` usan `PET_LAB_TAG_ORIGIN` solo si:
+  - `VERCEL_ENV !== "production"`;
+  - el origen es `https://`;
+  - el host no es `smartnfc.cl` ni `www.smartnfc.cl`.
+
+  Si falla alguna condición, la exportación LAB se niega a generarse. El PDF o CSV mantiene la leyenda «LABORATORIO - NO VÁLIDO PARA COMERCIALIZACIÓN».
+- URL grabada: `https://<origen-lab>/pet/<CÓDIGO>?s=nfc` (QR: `?s=qr`), de unos 95 bytes con el alias `vercel.app`. Cabe en NTAG213 (144 bytes) con el prefijo NDEF `https://`.
+- Procedimiento:
+  1. Superadmin del Preview genera un lote LAB de 5 a 10 unidades.
+  2. Descarga confidencial (ya implementada).
+  3. Se graban con NFC Tools (registro URI) y **se bloquean contra escritura solo después** de validarlas.
+  4. Se rotulan como LAB.
+  5. Al terminar se retiran desde Superadmin; las chapitas físicas quedan inutilizables.
+
+## 8. Cerrar sesiones tras recuperar la contraseña (evaluación, sin implementar)
+
+- Las sesiones son JWT de 8 h y no se guardan en la base. `proxy.ts` valida el token sin consultar la base. Hay 32 archivos que usan `getCurrentUserContext` (lee al usuario en cada solicitud) y 9 que usan `getServerSession` directamente.
+- Propuesta:
+  - campo `User.credentialsVersion Int @default(0)` (migración aditiva sobre la tabla general `User`);
+  - el JWT guarda la versión al iniciar sesión;
+  - `getCurrentUserContext` la compara;
+  - la versión se incrementa al restablecer o cambiar la contraseña, al eliminar la cuenta y al suspender.
+- Compatibilidad: un JWT sin versión equivale a 0, así que no hay cierre masivo al desplegar.
+- Alcance:
+  - afecta a **todos** los productos (Personas, Empresas, Locales, UV, Pet y Superadmin);
+  - hay que auditar los 9 usos directos de `getServerSession`, más `proxy.ts`, que seguiría dejando pasar hasta que la página valide;
+  - exige pruebas de regresión de autenticación general.
+- Costo: una consulta por solicitud que en la mayoría de los casos ya se hace. Se recomienda como etapa propia 🔐, antes de producción.
+
+## 9. `PetLegalAcceptance` y anonimización
+
+- Hoy, al eliminar una cuenta, la constancia conserva `userId` y `companyId`. La fila de usuario anonimizada mantiene el mismo `id`, así que ambos siguen siendo **vinculables**: son datos personales seudonimizados, no anónimos.
+- **Hallazgo adicional:** la auditoría general guarda el correo en `metadata`:
+  - `PASSWORD_RESET_*` en `app/superadmin/actions.ts:805` y `:860`;
+  - invitaciones y activación, en las líneas 196, 340, 544 y 708 del mismo archivo.
+
+  Tras eliminar una cuenta Pet, esos correos permanecen.
+- Propuesta, pendiente de definición legal:
+  1. Fijar un **plazo de conservación** para la constancia (p. ej., el de prescripción de acciones aplicable). Lo decide asesoría legal; no se inventa aquí.
+  2. Agregar `retainUntil` a la constancia: al eliminar la cuenta se fija ese valor, y el mantenimiento borra las filas vencidas. Durante el plazo, el acceso queda limitado a Superadmin.
+  3. En `deletePetAccount`, **redactar** las entradas de auditoría con `entityId = userId` que contengan el correo, reemplazándolo por `[eliminado]`. Es un cambio local de Pet; no modifica la autenticación general.
+  4. Como alternativa general, dejar de guardar el correo en la auditoría (cambio de autenticación general 🔐).
+  5. Reflejar el plazo en la política de privacidad provisional.
+
+## 10. Matriz de validación física
+
+Dispositivos mínimos:
+- Android 10 o superior con Chrome (lectura NFC en segundo plano);
+- iPhone XS o posterior con iOS 17 o superior (lectura NFC en segundo plano);
+- iPhone 7/8/X con el lector NFC del Centro de control;
+- un dispositivo de cada sistema sin NFC, solo para QR.
+
+| # | Caso | Android | iPhone | Resultado esperado |
+|---|---|---|---|---|
+| 1 | Lectura NFC con la pantalla desbloqueada | ☐ | ☐ | Abre `/pet/<código>?s=nfc` en el navegador predeterminado |
+| 2 | Lectura NFC con la pantalla bloqueada o el navegador cerrado | ☐ | ☐ | Notificación o apertura según el sistema; sin login de Vercel |
+| 3 | QR con la cámara nativa | ☐ | ☐ | Abre `?s=qr`; la lectura queda registrada con su origen |
+| 4 | QR abierto desde WhatsApp o Instagram (navegador interno) | ☐ | ☐ | La ficha se muestra correctamente |
+| 5 | Chapita sin activar | ☐ | ☐ | Flujo de activación; los códigos nunca van en la URL |
+| 6 | Registro en el teléfono + enlace del buzón simulado | ☐ | ☐ | Vista previa, contraseña definida y cuenta creada |
+| 7 | «No fui yo» | ☐ | ☐ | Solicitud anulada; la chapita sigue disponible |
+| 8 | Foto con la cámara y desde la galería | ☐ | ☐ | WebP vertical y sin GPS. **En iPhone, verificar que HEIC se entregue como JPEG** (no probado en un dispositivo real) |
+| 9 | Modo extravío + botones de contacto | ☐ | ☐ | Aviso de simulación; **no se abre** WhatsApp ni el marcador |
+| 10 | Suspender o reactivar la ficha | ☐ | ☐ | Estado neutral o ficha recuperada con el mismo código |
+| 11 | Recuperar contraseña desde el teléfono | ☐ | ☐ | Un solo uso; enlace del buzón simulado |
+| 12 | Eliminar la cuenta | ☐ | ☐ | Ficha inactiva, foto 404 y sesión cerrada |
+| 13 | Red lenta (3G) y modo oscuro | ☐ | ☐ | Diseño aprobado sin cortes |
+| 14 | Chapita retirada | ☐ | ☐ | «Chapita sin ficha activa» |
+
+La evidencia de cada caso es una captura y la hora. Se marca aprobado o fallido. No se afirma que el NFC funciona si solo se probó la ruta pública.
+
+## 11. Orden de ejecución y puntos de autorización
+
+| Paso | Acción | 🔐 |
+|---|---|---|
+| A | Implementar en laboratorio §4, §5, §7 y la verificación de variables prohibidas, con pruebas locales | Aprobación de la etapa |
+| B | Commit local de `vercel.json` (§6.1) | Aprobación de la etapa |
+| C | Crear Neon, roles, marcador, migraciones y semilla (§2) | 🔐 |
+| D | Crear el proyecto Vercel, variables y protección (§3, §6) | 🔐 |
+| E | Primer despliegue con la CLI y verificación de identidad (`petAvailable`) | 🔐 |
+| F | Grabar chapitas LAB y ejecutar la matriz (§7, §10) | 🔐 |
+| G | §8 y §9 como etapas propias | 🔐 |
+
+**Costos potenciales:**
+- Neon: Free; si no alcanza, un plan de pago 🔐.
+- Vercel: uso del equipo actual; puede requerir un plan Pro si la cuenta es Hobby.
+- Chapitas NTAG213 físicas.
+
+Sin servicios nuevos contratados.
+
+**Riesgos principales:**
+1. Un push antes del §6.1 crea un Preview automático con variables compartidas.
+2. Las variables prohibidas presentes por error. Se mitiga con la verificación y con `petAvailable`.
+3. Exposición pública de la aplicación completa sobre una base de laboratorio.
+4. El alias de URL cambia si se renombra la rama o el proyecto, lo que invalida las chapitas grabadas.
+5. Retención de datos vinculables (§9).

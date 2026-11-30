@@ -13,6 +13,8 @@ export type EntitlementInput = {
   companyId: string; isActive: boolean; maxIdentities: number; profileRights: number;
   // Derechos Pet vigentes (uno por chapita activada). Opcional: ausente equivale a 0.
   petProfileRights?: number;
+  // false = interruptor PET_ENABLED apagado: ningún derecho ni override Pet tiene efecto. Ausente equivale a habilitado.
+  petEnabled?: boolean;
   licenses: CompanyProductLicense[]; capabilityOverrides: CompanyCapabilityOverride[]; limitOverrides: CompanyLimitOverride[];
 };
 export type Entitlements = {
@@ -36,7 +38,7 @@ export function resolveEntitlements(input: EntitlementInput, now = new Date()): 
   if (input.isActive) {
     if (input.profileRights > 0) grant(BASE, "PERMANENT_PROFILE_RIGHT");
     // Pet no depende de licencias: la activación de la chapita es el derecho (sin dependencia circular).
-    if ((input.petProfileRights ?? 0) > 0) { grant(PET, "PET_PROFILE_RIGHT"); limit("MAX_PETS", input.petProfileRights, "PET_PROFILE_RIGHT"); }
+    if (input.petEnabled !== false && (input.petProfileRights ?? 0) > 0) { grant(PET, "PET_PROFILE_RIGHT"); limit("MAX_PETS", input.petProfileRights, "PET_PROFILE_RIGHT"); }
     for (const license of input.licenses) {
       if (license.companyId !== input.companyId || !licenseActive(license, now)) continue;
       const offer = commercialOffer(license.planCode);
@@ -75,6 +77,7 @@ export function resolveEntitlements(input: EntitlementInput, now = new Date()): 
     for (const o of ordered(input.capabilityOverrides.filter(active))) {
       const key = o.capability as Capability;
       if (!CAPABILITIES.includes(key) || (BASE as readonly string[]).includes(key)) continue;
+      if (input.petEnabled === false && key.startsWith("PET_")) continue;
       // Overrides cannot reopen an explicitly inactive subscription or Local without a license.
       const isLocal = key.startsWith("LOCAL_"), isPet = key.startsWith("PET_");
       const explicitInactive = input.licenses.some(l => l.product === "EMPRESAS" && !licenseActive(l, now));

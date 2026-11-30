@@ -4,10 +4,12 @@ import { getCurrentUserContext } from "../../../lib/permissions";
 import { loadPanel } from "../../../lib/pet/panel-view";
 import PetPanel from "../../demo/pet/panel/PetPanel";
 import * as actions from "./actions";
+import { requirePetPage } from "../../../lib/pet/flags";
 
 export const metadata = { title: "Mis mascotas | SmartNFC Pet", robots: { index: false } };
 
 export default async function MascotasPage() {
+  await requirePetPage();
   const user = await getCurrentUserContext().catch(() => redirect("/login"));
   const company = await prisma.company.findUnique({ where: { id: user.companyId }, select: { accountKind: true } });
   // Solo cuentas personales (D1). La primera chapita no exige capability previa (D3): el panel permite activarla.

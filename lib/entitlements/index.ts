@@ -3,6 +3,7 @@ import { prisma } from "../prisma";
 import { getCurrentUserContext } from "../permissions";
 import { resolveEntitlements, profileRightEffective } from "./resolve";
 import type { Capability, Limit } from "./catalog";
+import { petAvailable } from "../pet/flags";
 export type EntitlementDb = Prisma.TransactionClient;
 // Internal server data layer. Never export this module from a use-server action.
 export async function getCompanyEntitlements(companyId: string, db: EntitlementDb = prisma) {
@@ -10,12 +11,14 @@ export async function getCompanyEntitlements(companyId: string, db: EntitlementD
   const company = await db.company.findUnique({ where: { id: companyId }, include: {
     productLicenses: true, capabilityOverrides: true, limitOverrides: true,
     profileRights: { select: { expiresAt: true, revokedAt: true } },
-    _count: { select: { petProfileRights: { where: { revokedAt: null } } } },
   } });
+  // Con Pet deshabilitado no se consulta ninguna tabla Pet (compatible con bases sin la migración Pet).
+  const petEnabled = await petAvailable();
+  const petProfileRights = company && petEnabled ? await db.petProfileRight.count({ where: { companyId, revokedAt: null } }) : 0;
   if (!company) throw new Error("Empresa no disponible.");
   const effectiveProfileRights = company.profileRights.filter(r => profileRightEffective(r, now)).length;
   return resolveEntitlements({ companyId, isActive: company.isActive, maxIdentities: company.maxIdentities,
-    profileRights: effectiveProfileRights, petProfileRights: company._count.petProfileRights, licenses: company.productLicenses,
+    profileRights: effectiveProfileRights, petProfileRights, petEnabled, licenses: company.productLicenses,
     capabilityOverrides: company.capabilityOverrides, limitOverrides: company.limitOverrides });
 }
 export async function hasCapability(companyId: string, capability: Capability, db: EntitlementDb = prisma) {

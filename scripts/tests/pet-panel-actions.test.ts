@@ -12,6 +12,7 @@ const allowed = checkDisposableDatabaseUrl(raw, { requireNameIncludes: "pet_disp
 test("Panel del tutor: acciones de servidor persistentes y aisladas por cuenta", { skip: !allowed }, async t => {
   selectDisposableDatabase(raw, { requireNameIncludes: "pet_disposable" });
   process.env.PET_ACTIVATION_PEPPER = "pepper-solo-para-pruebas-locales-0123456789";
+  process.env.PET_ENABLED = "1";
   let session: { user: { id: string; companyId: string } } | null = null;
   require("next-auth"); require.cache[require.resolve("next-auth")]!.exports = { getServerSession: async () => session };
   const { prisma: db } = require("../../lib/prisma") as { prisma: PrismaClient };

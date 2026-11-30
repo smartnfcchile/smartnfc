@@ -4,11 +4,13 @@ import { getCurrentUserContext } from "../../lib/permissions";
 import { getPanelData } from "../../lib/pet/repo";
 import { petSignupEnabled } from "../../lib/pet/activation";
 import ActivationWizard, { type ActivationContext } from "./ActivationWizard";
+import { requirePetPage } from "../../lib/pet/flags";
 
 // Ruta de activación independiente de la ficha pública. No indexable; sin datos privados en la URL.
 export const metadata: Metadata = { title: "Activar chapita | SmartNFC Pet", robots: { index: false, follow: false }, referrer: "no-referrer" };
 
 export default async function ActivarChapitaPage() {
+  await requirePetPage();
   return <ActivationWizard context={await activationContext()} signupEnabled={petSignupEnabled()} />;
 }
 

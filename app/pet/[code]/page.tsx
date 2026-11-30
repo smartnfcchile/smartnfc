@@ -3,12 +3,14 @@ import Image from "next/image";
 import { headers } from "next/headers";
 import { clientIp, resolvePublicPet } from "../../../lib/pet/public";
 import PublicPetClient from "./PublicPetClient";
+import { requirePetPage } from "../../../lib/pet/flags";
 
 // Pública y sin sesión. Siempre dinámica (lee cabeceras) y nunca indexable; las cabeceras
 // no-store, no-referrer y X-Robots-Tag se fijan en next.config.ts para /pet/*.
 export const metadata: Metadata = { title: "SmartNFC Pet", robots: { index: false, follow: false }, referrer: "no-referrer" };
 
 export default async function PublicPetPage({ params, searchParams }: { params: Promise<{ code: string }>; searchParams: Promise<{ s?: string }> }) {
+  await requirePetPage();
   const [{ code }, { s }] = await Promise.all([params, searchParams]);
   const result = await resolvePublicPet(code, clientIp(await headers()));
   if (result.state !== "active") return <InactiveTag />;

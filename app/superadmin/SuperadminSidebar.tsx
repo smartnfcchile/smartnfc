@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import SmartNFCLogo from "../../components/brand/SmartNFCLogo";
 
-export default function SuperadminSidebar() {
+export default function SuperadminSidebar({ petEnabled = false }: { petEnabled?: boolean }) {
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
 
@@ -51,11 +51,12 @@ export default function SuperadminSidebar() {
       href: "/superadmin/produccion",
       icon: "🖨️",
     },
-    {
+    // Solo visual: las páginas y acciones Pet validan PET_ENABLED en servidor.
+    ...(petEnabled ? [{
       title: "SmartNFC Pet",
       href: "/superadmin/mascotas",
       icon: "🐾",
-    },
+    }] : []),
   ];
 
   return (

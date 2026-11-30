@@ -8,6 +8,7 @@ import * as repo from "../../lib/pet/repo";
 import { ACTIVATION_CODE_LENGTH, isPublicCodeShape, normalizeCode } from "../../lib/pet/codes";
 import { clientIp } from "../../lib/pet/public";
 import { petSignupEnabled } from "../../lib/pet/activation";
+import { PET_UNAVAILABLE, petAvailable } from "../../lib/pet/flags";
 
 // Activación autónoma de chapitas. Los códigos llegan solo en el cuerpo de la acción (nunca en la URL),
 // no se registran en logs y nunca se devuelven. Los errores de código son genéricos.
@@ -35,6 +36,7 @@ function fail(e: unknown): ActivationResult {
 }
 
 export async function checkCodes(codes: ActivationCodes): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!(await petAvailable())) return { ok: false, error: PET_UNAVAILABLE };
   if (await limited("PET_ACTIVATION")) return { ok: false, error: LIMITED };
   const c = cleanCodes(codes);
   try {
@@ -44,6 +46,7 @@ export async function checkCodes(codes: ActivationCodes): Promise<{ ok: true } |
 
 // Tutor con sesión: nueva mascota o una existente sin chapita vigente (derechos ya adquiridos).
 export async function activateForCurrentUser(codes: ActivationCodes, target: { petId: string } | { newPet: NewPetInput }): Promise<ActivationResult> {
+  if (!(await petAvailable())) return { ok: false, error: PET_UNAVAILABLE };
   if (await limited("PET_ACTIVATION")) return { ok: false, error: LIMITED };
   const c = cleanCodes(codes);
   if (!c) return { ok: false, error: GENERIC };
@@ -60,6 +63,7 @@ export async function activateForCurrentUser(codes: ActivationCodes, target: { p
 
 // Registro de laboratorio: cuenta PERSONAL nueva + activación atómica. Nunca toca cuentas existentes.
 export async function signupAndActivate(codes: ActivationCodes, account: { name: string; email: string; password: string }, pet: NewPetInput): Promise<ActivationResult> {
+  if (!(await petAvailable())) return { ok: false, error: PET_UNAVAILABLE };
   if (!petSignupEnabled()) return { ok: false, error: "El registro de cuentas nuevas no está disponible." };
   if (await limited("PET_SIGNUP") || await limited("PET_ACTIVATION")) return { ok: false, error: LIMITED };
   const c = cleanCodes(codes);

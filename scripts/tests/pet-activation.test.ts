@@ -12,6 +12,7 @@ const allowed = checkDisposableDatabaseUrl(raw, { requireNameIncludes: "pet_disp
 test("Activación autónoma: registro, vinculación, un solo uso, concurrencia y anti-abuso", { skip: !allowed }, async t => {
   selectDisposableDatabase(raw, { requireNameIncludes: "pet_disposable" });
   process.env.PET_ACTIVATION_PEPPER = "pepper-solo-para-pruebas-locales-0123456789";
+  process.env.PET_ENABLED = "1";
   process.env.IP_HASH_SECRET = "secreto-ip-solo-para-pruebas-locales-0123456789";
   let session: { user: { id: string; companyId: string } } | null = null;
   let fixedIp: string | null = null;
@@ -129,10 +130,10 @@ test("Activación autónoma: registro, vinculación, un solo uso, concurrencia y
     assert.equal(await db.petProfileRight.count({ where: { tagId: row.id } }), 1);
   });
 
-  await t.test("bloqueo de la chapita tras 10 códigos privados erróneos", async () => {
+  await t.test("enfriamiento temporal de la chapita tras 10 códigos privados erróneos", async () => {
     const c = tag();
     for (let i = 0; i < 10; i++) await act.checkCodes({ ...c, activationCode: "B".repeat(15) + String(i % 8 + 2) });
-    assert.equal((await act.checkCodes(c)).ok, false, "incluso el código correcto queda bloqueado");
+    assert.equal((await act.checkCodes(c)).ok, false, "durante el enfriamiento incluso el código correcto se rechaza");
   });
 
   await t.test("límites por IP: activación (10/10 min) y registro (3/hora)", async () => {

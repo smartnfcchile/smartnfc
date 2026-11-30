@@ -12,6 +12,7 @@ const allowed = checkDisposableDatabaseUrl(raw, { requireNameIncludes: "pet_disp
 test("Ficha pública: exposición mínima, estados neutrales, lecturas y anti-abuso", { skip: !allowed }, async t => {
   selectDisposableDatabase(raw, { requireNameIncludes: "pet_disposable" });
   process.env.PET_ACTIVATION_PEPPER = "pepper-solo-para-pruebas-locales-0123456789";
+  process.env.PET_ENABLED = "1";
   process.env.IP_HASH_SECRET = "secreto-ip-solo-para-pruebas-locales-0123456789";
   const { prisma: db } = require("../../lib/prisma") as { prisma: PrismaClient };
   const repo = require("../../lib/pet/repo") as typeof import("../../lib/pet/repo");

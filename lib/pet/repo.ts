@@ -3,6 +3,7 @@ import { prisma } from "../prisma";
 import { getCompanyEntitlements } from "../entitlements";
 import { LAB_PET_PHOTOS } from "./panel-types";
 import { ACTIVATION_CODE_LENGTH, PUBLIC_CODE_LENGTH, hashActivationCode, normalizeCode, randomCode } from "./codes";
+import { isProductionDeployment } from "./flags";
 
 // Capa de datos interna de SmartNFC Pet. El actor debe provenir de getCurrentUserContext()
 // (sesión revalidada); nunca de datos enviados por el cliente. No exportar desde "use server".
@@ -12,7 +13,13 @@ type Tx = Prisma.TransactionClient;
 
 export class PetError extends Error {}
 export const SCAN_RETENTION_DAYS = 90;
+// Intentos fallidos por chapita antes de un enfriamiento temporal (C3). Nunca hay bloqueo permanente:
+// el enfriamiento crece 15 → 30 → 60 minutos y se detiene ahí; vence solo, sin intervención de Superadmin.
+// Los intentos durante el enfriamiento no cuentan ni lo prolongan. Los límites por solicitante siguen aparte.
 export const MAX_FAILED_CLAIMS = 10;
+export const CLAIM_COOLDOWN_MINUTES = [15, 30, 60] as const;
+export const claimCooldownMs = (lockCount: number) => CLAIM_COOLDOWN_MINUTES[Math.min(Math.max(0, lockCount), CLAIM_COOLDOWN_MINUTES.length - 1)] * 60_000;
+export const isClaimCoolingDown = (t: { claimLockedUntil: Date | null }, now = new Date()) => !!t.claimLockedUntil && t.claimLockedUntil > now;
 
 const text = (value: unknown, max: number, field: string, required = false) => {
   const v = typeof value === "string" ? value.trim() : "";
@@ -139,16 +146,32 @@ export const setContactVisibility = (actor: PetActor, contactId: string, flags: 
 export const revokeContactConsent = (actor: PetActor, contactId: string, db: Db = prisma) =>
   updateOwnedContact(actor, contactId, { consentRevokedAt: new Date(), showPublic: false, allowWhatsapp: false, allowCall: false }, db);
 
+type ClaimableRow = { id: string; claimLockedUntil: Date | null; kind: "LAB" | "COMMERCIAL" | null };
+// Reclamable = ambos códigos vigentes, sin asignar, fuera de enfriamiento y, en producción, solo de un lote COMMERCIAL
+// (las chapitas LAB o sin lote nunca se activan en producción). Comparación de tiempo en la app (sin zonas horarias SQL).
+const claimable = (r: ClaimableRow | undefined): r is ClaimableRow =>
+  !!r && !isClaimCoolingDown(r) && (!isProductionDeployment() || r.kind === "COMMERCIAL");
 // Bloquea una chapita reclamable: exige a la vez código público y código privado vigente.
 async function lockClaimableTag(tx: Tx, publicCode: string, activationHash: string) {
-  const rows = await tx.$queryRaw<{ id: string }[]>`
-    SELECT id FROM "PetTag" WHERE "publicCode" = ${publicCode} AND "activationCodeHash" = ${activationHash}
-      AND status = 'UNASSIGNED' AND "failedClaims" < ${MAX_FAILED_CLAIMS} FOR UPDATE`;
-  if (rows.length !== 1) throw new PetError("Código de chapita inválido.");
-  return rows[0].id;
+  const [row] = await tx.$queryRaw<ClaimableRow[]>`
+    SELECT t.id, t."claimLockedUntil", b.kind::text AS kind FROM "PetTag" t LEFT JOIN "PetTagBatch" b ON b.id = t."batchId"
+    WHERE t."publicCode" = ${publicCode} AND t."activationCodeHash" = ${activationHash} AND t.status = 'UNASSIGNED' FOR UPDATE OF t`;
+  if (!claimable(row)) throw new PetError("Código de chapita inválido.");
+  return row.id;
 }
+// Registra un intento fallido sobre una chapita sin asignar. Fuera de enfriamiento suma el fallo y, al llegar al
+// máximo, inicia un enfriamiento acotado y reinicia el conteo. Durante el enfriamiento no hace nada.
 async function countFailedClaim(db: Db, publicCode: string) {
-  await db.petTag.updateMany({ where: { publicCode, status: "UNASSIGNED" }, data: { failedClaims: { increment: 1 } } });
+  const now = new Date();
+  await db.$transaction(async tx => {
+    const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "PetTag" WHERE "publicCode" = ${publicCode} AND status = 'UNASSIGNED' FOR UPDATE`;
+    if (!locked) return;
+    const t = await tx.petTag.findUniqueOrThrow({ where: { id: locked.id }, select: { failedClaims: true, claimLockCount: true, claimLockedUntil: true } });
+    if (isClaimCoolingDown(t, now)) return;
+    const fails = t.failedClaims + 1;
+    await tx.petTag.update({ where: { id: locked.id }, data: fails < MAX_FAILED_CLAIMS ? { failedClaims: fails }
+      : { failedClaims: 0, claimLockCount: t.claimLockCount + 1, claimLockedUntil: new Date(+now + claimCooldownMs(t.claimLockCount)) } });
+  });
 }
 
 export type ClaimInput = { publicCode: string; activationCode: string } & ({ petId: string; newPet?: never } | { newPet: PetInput; petId?: never });
@@ -193,10 +216,10 @@ export async function claimTag(actor: PetActor, input: ClaimInput, db: Db = pris
 // no distingue chapita inexistente, usada, asignada o bloqueada. Los fallos cuentan para el bloqueo.
 export async function checkClaimableCodes(input: { publicCode: string; activationCode: string }, db: Db = prisma) {
   const publicCode = normalizeCode(input.publicCode);
-  const rows = await db.$queryRaw<{ id: string }[]>`
-    SELECT id FROM "PetTag" WHERE "publicCode" = ${publicCode} AND "activationCodeHash" = ${hashActivationCode(input.activationCode)}
-      AND status = 'UNASSIGNED' AND "failedClaims" < ${MAX_FAILED_CLAIMS}`;
-  if (rows.length === 1) return true;
+  const [row] = await db.$queryRaw<ClaimableRow[]>`
+    SELECT t.id, t."claimLockedUntil", b.kind::text AS kind FROM "PetTag" t LEFT JOIN "PetTagBatch" b ON b.id = t."batchId"
+    WHERE t."publicCode" = ${publicCode} AND t."activationCodeHash" = ${hashActivationCode(input.activationCode)} AND t.status = 'UNASSIGNED'`;
+  if (claimable(row)) return true;
   await countFailedClaim(db, publicCode);
   return false;
 }
@@ -374,19 +397,22 @@ export async function deletePetAccountData(companyId: string, db: Db = prisma) {
 }
 
 // Generación de lotes (uso interno/Superadmin). Devuelve los códigos privados en claro UNA sola vez para imprimirlos.
-export async function createTagBatch(input: { label: string; quantity: number; createdByUserId?: string }, db: Db = prisma) {
+export async function createTagBatch(input: { label: string; quantity: number; createdByUserId?: string; kind?: "LAB" | "COMMERCIAL" }, db: Db = prisma) {
   return (await createTagBatchWithId(input, db)).codes;
 }
 // Igual que createTagBatch, devolviendo también el lote. Ante una colisión de código (P2002, improbable con
 // ~131 bits) el lote completo se revierte y se regenera: nunca quedan códigos duplicados ni lotes parciales.
-export async function createTagBatchWithId(input: { label: string; quantity: number; createdByUserId?: string }, db: Db = prisma) {
+export async function createTagBatchWithId(input: { label: string; quantity: number; createdByUserId?: string; kind?: "LAB" | "COMMERCIAL" }, db: Db = prisma) {
   if (!Number.isSafeInteger(input.quantity) || input.quantity < 1 || input.quantity > 5000) throw new PetError("Cantidad de lote inválida.");
   const label = text(input.label, 80, "La identificación del lote", true)!;
+  // Lotes comerciales solo en producción; cualquier otro entorno genera exclusivamente lotes LAB.
+  const kind = input.kind ?? "LAB";
+  if (kind === "COMMERCIAL" && !isProductionDeployment()) throw new PetError("Los lotes comerciales solo pueden generarse en producción.");
   for (let attempt = 1; ; attempt++) {
     const codes = Array.from({ length: input.quantity }, () => ({ publicCode: randomCode(PUBLIC_CODE_LENGTH), activationCode: randomCode(ACTIVATION_CODE_LENGTH) }));
     try {
       const batchId = await db.$transaction(async tx => {
-        const batch = await tx.petTagBatch.create({ data: { label, quantity: input.quantity, createdByUserId: input.createdByUserId } });
+        const batch = await tx.petTagBatch.create({ data: { label, kind, quantity: input.quantity, createdByUserId: input.createdByUserId } });
         await tx.petTag.createMany({ data: codes.map(c => ({ publicCode: c.publicCode, activationCodeHash: hashActivationCode(c.activationCode), batchId: batch.id })) });
         return batch.id;
       });

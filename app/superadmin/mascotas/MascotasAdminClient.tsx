@@ -30,13 +30,13 @@ function saveFile(filename: string, content: string, type: string) {
   if (!content.startsWith("data:")) setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export default function MascotasAdminClient({ initial, origin }: { initial: { stats: Stats; batches: Batch[]; tags: Tags; audit: Audit }; origin: string }) {
+export default function MascotasAdminClient({ initial, origin, commercialAllowed }: { initial: { stats: Stats; batches: Batch[]; tags: Tags; audit: Audit }; origin: string; commercialAllowed: boolean }) {
   const [stats, setStats] = useState(initial.stats);
   const [batches, setBatches] = useState(initial.batches);
   const [audit, setAudit] = useState(initial.audit);
   const [tags, setTags] = useState(initial.tags);
   const [filters, setFilters] = useState({ q: "", status: "" as Status | "", batchId: "", locked: false });
-  const [newBatch, setNewBatch] = useState({ label: "", quantity: 10 });
+  const [newBatch, setNewBatch] = useState({ label: "", quantity: 10, kind: "LAB" as "LAB" | "COMMERCIAL" });
   const [created, setCreated] = useState<{ ref: string; quantity: number } | null>(null);
   const [action, setAction] = useState<null | { kind: "retire" | "unlock"; tagId: string; code: string }>(null);
   const [reason, setReason] = useState("");
@@ -75,7 +75,7 @@ export default function MascotasAdminClient({ initial, origin }: { initial: { st
       <h2 className="text-sm font-black uppercase tracking-wider text-slate-500">Chapitas por estado</h2>
       <div className="mt-3 flex flex-wrap gap-2">
         {(Object.keys(statusLabel) as Status[]).map(s => <span key={s} className={`rounded-full px-3 py-1.5 text-xs font-bold ${statusLabel[s].cls}`}>{statusLabel[s].text}: {stats.tags[s]}</span>)}
-        <span className="rounded-full bg-red-500/10 px-3 py-1.5 text-xs font-bold text-red-600"><Lock size={12} className="mr-1 inline" aria-hidden />Bloqueadas: {stats.lockedTags}</span>
+        <span className="rounded-full bg-red-500/10 px-3 py-1.5 text-xs font-bold text-red-600"><Lock size={12} className="mr-1 inline" aria-hidden />En enfriamiento: {stats.lockedTags}</span>
       </div>
     </section>
 
@@ -84,13 +84,18 @@ export default function MascotasAdminClient({ initial, origin }: { initial: { st
         <h2 className="flex items-center gap-2 text-lg font-black text-slate-950 dark:text-white"><Plus size={18} aria-hidden /> Nuevo lote</h2>
         <form className="mt-4 grid gap-3" onSubmit={e => { e.preventDefault(); void run(createBatch(newBatch), r => {
           saveFile(r.filename, r.privateCsv, "text/csv;charset=utf-8");
-          setCreated({ ref: r.ref, quantity: newBatch.quantity }); setNewBatch({ label: "", quantity: 10 });
+          setCreated({ ref: r.ref, quantity: newBatch.quantity }); setNewBatch({ label: "", quantity: 10, kind: "LAB" });
           setMsg({ text: `Lote ${r.ref} generado. Se descargó el archivo de códigos privados.` }); void reload();
         }); }}>
           <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Identificación comercial
             <input className={`mt-1 ${field}`} value={newBatch.label} onChange={e => setNewBatch({ ...newBatch, label: e.target.value })} placeholder="Ej.: Piloto acero 25 mm · Proveedor X" maxLength={80} required /></label>
           <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Cantidad (1 a 1000)
             <input className={`mt-1 ${field}`} type="number" min={1} max={1000} value={newBatch.quantity} onChange={e => setNewBatch({ ...newBatch, quantity: Number(e.target.value) })} required /></label>
+          {commercialAllowed
+            ? <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Tipo de lote
+              <select className={`mt-1 ${field}`} value={newBatch.kind} onChange={e => setNewBatch({ ...newBatch, kind: e.target.value as "LAB" | "COMMERCIAL" })}>
+                <option value="LAB">Laboratorio (PET-LAB, no comercializable)</option><option value="COMMERCIAL">Comercial (PET-COM)</option></select></label>
+            : <p className="text-xs font-bold text-slate-600 dark:text-slate-300">Tipo de lote: <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-red-600">Laboratorio · PET-LAB</span> <span className="font-normal text-slate-500">(los lotes comerciales solo se generan en producción)</span></p>}
           <p className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300"><AlertTriangle size={14} className="mr-1 inline" aria-hidden />
             Los códigos privados se descargan <b>una sola vez</b> al generar el lote y no pueden recuperarse después. Los QR apuntan a {origin}/pet/… y nunca contienen el código privado.</p>
           <button type="submit" disabled={busy} className={`${btn} bg-blue-600 text-white`}>Generar lote</button>
@@ -130,7 +135,7 @@ export default function MascotasAdminClient({ initial, origin }: { initial: { st
           <option value="">Todos los estados</option>{(Object.keys(statusLabel) as Status[]).map(s => <option key={s} value={s}>{statusLabel[s].text}</option>)}</select></label>
         <label><span className="sr-only">Lote</span><select className={field} value={filters.batchId} onChange={e => setFilters({ ...filters, batchId: e.target.value })}>
           <option value="">Todos los lotes</option>{batches.map(b => <option key={b.id} value={b.id}>{b.ref}</option>)}</select></label>
-        <label className="flex min-h-10 items-center gap-2 text-sm font-semibold"><input type="checkbox" className="size-4 accent-blue-600" checked={filters.locked} onChange={e => setFilters({ ...filters, locked: e.target.checked })} /> Bloqueadas</label>
+        <label className="flex min-h-10 items-center gap-2 text-sm font-semibold"><input type="checkbox" className="size-4 accent-blue-600" checked={filters.locked} onChange={e => setFilters({ ...filters, locked: e.target.checked })} /> En enfriamiento</label>
         <button type="submit" disabled={busy} className={`${btn} bg-slate-900 text-white dark:bg-white dark:text-slate-900`}>Filtrar</button>
       </form>
 
@@ -140,7 +145,7 @@ export default function MascotasAdminClient({ initial, origin }: { initial: { st
           <div className="min-w-0">
             <p className="flex flex-wrap items-center gap-2"><span className="break-all font-mono text-sm font-bold">{t.publicCode}</span>
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${statusLabel[t.status].cls}`}>{statusLabel[t.status].text}</span>
-              {t.locked && <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-[10px] font-black uppercase text-red-600">Bloqueada ({t.failedClaims} intentos)</span>}</p>
+              {t.locked && <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-[10px] font-black uppercase text-red-600">En enfriamiento hasta {new Date(t.lockedUntil!).toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" })}</span>}</p>
             <p className="mt-0.5 text-xs text-slate-500">{t.batch ? `${t.batch.ref} · ${t.batch.label}` : "Sin lote"} · {t.activatedAt ? `Activada el ${date(t.activatedAt)}${t.petName ? ` · ${t.petName}` : ""}` : "Sin activar"}{!t.locked && t.status === "UNASSIGNED" && t.failedClaims ? ` · ${t.failedClaims} intentos fallidos` : ""}</p>
           </div>
           <div className="flex flex-wrap gap-1">
@@ -179,7 +184,7 @@ export default function MascotasAdminClient({ initial, origin }: { initial: { st
           <button type="button" onClick={() => setAction(null)} aria-label="Cerrar" className={`${btn} min-h-9 px-2`}><X size={16} aria-hidden /></button>
         </div>
         <p className="mt-1 break-all font-mono text-sm">{action.code}</p>
-        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{action.kind === "retire" ? "El retiro es definitivo: la chapita no podrá activarse nunca." : "Se reinicia el contador de intentos fallidos para permitir una nueva activación."}</p>
+        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{action.kind === "retire" ? "El retiro es definitivo: la chapita no podrá activarse nunca." : "El enfriamiento vence solo; desbloquear lo termina ahora y reinicia la escalada de intentos fallidos."}</p>
         <label className="mt-3 block text-xs font-bold text-slate-600 dark:text-slate-300">Motivo (queda en la auditoría)
           <input className={`mt-1 ${field}`} value={reason} onChange={e => setReason(e.target.value)} minLength={5} maxLength={200} required /></label>
         <div className="mt-4 grid grid-cols-2 gap-2">

@@ -1273,9 +1273,16 @@ model PetContact {
   @@index([petId, companyId])
 }
 
+// LAB: lotes de laboratorio y pruebas (nunca activables en producción). COMMERCIAL: solo generables en producción.
+enum PetTagBatchKind {
+  LAB
+  COMMERCIAL
+}
+
 model PetTagBatch {
   id              String   @id @default(cuid())
   label           String
+  kind            PetTagBatchKind @default(LAB)
   quantity        Int
   createdByUserId String?
   createdAt       DateTime @default(now())
@@ -1287,7 +1294,10 @@ model PetTag {
   publicCode           String       @unique
   activationCodeHash   String?      @unique
   activationCodeUsedAt DateTime?
+  // Fallos desde el último enfriamiento. Al llegar al máximo se aplica un enfriamiento temporal y acotado.
   failedClaims         Int          @default(0)
+  claimLockedUntil     DateTime?
+  claimLockCount       Int          @default(0)
   batchId              String?
   batch                PetTagBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
   status               PetTagStatus @default(UNASSIGNED)

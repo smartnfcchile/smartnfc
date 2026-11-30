@@ -5,6 +5,7 @@ import * as repo from "../../../lib/pet/repo";
 import { loadPanel } from "../../../lib/pet/panel-view";
 import type { PanelResult, PetDraft, TagCodes } from "../../demo/pet/panel/PetPanel";
 import type { Visibility } from "../../../lib/pet/panel-types";
+import { PET_UNAVAILABLE, petAvailable } from "../../../lib/pet/flags";
 
 // El actor sale siempre de la sesión revalidada contra la base; los IDs del cliente solo
 // seleccionan recursos y el repositorio comprueba tenant y propietario en cada operación.
@@ -14,6 +15,7 @@ async function actor(): Promise<repo.PetActor> {
 }
 
 async function run(op: (a: repo.PetActor) => Promise<unknown>): Promise<PanelResult> {
+  if (!(await petAvailable())) return { ok: false, error: PET_UNAVAILABLE };
   try {
     const a = await actor();
     await op(a);

@@ -12,6 +12,7 @@ const allowed = checkDisposableDatabaseUrl(raw, { requireNameIncludes: "pet_disp
 test("Superadmin Pet: permisos, inventario, exportaciones y auditoría", { skip: !allowed }, async t => {
   selectDisposableDatabase(raw, { requireNameIncludes: "pet_disposable" });
   process.env.PET_ACTIVATION_PEPPER = "pepper-solo-para-pruebas-locales-0123456789";
+  process.env.PET_ENABLED = "1";
   let session: { user: { id: string; companyId: string } } | null = null;
   require("next-auth"); require.cache[require.resolve("next-auth")]!.exports = { getServerSession: async () => session };
   const { prisma: db } = require("../../lib/prisma") as { prisma: PrismaClient };
@@ -143,7 +144,7 @@ test("Superadmin Pet: permisos, inventario, exportaciones y auditoría", { skip:
     assert.match(log.metadata!, /Defecto de grabado/);
   });
 
-  await t.test("bloqueo por intentos fallidos: visible, desbloqueo auditado y activación posterior", async () => {
+  await t.test("enfriamiento por intentos fallidos: visible, desbloqueo anticipado auditado y activación posterior", async () => {
     as(SA);
     const [, , pub, priv] = rows[2];
     for (let i = 0; i < repo.MAX_FAILED_CLAIMS; i++) await repo.checkClaimableCodes({ publicCode: pub, activationCode: "C".repeat(16) });
@@ -155,7 +156,7 @@ test("Superadmin Pet: permisos, inventario, exportaciones y auditoría", { skip:
     ok(await act.unlockLockedTag(tagId, "Tutor verificado por soporte con boleta"));
     assert.equal((await act.unlockLockedTag(tagId, "segundo desbloqueo")).ok, false, "ya no está bloqueada");
     const log = await db.adminAuditLog.findFirstOrThrow({ where: { entityId: tagId, action: "PET_TAG_UNLOCK" } });
-    assert.ok(JSON.parse(log.metadata!).previousFailedClaims >= repo.MAX_FAILED_CLAIMS);
+    assert.equal(JSON.parse(log.metadata!).previousLockCount, 1);
     assert.equal(await repo.checkClaimableCodes({ publicCode: pub, activationCode: priv }), true);
   });
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { dmcTimezones } from "../../../../../lib/soluciones/campaign-content";
 import type { CampaignBlock, CampaignContent, CampaignDesign } from "../../../../../lib/soluciones/campaign-content";
 import { blockNames, campaignForSite, newCampaignBlock, removeBlockOverrides, updateSiteVariant } from "../../../../../lib/soluciones/campaign-editor";
 import type { LocationMode } from "../../../../../lib/soluciones/smartnfc-geo";
@@ -35,6 +36,30 @@ function BlockFields({ scope, block, change }: { scope: { companyId: string; pro
       return <>
         <CampaignImageInput scope={scope} kind="image" value={block.src} label="URL HTTPS de la imagen" onChange={src => change({ ...block, src })} />
         <label className={labelClass}>Texto alternativo<input className={inputClass} maxLength={240} value={block.alt} onChange={e => change({ ...block, alt: e.target.value })} /></label>
+      </>;
+    case "uv-dmc":
+      return <>
+        <label className={labelClass}>Selección de estación<select className={inputClass} value={block.mode} onChange={e => {
+          const mode = e.target.value as typeof block.mode;
+          const next = { ...block, mode };
+          if (mode !== "fixed") delete next.stationCode;
+          change(next);
+        }}><option value="fixed">Fija</option><option value="suggested">Sugerida por ubicación</option><option value="manual">Manual</option></select></label>
+        {block.mode === "fixed" && <label className={labelClass}>Código nacional de estación DMC<input className={inputClass} inputMode="numeric" maxLength={12} value={block.stationCode ?? ""} onChange={e => change({ ...block, stationCode: e.target.value })} /></label>}
+        <label className={labelClass}>Zona horaria<select className={inputClass} value={block.timezone} onChange={e => change({ ...block, timezone: e.target.value as typeof block.timezone })}>
+          {dmcTimezones.map(zone => <option key={zone}>{zone}</option>)}
+        </select></label>
+        <label className={labelClass}>Fecha del índice estimado<input type="date" className={inputClass} value={block.dailyDate ?? ""} onChange={e => {
+          const next: typeof block = { ...block, dailyDate: e.target.value };
+          if (!e.target.value) { delete next.dailyDate; delete next.dailyIndex; }
+          change(next);
+        }} /></label>
+        <label className={labelClass}>Índice UV estimado publicado por la DMC<input type="number" min="0" step="any" className={inputClass} value={block.dailyIndex ?? ""} onChange={e => {
+          const next = { ...block };
+          if (e.target.value === "") delete next.dailyIndex;
+          else next.dailyIndex = e.target.valueAsNumber;
+          change(next);
+        }} /></label>
       </>;
     case "uv-forecast":
       return <>

@@ -1,3 +1,4 @@
+import { readDmcUv } from "../../../lib/soluciones/dmc-uv-store";
 import { cermaqEnabled, isCermaqCampaign, isCermaqPreview } from "../../../lib/soluciones/uv-cermaq-config";
 import { getCermaqSession } from "../../../lib/soluciones/uv-cermaq-session";
 import { openCermaqSession } from "./cermaq-session";
@@ -28,13 +29,14 @@ export default async function PublicSolutionPage({ params, searchParams }: {
     const session = commercial ? await getCermaqSession() : null;
     const denied = commercial && !session && (await searchParams).access === "denied";
     const uvEnabled = isCermaqPreview() ? commercial && !!session : isUvPreview() ? historical || livePilot : process.env.SMARTNFC_MET_UV_ENABLED === "1";
+    const dmcStations = record.blocks.some(block => block.type === "uv-dmc" && !block.hidden) ? await readDmcUv() : [];
     return <main className="min-h-screen bg-slate-50 p-4 sm:p-8">
     <div className="mx-auto max-w-xl">{(historical || livePilot || commercial) && <p className="mb-3 rounded bg-amber-100 p-3 font-semibold text-amber-950">{livePilot || commercial ? livePilotLabel : historicalLabel}</p>}{commercial && !session && <form action={openCermaqSession.bind(null, token)} className="mb-3 rounded p-3">
       <label htmlFor="cermaq-code">Código de acceso al pronóstico Cermaq</label>
       <input id="cermaq-code" name="code" type="password" maxLength={128} required className="mx-2 rounded border px-2 py-1" />
       <button type="submit">Activar pronóstico</button>
       {denied && <p role="status">Acceso no disponible. Verifica el código o inténtalo más tarde.</p>}
-    </form>}<CampaignLandingContent design={record.design} blocks={record.blocks} uvToken={uvEnabled ? token : undefined} /></div>
+    </form>}<CampaignLandingContent design={record.design} blocks={record.blocks} dmcStations={dmcStations} uvToken={uvEnabled ? token : undefined} /></div>
   </main>;
   }
   return <main className="min-h-screen bg-slate-50 dark:bg-slate-950 p-4 sm:p-8">

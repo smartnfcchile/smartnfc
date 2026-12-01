@@ -1,0 +1,82 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { CampaignBlock } from "../../lib/soluciones/campaign-content";
+import { dmcBand, dmcBands, dmcForecastPortal, dmcPortal, dmcQuality, selectDmcStation, type DmcStation } from "../../lib/soluciones/dmc-uv";
+import { locateOnce } from "../../lib/soluciones/smartnfc-geo";
+import styles from "./CampaignUvPremium.module.css";
+
+type Block = Extract<CampaignBlock, { type: "uv-dmc" }>;
+const format = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 1 });
+
+export default function CampaignUvDmc({ block, stations }: { block: Block; stations: DmcStation[] }) {
+  const [selected, setSelected] = useState("");
+  const [suggestion, setSuggestion] = useState<{ code: string; km: number } | null>(null);
+  const [message, setMessage] = useState("");
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    const refresh = () => setNow(Date.now());
+    refresh();
+    const timer = setInterval(refresh, 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const station = stations.find(item => item.code === (
+    block.mode === "fixed" ? block.stationCode : block.mode === "suggested" ? suggestion?.code : selected
+  ));
+  const reading = station?.reading;
+  const status = now === null ? "missing" : dmcQuality(reading ?? null, now);
+  const band = status === "recent" && reading ? dmcBand(reading.value) : -1;
+  const label = dmcBands[band]?.label;
+  const localeDay = now === null ? null : new Intl.DateTimeFormat("en-CA", { timeZone: block.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  async function locate() {
+    setSuggestion(null);
+    setMessage("Buscando una estación de referencia…");
+    const result = await locateOnce({ maxAccuracyMeters: 500, timeoutMs: 10000 });
+    if (result.status !== "located") {
+      setMessage(result.status === "denied" ? "No se concedió permiso de ubicación." : "No se obtuvo una ubicación suficientemente precisa.");
+      return;
+    }
+    const match = selectDmcStation(stations, result.latitude, result.longitude, null);
+    setSuggestion(match ? { code: match.station.code, km: match.km } : null);
+    setMessage(match ? "" : "No hay cobertura representativa cerca de tu ubicación.");
+  }
+  const point = (angle: number) => [120 - 96 * Math.cos(angle), 110 - 96 * Math.sin(angle)].map(n => n.toFixed(3));
+  return <section className={styles.card} aria-label="Índice UV observado">
+    <div className={styles.top}><div><h2>Índice UV observado</h2><small>{station?.name ?? "Red nacional DMC"}</small></div>
+      <span>{status === "recent" ? "RECIENTE" : status === "stale" ? "NO ACTUALIZADO" : "SIN DATOS"}</span></div>
+    <div className={styles.gauge}>
+      <svg viewBox="0 0 240 116" aria-hidden="true">
+        {dmcBands.map(({ color }, i) => <path key={color} d={`M ${point(Math.PI * (i * .2 + .025)).join(" ")} A 96 96 0 0 1 ${point(Math.PI * ((i + 1) * .2 - .025)).join(" ")}`} stroke={color} fill="none" strokeWidth="12" strokeLinecap="round" />)}
+        {band >= 0 && <circle cx={point(Math.PI * (.1 + .2 * band))[0]} cy={point(Math.PI * (.1 + .2 * band))[1]} r="7" fill="white" stroke="#102743" strokeWidth="2" />}
+      </svg>
+      <div><strong>{status === "recent" && reading ? format.format(reading.value) : "—"}</strong><small>Medición de estación</small></div>
+    </div>
+    <p role="status" className="text-center font-semibold" style={{ color: band >= 0 && (band === 3 || band === 4) ? "white" : "#111827", backgroundColor: dmcBands[band]?.color ?? "#e2e8f0" }}>
+      {label ? `Riesgo ${label.toLowerCase()}` : status === "stale" ? "Medición no actualizada" : "Información no disponible"}
+    </p>
+    {reading && <p>{status === "stale" ? "Última medición registrada" : "Hora de medición"}: {new Intl.DateTimeFormat("es-CL", {
+      timeZone: block.timezone, dateStyle: "short", timeStyle: "short",
+    }).format(new Date(reading.at))} ({block.timezone})</p>}
+    {block.mode === "manual" && <label>Estación<select aria-label="Estación" className="block w-full rounded border p-2" value={selected} onChange={e => setSelected(e.target.value)}>
+      <option value="">Seleccionar estación</option>{stations.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}
+    </select></label>}
+    {block.mode === "suggested" && <>
+      <button type="button" disabled={!stations.length} onClick={locate}>Usar mi ubicación</button>
+      {message && <p role="status">{message}</p>}
+      {suggestion && <p>Distancia de referencia: {format.format(suggestion.km)} km</p>}
+    </>}
+    {block.mode === "fixed" && !station && <p>Sin cobertura disponible para la estación configurada.</p>}
+    <p className={styles.legal}>Una estación es una referencia. La distancia, la altitud y las condiciones locales pueden afectar su representatividad.</p>
+    <p className={styles.legal}>Fuente: <a href={dmcPortal}>Dirección Meteorológica de Chile</a>.</p>
+    <section className="rounded border p-3" aria-label="Índice UV diario estimado">
+      <h3 className="font-semibold">Índice UV diario estimado · DMC</h3>
+      {block.dailyDate === localeDay && block.dailyIndex !== undefined
+        ? <p>{format.format(block.dailyIndex)} · {block.dailyDate} · Publicado por el encargado de prevención</p>
+        : <p>El encargado de prevención aún no ha publicado el índice estimado para hoy.</p>}
+      <p><a href={dmcForecastPortal}>Consultar el pronóstico oficial de la DMC</a></p>
+      <p className={styles.legal}>La medición observada no sustituye la publicación diaria del índice estimado ni de las medidas de control del DS 594.</p>
+    </section>
+    <p className={styles.tip}>Sigue las medidas preventivas y usa los elementos de protección definidos por tu empresa.</p>
+    <small>SmartNFC UV — Prevención inteligente al alcance de un toque.</small>
+  </section>;
+}

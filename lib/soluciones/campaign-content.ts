@@ -1,3 +1,4 @@
+import { dmcDate } from "./dmc-uv";
 import { LOCATION_MODES, type LocationMode } from "./smartnfc-geo";
 import { safeDestination } from "../local/safe-url";
 
@@ -32,7 +33,9 @@ function card(value: Record<string, unknown>) {
     campaignIcons.includes(value.icon as CampaignIcon);
 }
 
+export const dmcTimezones = ["America/Santiago", "Pacific/Easter", "America/Coyhaique", "America/Punta_Arenas", "UTC"] as const;
 export type CampaignBlock =
+  | { id: string; hidden: boolean; type: "uv-dmc"; mode: "fixed" | "suggested" | "manual"; stationCode?: string; timezone: typeof dmcTimezones[number]; dailyDate?: string; dailyIndex?: number }
   | CampaignRichBlock
   | { id: string; hidden: boolean; type: "uv-forecast"; title: string; locationMode?: LocationMode; latitude?: number; longitude?: number; timezone: "America/Santiago" | "America/Coyhaique" | "America/Punta_Arenas" }
   | { id: string; hidden: boolean; type: "video"; title: string; href: string; thumbnail: string }
@@ -86,6 +89,13 @@ function validBlock(value: unknown): value is CampaignBlock {
       return exact(value, [...common, "text"]) && hasText(value.text, 4000);
     case "image":
       return exact(value, [...common, "src", "alt"]) && https(value.src) && hasText(value.alt, 240);
+    case "uv-dmc":
+      return exact(value, [...common, "mode", "stationCode", "timezone", "dailyDate", "dailyIndex"]) &&
+        ["fixed", "suggested", "manual"].includes(String(value.mode)) &&
+        (value.mode === "fixed" ? typeof value.stationCode === "string" && /^\d{1,12}$/.test(value.stationCode) : value.stationCode === undefined) &&
+        dmcTimezones.some(zone => zone === value.timezone) &&
+        (value.dailyDate === undefined && value.dailyIndex === undefined ||
+          dmcDate(value.dailyDate) && typeof value.dailyIndex === "number" && Number.isFinite(value.dailyIndex) && value.dailyIndex >= 0);
     case "uv-forecast":
       return exact(value, [...common, "title", "latitude", "longitude", "timezone", "locationMode"]) &&
         (value.locationMode === undefined || LOCATION_MODES.some(mode => mode === value.locationMode)) &&
@@ -143,6 +153,7 @@ export function validateCampaignContent(value: unknown): CampaignContent {
     throw new Error(index < 0 ? "Revisa los identificadores duplicados o el máximo de 40 bloques." : `Bloque ${index + 1} inválido.`);
   }
   const blocks = rawBlocks;
+  if (blocks.filter(block => block.type === "uv-dmc").length > 1) throw new Error("Agrega un solo bloque DMC por campaña.");
   if (blocks.filter(block => block.type === "uv-forecast").length > 1) throw new Error("Agrega un solo pronóstico UV por campaña.");
   if (!object(design) || !exact(design, ["name", "color", "font", "style", "logo"]) ||
       !hasText(design.name, 120) || !color(design.color) ||

@@ -1178,3 +1178,9 @@ model CampaignUvProviderState {
   failures        Int      @default(0)
   paused          Boolean  @default(false)
 }
+
+model DmcUvSnapshot {
+  id          Int      @id
+  stations    Json
+  attemptedAt DateTime
+}

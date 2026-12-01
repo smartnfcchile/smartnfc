@@ -11,31 +11,48 @@ Diferencias con el laboratorio (`feat/pet-v1-lab`, que se conserva intacta):
 - La experiencia comercial no muestra fotos de prueba, créditos, insignias ni textos de laboratorio. La acción de fotos de prueba se rechaza en producción.
 - Registro de tutores en producción: requiere `PET_SIGNUP=1` **y** textos legales aprobados, es decir, versiones sin el prefijo `lab-` en `lib/pet/legal-versions.ts`. Con los textos provisionales actuales permanece cerrado (falla cerrada).
 
-**Bloqueos que requieren aprobación del propietario:**
+- Fotos en producción (`BlobPhotoStore`):
+  - se guardan en el Blob existente de SmartNFC, con acceso `private`, bajo el prefijo exclusivo `pet/photos/`, sin sufijo aleatorio y sin sobrescritura;
+  - antes de guardarse se convierten a WebP sin metadatos;
+  - solo se leen mediante `/api/pet/photo/<clave>`, que exige una ficha pública activa o la cuenta dueña;
+  - al cambiar una foto, quitarla o eliminar la cuenta se borra el archivo correspondiente;
+  - se activan solo con `PET_PHOTO_STORE=blob`, `VERCEL_ENV=production` y `PET_ENABLED=1`. Sin esas condiciones, la carga queda oculta.
 
-1. Textos definitivos de condiciones de uso y política de privacidad. Sin ellos no hay registro de tutores nuevos: solo pueden activar chapitas las cuentas personales existentes.
-2. Fotos: producción no tiene almacenamiento. Hay dos opciones: lanzar sin fotos (la ficha muestra la inicial) o aprobar un adaptador de Blob privado.
-3. Precio, garantía, reposición de chapitas y política de retención de datos (lecturas: 90 días).
+**Pendiente de aprobación o verificación:**
 
-**Variables de producción:**
+1. Textos legales definitivos, que se entregarán por separado. Después hay que reemplazar `LegalDraft` y asignar una versión sin el prefijo `lab-` en `lib/pet/legal-versions.ts`.
+2. Comprobar que el store Blob existente admite objetos privados. En Vercel el modo de acceso se define al crear el store. Si el store es público, la carga de fotos falla cerrada y hará falta un store privado, sin servicio nuevo.
+3. Precio, garantía, reposición y retención de datos.
+4. Huérfanos de fotos: `scripts/pet/maintenance.ts` no está programado en producción. Se ejecuta manualmente con aprobación.
 
-- Al habilitar: `PET_ENABLED=1`, `PET_ACTIVATION_PEPPER` (secreto nuevo de 32 caracteres o más, distinto del laboratorio y **que nunca debe cambiar** una vez generados lotes) y `PET_CONTACT_LINKS=1`.
+**Variables de producción** (Pet y el registro siguen desactivados hasta la aprobación final):
+
+- Para habilitar Pet: `PET_ENABLED=1`, `PET_ACTIVATION_PEPPER` (secreto nuevo de 32 caracteres o más que **nunca debe cambiar** una vez generados lotes), `PET_CONTACT_LINKS=1` y `PET_PHOTO_STORE=blob`, que reutiliza el `BLOB_READ_WRITE_TOKEN` existente.
 - Tras aprobar los textos legales: `PET_SIGNUP=1`.
-- Nunca en producción: `PET_LAB_*`, `PET_DB_*`, `PET_PHOTO_STORE`, `EMAIL_DELIVERY`, `PET_TRUST_PROXY_HEADERS`.
+- Nunca en producción: `PET_LAB_*`, `PET_DB_*`, `PET_PHOTO_DIR`, `EMAIL_DELIVERY`, `PET_TRUST_PROXY_HEADERS`, ni `PET_PHOTO_STORE=db`.
+
+**Migraciones (procedimiento habitual, workflow `.github/workflows/neon-production-pet-v1.yml`):**
+
+- Está fijado al commit `3863c11` con los checksums de las 6 migraciones.
+- `diagnose` es de solo lectura. Exige que producción y la rama de recuperación tengan las mismas 29 migraciones aplicadas y exactamente las 6 de Pet pendientes.
+- `migrate` ejecuta `prisma migrate deploy` con `lock_timeout` de 5 s y `statement_timeout` de 30 s. Después verifica 35 registros, 11 tablas, `Company.accountKind` y 7 triggers.
+- Requiere el entorno de GitHub `neon-production-pet-v1` con revisor, los secretos `DIRECT_URL` y `RECOVERY_DIRECT_URL`, y la variable `RECOVERY_HOST`.
+- Riesgo de bloqueo: `User_id_companyId_key` crea un índice único sobre `User`, que siempre es válido porque `id` ya es clave primaria. Es breve y está acotado por `lock_timeout`.
 
 **Procedimiento (cada paso requiere aprobación):**
 
-1. Crear una rama de recuperación en Neon.
-2. Aplicar las 6 migraciones Pet en producción **antes** del merge, con un workflow `neon-production-pr<N>.yml` según el patrón de los PR 41 y 48. El código nuevo falla sin `Company.accountKind`.
-3. Hacer el merge del PR. Producción se despliega con Pet apagado. Verificar Empresas, Local, UV, Superadmin y el inicio de sesión.
-4. Definir las variables de habilitación y volver a desplegar.
-5. En `/superadmin/mascotas`, generar un lote `COMMERCIAL` pequeño. Grabar una chapita con **Copiar enlace NFC** y probar de punta a punta: activación, ficha, extravío y QR.
+1. Crear una rama de recuperación en Neon y configurar el entorno `neon-production-pet-v1`.
+2. Hacer el merge solo del workflow en `main`, como en los PR 41 y 48. Ejecutar `diagnose` y después `migrate`.
+3. Hacer el merge del PR de Pet. Producción se despliega con Pet apagado. Verificar Empresas, Local, UV, Superadmin, el inicio de sesión y la recuperación de contraseña.
+4. Definir las variables de habilitación y volver a desplegar. En `/superadmin/mascotas`, generar un lote `COMMERCIAL` pequeño y grabar una chapita con **Copiar enlace NFC**.
+5. Probar de punta a punta: activación, foto, ficha, extravío y QR.
 
 **Reversión:**
 
-- Si falla Pet: quitar `PET_ENABLED` y volver a desplegar. Los datos se conservan.
+- Si falla Pet: quitar `PET_ENABLED` y volver a desplegar. Datos y fotos se conservan.
+- Si fallan solo las fotos: quitar `PET_PHOTO_STORE`.
 - Si falla el código: usar Instant Rollback de Vercel al despliegue anterior, que es compatible con la base migrada.
-- El esquema no se revierte.
+- El esquema no se revierte. Si `migrate` falla a mitad del proceso, restaurar desde la rama de recuperación tras analizarlo.
 
 ## Principios
 

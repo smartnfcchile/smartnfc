@@ -1,0 +1,188 @@
+name: Neon Production Pet v1
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Read-only diagnosis or application of the six pinned SmartNFC Pet migrations
+        required: true
+        type: choice
+        options: [diagnose, migrate]
+permissions:
+  contents: read
+concurrency:
+  group: neon-production-migrations
+  cancel-in-progress: false
+jobs:
+  production:
+    if: github.ref == 'refs/heads/main' && github.repository == 'smartnfcchile/smartnfc'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: neon-production-pet-v1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 3863c11671a96b748f24d59d6660db2da9f31611
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Prepare pinned Prisma CLI without production credentials
+        run: |
+          test "$(git rev-parse HEAD)" = 3863c11671a96b748f24d59d6660db2da9f31611
+          npm ci --no-audit --no-fund
+          ./node_modules/.bin/prisma generate
+      - name: Verify recovery and migrate only on explicit request
+        env:
+          OPERATION: ${{ inputs.operation }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+          RECOVERY_DIRECT_URL: ${{ secrets.RECOVERY_DIRECT_URL }}
+          RECOVERY_HOST: ${{ vars.RECOVERY_HOST }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const { createHash } = require('node:crypto');
+          const { spawnSync } = require('node:child_process');
+          const { PrismaClient } = require('@prisma/client');
+          const source = '3863c11671a96b748f24d59d6660db2da9f31611';
+          // Six additive SmartNFC Pet migrations (LF checksums of the pinned source).
+          const pet = {
+            '20261129200000_pet_v1': '5ff78675757b083dfc02b56b67c2a355ac3cd280dd20153170d49db23dd3ed72',
+            '20261130120000_pet_batch_kind': '0c9850869067eb6201d8dcf8c7e5108351132a646f7230b2aa86d663d99a12ac',
+            '20261130120100_pet_claim_cooldown': 'b32ee3d67d7179d2ffa053f8adfc0c0e823eaba8d11316386173a7c0f4b8467a',
+            '20261130130000_pet_signup_request': '1162f02ba297fdbbaa61c3a29fd2028f26f303b30714a9cc49c66ffd2391d5a7',
+            '20261201090000_pet_signup_confirm_password': 'ca5ce8b8f1ad478482049f4b176355a65aab45744eb3b7b646902b803a4066fc',
+            '20261202090000_pet_preview_storage': 'c4682c555e13d18c0144c6a3937bc02a21af416344ac5f321cdda95e180eb374',
+          };
+          const names = Object.keys(pet);
+          const tables = ['Pet', 'PetTag', 'PetTagBatch', 'PetProfileRight', 'PetContact', 'PetScan', 'PetScanDaily',
+            'PetSignupRequest', 'PetLegalAcceptance', 'PetPhotoObject', 'LabOutboxMessage'];
+          const triggers = ['Pet_require_personal_tenant', 'Pet_prevent_company_transfer', 'PetTag_guard_transition',
+            'PetScan_prevent_company_transfer', 'PetProfileRight_prevent_company_transfer',
+            'PetContact_prevent_company_transfer', 'Company_keep_personal_tenant'];
+          const productionHost = 'ep-long-cloud-aqt2my7m.c-8.us-east-1.aws.neon.tech';
+          const sha256 = value => createHash('sha256').update(value).digest('hex');
+          let stage = 'inputs';
+
+          function direct(value, host) {
+            const url = new URL(value ?? '');
+            if (url.protocol !== 'postgresql:' || url.hostname !== host ||
+                url.pathname !== '/neondb' || (url.port && url.port !== '5432') ||
+                !url.username || !url.password || url.hash || url.searchParams.getAll('sslmode').length !== 1 ||
+                url.searchParams.get('sslmode') !== 'require' ||
+                [...url.searchParams.keys()].some(key => !['sslmode', 'channel_binding'].includes(key))) {
+              throw new Error('unexpected direct destination');
+            }
+            url.searchParams.set('connect_timeout', '8');
+            url.searchParams.set('options', '-c lock_timeout=5s -c statement_timeout=30s -c search_path=public');
+            return url.href;
+          }
+
+          function expectedHistory() {
+            if (spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim() !== source) {
+              throw new Error('source mismatch');
+            }
+            const dirs = fs.readdirSync('prisma/migrations', { withFileTypes: true }).filter(x => x.isDirectory());
+            const files = new Map(dirs.map(entry => {
+              const bytes = fs.readFileSync('prisma/migrations/' + entry.name + '/migration.sql');
+              const lf = bytes.toString('utf8').replace(/\r\n/g, '\n');
+              return [entry.name, new Set([sha256(bytes), sha256(lf), sha256(lf.replace(/\n/g, '\r\n'))])];
+            }));
+            if (dirs.length !== 35 || names.some(n => sha256(fs.readFileSync('prisma/migrations/' + n + '/migration.sql')) !== pet[n])) {
+              throw new Error('migration manifest mismatch');
+            }
+            return files;
+          }
+
+          async function verify(url, files, applied, writePermissions = false) {
+            const client = new PrismaClient({ datasourceUrl: url, log: [] });
+            try {
+              return await client.$transaction(async tx => {
+                await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+                const [identity] = await tx.$queryRaw`
+                  SELECT current_database() = 'neondb' AND current_setting('transaction_read_only') = 'on'
+                    AND current_setting('lock_timeout') = '5s' AND current_setting('statement_timeout') = '30s'
+                    AND to_regclass('public."CampaignUvCache"') IS NOT NULL AS valid,
+                    has_schema_privilege('public','CREATE')
+                    AND has_table_privilege('public._prisma_migrations','INSERT')
+                    AND has_table_privilege('public._prisma_migrations','UPDATE') AS can_write
+                `;
+                if (!identity?.valid || (writePermissions && !identity.can_write)) throw new Error('unexpected database identity');
+                const rows = await tx.$queryRaw`
+                  SELECT migration_name, checksum, finished_at IS NOT NULL AS finished,
+                    rolled_back_at IS NOT NULL AS rolled_back, applied_steps_count
+                  FROM public."_prisma_migrations" ORDER BY migration_name
+                `;
+                const seen = new Set();
+                for (const row of rows) {
+                  if (!row.finished || row.rolled_back || seen.has(row.migration_name) ||
+                      !files.get(row.migration_name)?.has(row.checksum)) throw new Error('unexpected migration history');
+                  seen.add(row.migration_name);
+                }
+                const pending = [...files.keys()].filter(name => !seen.has(name)).sort();
+                if (applied ? pending.length !== 0 || rows.length !== 35 :
+                    rows.length !== 29 || JSON.stringify(pending) !== JSON.stringify([...names].sort())) {
+                  throw new Error('unexpected pending migrations');
+                }
+                const present = await tx.$queryRaw`
+                  SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname::text = ANY(${tables}::text[])
+                `;
+                const [column] = await tx.$queryRaw`
+                  SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'Company' AND column_name = 'accountKind' AND is_nullable = 'YES') AS ok
+                `;
+                const trig = await tx.$queryRaw`
+                  SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgname::text = ANY(${triggers}::text[])
+                `;
+                const expected = applied ? tables.length : 0;
+                if (present.length !== expected || column.ok !== applied || trig.length !== (applied ? triggers.length : 0)) {
+                  throw new Error('unexpected Pet schema');
+                }
+                if (applied) {
+                  for (const name of names) {
+                    const r = rows.find(row => row.migration_name === name);
+                    if (r?.checksum !== pet[name] || r.applied_steps_count !== 1) throw new Error('unexpected Prisma record');
+                  }
+                }
+                return rows;
+              }, { maxWait: 8000, timeout: 12000 });
+            } finally {
+              await client.$disconnect();
+            }
+          }
+
+          async function main() {
+            if (!['diagnose', 'migrate'].includes(process.env.OPERATION)) throw new Error('unsupported operation');
+            const host = process.env.RECOVERY_HOST ?? '';
+            // The environment reviewer must verify that this host belongs to the Neon recovery branch created
+            // immediately before this run (see docs/PET_DEPLOYMENT.md).
+            if (!/^ep-[a-z0-9-]+(?:\.[a-z0-9-]+)+\.neon\.tech$/.test(host) || host.includes('-pooler') || host === productionHost) {
+              throw new Error('invalid recovery host');
+            }
+            const production = direct(process.env.DIRECT_URL, productionHost);
+            const recovery = direct(process.env.RECOVERY_DIRECT_URL, host);
+            const files = expectedHistory();
+            stage = 'recovery read-only validation';
+            const snapshot = await verify(recovery, files, false);
+            stage = 'production read-only validation';
+            const before = await verify(production, files, false, true);
+            if (JSON.stringify(snapshot) !== JSON.stringify(before)) throw new Error('recovery history differs');
+            console.log('Recovery and production have the same 29 completed migrations; only the six Pet migrations are pending');
+            if (process.env.OPERATION !== 'migrate') return;
+
+            stage = 'pinned Prisma migration';
+            const childEnv = { ...process.env, DATABASE_URL: production, DIRECT_URL: production };
+            delete childEnv.RECOVERY_DIRECT_URL;
+            const applied = spawnSync('./node_modules/.bin/prisma', ['migrate', 'deploy'], {
+              env: childEnv, encoding: 'utf8', timeout: 120000,
+            });
+            if (applied.status !== 0) throw new Error('Prisma deploy failed');
+            stage = 'post-migration read-only validation';
+            await verify(production, files, true);
+            console.log('Six Pet migrations recorded; tables, Company.accountKind and triggers verified; zero pending migrations');
+          }
+          main().catch(() => {
+            console.error('Pet v1 stopped at ' + stage + '. Inspect state before retrying.');
+            process.exitCode = 1;
+          });
+          NODE

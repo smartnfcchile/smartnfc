@@ -1,5 +1,5 @@
-// Versiones vigentes de las condiciones y la política de privacidad de SmartNFC Pet. Las versiones "lab-…" son
-// textos provisionales de laboratorio: con ellas el registro comercial permanece cerrado (lib/pet/activation.ts).
-// Al aprobar los textos definitivos se reemplazan los textos y se asigna una versión nueva sin el prefijo "lab-".
-export const PET_TERMS_VERSION = "lab-2026-11-30-provisional";
-export const PET_PRIVACY_VERSION = "lab-2026-11-30-provisional";
+// Versiones vigentes de las condiciones y la política de privacidad de SmartNFC Pet (textos en
+// app/activar-chapita/LegalDraft.tsx). Las versiones "lab-…" eran textos provisionales de laboratorio y mantienen
+// cerrado el registro comercial (lib/pet/activation.ts). Cualquier cambio de texto exige una versión nueva.
+export const PET_TERMS_VERSION = "1.0";
+export const PET_PRIVACY_VERSION = "1.0";

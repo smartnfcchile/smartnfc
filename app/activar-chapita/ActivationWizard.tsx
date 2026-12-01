@@ -107,7 +107,7 @@ export default function ActivationWizard({ context, signupEnabled, lab = false }
           <p className="text-xs text-stone-500">Te enviaremos un enlace: al abrirlo verás la chapita y la mascota, y ahí definirás tu contraseña.{lab && <> En el laboratorio solo se aceptan correos ficticios terminados en <b>.test</b>; los correos quedan en un buzón simulado y no se envían.</>}</p>
           <label className="flex items-start gap-2 text-sm text-stone-700">
             <input type="checkbox" className="mt-1 size-4 accent-amber-600" checked={accepted} onChange={e => setAccepted(e.target.checked)} required />
-            <span>Acepto las <Link href="/activar-chapita/condiciones" target="_blank" className="font-semibold underline">condiciones de uso</Link> y la <Link href="/activar-chapita/privacidad" target="_blank" className="font-semibold underline">política de privacidad</Link>{lab && " (textos provisionales de laboratorio)"}.</span>
+            <span>Acepto las <Link href="/activar-chapita/condiciones" target="_blank" className="font-semibold underline">condiciones de uso</Link> y la <Link href="/activar-chapita/privacidad" target="_blank" className="font-semibold underline">política de privacidad</Link>.</span>
           </label>
           <button type="submit" className={primary}>Continuar</button>
         </form> : <form method="post" className="grid gap-3" onSubmit={e => { e.preventDefault(); void guard(async () => {

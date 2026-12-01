@@ -9,7 +9,7 @@ Diferencias con el laboratorio (`feat/pet-v1-lab`, que se conserva intacta):
 - El `proxy.ts` y su matcher son los de `main`. La guarda de rutas del Preview (`lib/pet/lab-guard.ts`) no se integra.
 - El `prebuild` es el de `main`. La verificación del Preview Pet haría fallar el build de producción con `PET_ENABLED=1`.
 - La experiencia comercial no muestra fotos de prueba, créditos, insignias ni textos de laboratorio. La acción de fotos de prueba se rechaza en producción.
-- Registro de tutores en producción: requiere `PET_SIGNUP=1` **y** textos legales aprobados, es decir, versiones sin el prefijo `lab-` en `lib/pet/legal-versions.ts`. Con los textos provisionales actuales permanece cerrado (falla cerrada).
+- Registro de tutores en producción: requiere `PET_SIGNUP=1` **y** textos legales aprobados, es decir, versiones sin el prefijo `lab-` en `lib/pet/legal-versions.ts`. Los textos aprobados (condiciones de uso y política de privacidad, versión 1.0) están en `app/activar-chapita/LegalDraft.tsx`; sin `PET_SIGNUP=1` el registro sigue cerrado.
 
 - Fotos en producción (`BlobPhotoStore`), con la misma arquitectura que Personas, Locales y campañas:
   - se guardan en el Blob existente con acceso `public` y el `BLOB_READ_WRITE_TOKEN` explícito, igual que `lib/local/brand-upload.ts` y `lib/soluciones/campaign-image.ts`;
@@ -24,7 +24,7 @@ Diferencias con el laboratorio (`feat/pet-v1-lab`, que se conserva intacta):
 
 **Pendiente de aprobación o verificación:**
 
-1. Textos legales definitivos, que se entregarán por separado. Después hay que reemplazar `LegalDraft` y asignar una versión sin el prefijo `lab-` en `lib/pet/legal-versions.ts`.
+1. Textos legales definitivos: incorporados como versión 1.0. Cualquier cambio posterior exige una versión nueva en `lib/pet/legal-versions.ts`.
 2. Tras habilitar Pet, subir, reemplazar y quitar una foto de prueba. Comprobar que la URL anterior deja de responder en menos de un minuto.
 3. Precio, garantía, reposición y retención de datos.
 4. Huérfanos de fotos: `scripts/pet/maintenance.ts` no está programado en producción. Se ejecuta manualmente con aprobación.

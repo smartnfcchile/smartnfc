@@ -78,9 +78,10 @@ test("registro de tutores: laboratorio solo fuera de producción; producción ex
   assert.equal(petLabSignup({ PET_LAB_SIGNUP: "1", VERCEL_ENV: "production" }), false);
   assert.equal(petSignupEnabled({ PET_LAB_SIGNUP: "1", VERCEL_ENV: "production" }), false, "el registro de laboratorio nunca abre producción");
   assert.equal(petSignupEnabled({ PET_SIGNUP: "1", VERCEL_ENV: "preview" }), false, "PET_SIGNUP solo aplica en producción");
-  // Textos vigentes provisionales: producción permanece cerrada aunque se defina PET_SIGNUP=1.
-  assert.equal(petLegalApproved(), false);
-  assert.equal(petSignupEnabled({ PET_SIGNUP: "1", VERCEL_ENV: "production" }), false);
+  // Textos definitivos 1.0: producción abre solo con PET_SIGNUP=1; sin la variable sigue cerrada.
+  assert.equal(petLegalApproved(), true);
+  assert.equal(petSignupEnabled({ PET_SIGNUP: "1", VERCEL_ENV: "production" }), true);
+  assert.equal(petSignupEnabled({ VERCEL_ENV: "production" }), false);
   assert.equal(petLegalApproved("2026-12-01", "2026-12-01"), true);
   assert.equal(petLegalApproved("2026-12-01", "lab-x"), false);
 });

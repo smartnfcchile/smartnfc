@@ -9,7 +9,7 @@ type Section = { title: string; body: readonly Block[] };
 const DOCS: Record<"terms" | "privacy", { title: string; version: string; sections: readonly Section[] }> = {
   terms: { title: "Condiciones de uso — SmartNFC Pet", version: PET_TERMS_VERSION, sections: [
     { title: "1. Identificación del servicio", body: [
-      "SmartNFC Pet es un servicio desarrollado y administrado por SmartNFC Chile SpA, destinado a facilitar la identificación de mascotas y el contacto con sus tutores mediante dispositivos NFC y códigos QR.",
+      "SmartNFC Pet es un servicio desarrollado y administrado por SmartNFC SpA, destinado a facilitar la identificación de mascotas y el contacto con sus tutores mediante dispositivos NFC y códigos QR.",
     ] },
     { title: "2. Funcionamiento", body: [
       "La chapita permite acceder a una ficha digital administrada por el tutor de la mascota. El servicio requiere un dispositivo compatible y conexión a Internet para visualizar la información.",
@@ -50,7 +50,7 @@ const DOCS: Record<"terms" | "privacy", { title: string; version: string; sectio
   ] },
   privacy: { title: "Política de privacidad — SmartNFC Pet", version: PET_PRIVACY_VERSION, sections: [
     { title: "1. Responsable del tratamiento", body: [
-      "SmartNFC Chile SpA es responsable del tratamiento de los datos personales asociados al servicio SmartNFC Pet.",
+      "SmartNFC SpA es responsable del tratamiento de los datos personales asociados al servicio SmartNFC Pet.",
     ] },
     { title: "2. Información recopilada", body: [
       "Para prestar el servicio, SmartNFC podrá tratar:",

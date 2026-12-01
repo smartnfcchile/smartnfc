@@ -1,15 +1,19 @@
 import { PET_PRIVACY_VERSION, PET_TERMS_VERSION } from "../../lib/pet/signup";
+import { PRIVACY_CONTROLLER as C } from "../../content/legal/privacy";
 
 // Condiciones de uso y política de privacidad de SmartNFC Pet aprobadas por el propietario (versión 1.0).
 // Cualquier cambio de texto exige una versión nueva en lib/pet/legal-versions.ts: la aceptación de cada tutor
 // queda registrada con la versión vigente (PetLegalAcceptance).
 type Block = string | readonly string[];
 type Section = { title: string; body: readonly Block[] };
+// Mismos datos del responsable y canales que la política de privacidad general de SmartNFC.
+const CONTROLLER = `${C.legalName}, RUT ${C.rut}, con domicilio en ${C.address}`;
+const CHANNELS = `el correo ${C.email}, WhatsApp ${C.whatsappDisplay} o el domicilio ${C.address}`;
 
 const DOCS: Record<"terms" | "privacy", { title: string; version: string; sections: readonly Section[] }> = {
   terms: { title: "Condiciones de uso — SmartNFC Pet", version: PET_TERMS_VERSION, sections: [
     { title: "1. Identificación del servicio", body: [
-      "SmartNFC Pet es un servicio desarrollado y administrado por SmartNFC SpA, destinado a facilitar la identificación de mascotas y el contacto con sus tutores mediante dispositivos NFC y códigos QR.",
+      `SmartNFC Pet es un servicio desarrollado y administrado por ${CONTROLLER}, destinado a facilitar la identificación de mascotas y el contacto con sus tutores mediante dispositivos NFC y códigos QR.`,
     ] },
     { title: "2. Funcionamiento", body: [
       "La chapita permite acceder a una ficha digital administrada por el tutor de la mascota. El servicio requiere un dispositivo compatible y conexión a Internet para visualizar la información.",
@@ -41,16 +45,16 @@ const DOCS: Record<"terms" | "privacy", { title: string; version: string; sectio
       "Estas condiciones no limitan las responsabilidades ni los derechos establecidos por la legislación aplicable.",
     ] },
     { title: "9. Cierre de cuenta", body: [
-      "El tutor podrá solicitar el cierre de su cuenta y la eliminación de sus datos personales, sujeto a las obligaciones legales de conservación que resulten aplicables.",
+      "El tutor podrá cerrar su cuenta desde su panel cuando esta solo tenga SmartNFC Pet; en otro caso, podrá solicitarlo por los canales de contacto. El cierre elimina sus datos personales en los términos de la Política de privacidad, sujeto a las obligaciones legales de conservación que resulten aplicables.",
     ] },
     { title: "10. Legislación aplicable", body: [
       "El servicio se rige por la legislación de la República de Chile.",
-      "Las consultas, solicitudes y reclamos podrán realizarse mediante los canales oficiales publicados en www.smartnfc.cl.",
+      `Las consultas, solicitudes y reclamos podrán realizarse mediante ${CHANNELS}.`,
     ] },
   ] },
   privacy: { title: "Política de privacidad — SmartNFC Pet", version: PET_PRIVACY_VERSION, sections: [
     { title: "1. Responsable del tratamiento", body: [
-      "SmartNFC SpA es responsable del tratamiento de los datos personales asociados al servicio SmartNFC Pet.",
+      `${CONTROLLER}, es responsable del tratamiento de los datos personales asociados al servicio SmartNFC Pet.`,
     ] },
     { title: "2. Información recopilada", body: [
       "Para prestar el servicio, SmartNFC podrá tratar:",
@@ -60,7 +64,9 @@ const DOCS: Record<"terms" | "privacy", { title: string; version: string; sectio
         "Datos de contacto autorizados por el tutor.",
         "Fotografías y características de las mascotas.",
         "Información de activación y estado de las chapitas.",
-        "Registros técnicos de acceso y lectura NFC o QR.",
+        "Registros de lectura de la chapita: fecha y medio (NFC o QR), sin la ubicación ni los datos de quien la lee.",
+        "Registros técnicos de seguridad, con la dirección IP transformada de forma irreversible.",
+        "Registro de aceptación de estas condiciones: fecha y versiones aceptadas.",
       ],
     ] },
     { title: "3. Finalidad del tratamiento", body: [
@@ -82,18 +88,22 @@ const DOCS: Record<"terms" | "privacy", { title: string; version: string; sectio
       "Las fotografías serán procesadas para reducir su tamaño y eliminar metadatos, incluidos los de ubicación GPS.",
     ] },
     { title: "8. Conservación de datos", body: [
-      "Los datos personales se conservarán durante el tiempo necesario para prestar el servicio y cumplir las obligaciones legales aplicables.",
-      "Al eliminar una fotografía o cerrar una cuenta, SmartNFC gestionará la eliminación de los datos correspondientes. No podrá garantizar la eliminación de copias previamente realizadas por terceros.",
+      "Los datos de la cuenta, las mascotas, los contactos, las fotografías y las lecturas de la chapita se conservan mientras la cuenta esté activa. Actualmente no tienen un plazo de eliminación automática.",
+      "Al eliminar o reemplazar una fotografía, el archivo se borra y deja de estar disponible en su enlace público en un plazo de hasta un minuto.",
+      "Al cerrar la cuenta se eliminan las mascotas, los contactos, las fotografías, las lecturas y las solicitudes de registro; las chapitas quedan retiradas de forma permanente, y el usuario y la cuenta se anonimizan, sin nombre, correo ni contraseña.",
+      "Después del cierre se conserva el registro de aceptación (identificadores internos, versiones aceptadas y fecha), sin nombre, correo ni datos de la mascota, con el único fin de acreditar el consentimiento otorgado. Este registro no tiene un plazo de eliminación automática.",
+      "Los registros técnicos de seguridad se eliminan periódicamente una vez transcurridas 24 horas. Las solicitudes de registro que no se confirman vencen a los 30 minutos y no crean una cuenta; sus datos no se eliminan automáticamente al vencer.",
+      "Los datos podrán conservarse por más tiempo cuando lo exija una obligación legal. SmartNFC no podrá garantizar la eliminación de copias previamente realizadas por terceros.",
     ] },
     { title: "9. Derechos de los usuarios", body: [
-      "Los titulares podrán solicitar acceso, rectificación y eliminación de sus datos, así como ejercer los demás derechos que les correspondan conforme a la legislación aplicable.",
+      `Los titulares podrán solicitar acceso, rectificación y eliminación de sus datos, así como ejercer los demás derechos que les correspondan conforme a la legislación aplicable, mediante ${CHANNELS}.`,
     ] },
     { title: "10. Comunicaciones", body: [
       "El correo electrónico podrá utilizarse para confirmar cuentas, gestionar accesos, enviar comunicaciones operativas y prestar soporte.",
       "Las comunicaciones promocionales estarán sujetas a las autorizaciones y condiciones legales correspondientes.",
     ] },
     { title: "11. Contacto", body: [
-      "Las solicitudes relativas a privacidad y protección de datos podrán presentarse mediante los canales oficiales de atención publicados en www.smartnfc.cl.",
+      `Las solicitudes relativas a privacidad y protección de datos podrán presentarse mediante ${CHANNELS}.`,
     ] },
   ] },
 };

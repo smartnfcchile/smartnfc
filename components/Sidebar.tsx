@@ -15,9 +15,11 @@ type SidebarProps = {
   };
   activeProducts?: string[];
   capabilities?: string[];
+  // Cuenta personal de SmartNFC Pet: identidad del panel como tutor de mascotas (solo visual).
+  petTutor?: boolean;
 };
 
-export default function Sidebar({ user, activeProducts = ["EMPRESAS"], capabilities = [] }: SidebarProps) {
+export default function Sidebar({ user, activeProducts = ["EMPRESAS"], capabilities = [], petTutor = false }: SidebarProps) {
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
 
@@ -31,6 +33,7 @@ export default function Sidebar({ user, activeProducts = ["EMPRESAS"], capabilit
   const menuItems: Array<{ title: string; href: string; icon: React.ReactNode; show: boolean; soon?: boolean }> = [
     { title: "Inicio", href: "/dashboard", icon: "🏠", show: true },
     { title: "Mi Tarjeta", href: "/dashboard/mi-tarjeta", icon: "👤", show: hasEmpresas },
+    { title: "Mis mascotas", href: "/dashboard/mascotas", icon: "🐾", show: can("PET_PROFILES") },
     { title: "Métricas y Analíticas", href: "/dashboard/metrics", icon: "📊", show: can("ANALYTICS") },
     { title: "Prospectos (CRM)", href: "/dashboard/leads", icon: "💰", show: can("CRM") },
     { title: "Gestionar Integrantes", href: "/dashboard/users", icon: "👥", show: isAdmin && (can("TEAM_MANAGEMENT") || can("PROFILE")) },
@@ -69,7 +72,7 @@ export default function Sidebar({ user, activeProducts = ["EMPRESAS"], capabilit
               <SmartNFCLogo size={26} variant="default" className="dark:hidden" />
               <SmartNFCLogo size={26} variant="dark" className="hidden dark:flex" />
             </Link>
-            <span className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500 block tracking-widest mt-1">Plataforma Corporativa</span>
+            <span className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500 block tracking-widest mt-1">{petTutor ? "SmartNFC Pet" : "Plataforma Corporativa"}</span>
           </div>
 
           <nav className="space-y-1">
@@ -96,7 +99,7 @@ export default function Sidebar({ user, activeProducts = ["EMPRESAS"], capabilit
           <div className="flex flex-col">
             <span className="font-bold text-slate-800 dark:text-slate-200 truncate text-sm">{user.name || "Usuario"}</span>
             <span className="text-xs text-slate-400 dark:text-slate-500 truncate mt-0.5">
-              {user.role === "SUPERADMIN" ? "SuperAdmin" : (user.role === "COMPANY_OWNER" || user.role === "COMPANY_ADMIN" ? "Administrador" : "Colaborador")}
+              {user.role === "SUPERADMIN" ? "SuperAdmin" : petTutor ? "Tutor de mascotas" : (user.role === "COMPANY_OWNER" || user.role === "COMPANY_ADMIN" ? "Administrador" : "Colaborador")}
             </span>
           </div>
           <button onClick={() => signOut({ callbackUrl: "/login" })} className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold tracking-wide text-red-600 dark:text-red-400 hover:text-red-500 hover:bg-red-500/10 transition-all border border-transparent hover:border-red-200 dark:hover:border-red-500/20">

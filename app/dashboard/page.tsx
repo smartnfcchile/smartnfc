@@ -11,6 +11,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const isAdmin = user.role === "SUPERADMIN" || user.role === "COMPANY_OWNER" || user.role === "COMPANY_ADMIN";
   // Local es exclusivo de administradores: un colaborador nunca es enviado a /dashboard/local.
   if (isAdmin && !e.capabilities.includes("PROFILE") && e.localOperational) redirect("/dashboard/local");
+  // SmartNFC Pet: una cuenta personal solo con fichas de mascota va directo a su panel.
+  if (!e.capabilities.includes("PROFILE") && !e.localOperational && e.capabilities.includes("PET_PROFILES")) redirect("/dashboard/mascotas");
   const canCRM = e.capabilities.includes("CRM");
   const canTeam = e.capabilities.includes("TEAM_MANAGEMENT");
   const canAnalytics = e.capabilities.includes("ANALYTICS");

@@ -44,7 +44,8 @@ export default async function DashboardLayout({
     <div data-panel-content className="min-h-screen bg-slate-50 dark:bg-[#07101F] text-slate-900 dark:text-white flex flex-col lg:flex-row transition-colors duration-200">
       {/* Barra lateral de navegación con control de roles y productos */}
       <PanelSessionGuard />
-      <Sidebar user={{ name: dbUser.name, role: dbUser.role }} activeProducts={activeProducts} capabilities={entitlements.capabilities} />
+      <Sidebar user={{ name: dbUser.name, role: dbUser.role }} activeProducts={activeProducts} capabilities={entitlements.capabilities}
+        petTutor={dbUser.role !== "SUPERADMIN" && dbUser.company.accountKind === "PERSONAL"} />
       
       {/* Contenedor principal de contenido */}
       <div className="flex-1 lg:pl-64 min-w-0 flex flex-col">

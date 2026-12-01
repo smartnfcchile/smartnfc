@@ -46,7 +46,7 @@ Diferencias con el laboratorio (`feat/pet-v1-lab`, que se conserva intacta):
 **Procedimiento (cada paso requiere aprobación):**
 
 1. Crear una rama de recuperación en Neon y configurar el entorno `neon-production-pet-v1`.
-2. Hacer el merge solo del workflow en `main`, como en los PR 41 y 48. Ejecutar `diagnose` y después `migrate`.
+2. Hacer el merge del PR de la rama `ops/pet-v1-migration` en `main` **antes que cualquier otro cambio**. Su omisión en Vercel exige que el primer padre del merge sea `a72711e`. Ejecutar `diagnose` y después `migrate`.
 3. Hacer el merge del PR de Pet. Producción se despliega con Pet apagado. Verificar Empresas, Local, UV, Superadmin, el inicio de sesión y la recuperación de contraseña.
 4. Definir las variables de habilitación y volver a desplegar. En `/superadmin/mascotas`, generar un lote `COMMERCIAL` pequeño y grabar una chapita con **Copiar enlace NFC**.
 5. Probar de punta a punta: activación, foto, ficha, extravío y QR.
@@ -144,10 +144,9 @@ Diferencias con el laboratorio (`feat/pet-v1-lab`, que se conserva intacta):
   - salida: WebP de hasta 1200 px, con la orientación EXIF aplicada y **sin metadatos** (EXIF, GPS, XMP, IPTC e ICC; verificado en la salida).
   - **HEIC/HEVC no se admite:** sharp no lo decodifica y no se agregan dependencias. En iPhone, el selector (`accept` sin HEIC) entrega JPG; un archivo HEIC recibe un mensaje claro.
   - **Almacenamiento mediante adaptador:**
-    - solo local y aislado en `PET_PHOTO_DIR` (ruta absoluta fuera del repositorio), con claves aleatorias de 128 bits;
-    - en Vercel no está disponible y no se usa Blob;
-    - para producción hará falta un adaptador nuevo (por ejemplo, Blob privado) aprobado aparte.
-  - **Lectura** en `/api/pet/photo/<clave>`: pública solo si la mascota tiene ficha activa; si no, solo para su cuenta. En cualquier otro caso responde 404.
+    - laboratorio: local y aislado en `PET_PHOTO_DIR` (ruta absoluta fuera del repositorio), con claves aleatorias de 128 bits;
+    - producción: el Blob público existente, con el mismo estándar que Personas y Locales (ver «Publicación productiva»).
+  - **Lectura en el laboratorio** en `/api/pet/photo/<clave>`: pública solo si la mascota tiene ficha activa; si no, solo para su cuenta. En cualquier otro caso responde 404. En producción la foto se sirve desde su URL pública del Blob.
   - **Carga** en `POST /api/pet/photo`, con sesión, propietario verificado y 20 cargas cada 10 min por cuenta. Al cambiar o quitar una foto se borra el archivo anterior; el mantenimiento retira los archivos huérfanos.
 - **Contactos** (`lib/pet/contact-links.ts`):
   - teléfonos en E.164;

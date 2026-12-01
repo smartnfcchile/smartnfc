@@ -7,7 +7,9 @@ import { previewLabVerified } from "./preview-lab";
 // Almacenamiento de fotografías Pet mediante un adaptador. Implementaciones:
 // - LocalPhotoStore: laboratorio local, aislado en PET_PHOTO_DIR (fuera del repositorio); nunca en Vercel.
 // - DbPhotoStore (etapa 9.2): Preview de laboratorio, en la propia base Pet verificada (PET_PHOTO_STORE=db);
-//   nunca en producción ni con Vercel Blob. Un adaptador productivo futuro debe respetar esta interfaz.
+//   nunca en producción ni con Vercel Blob.
+// - BlobPhotoStore: producción, en el Blob existente de SmartNFC con acceso privado y prefijo exclusivo
+//   pet/photos/ (PET_PHOTO_STORE=blob, solo con VERCEL_ENV=production y Pet habilitado).
 export interface PetPhotoStore {
   put(key: string, data: Buffer): Promise<void>;
   get(key: string): Promise<Buffer | null>;
@@ -91,13 +93,60 @@ export class DbPhotoStore implements PetPhotoStore {
   }
 }
 
+// Credencial: siempre BLOB_READ_WRITE_TOKEN explícito (igual que lib/local/brand-upload.ts; sin token explícito
+// @vercel/blob 2.x prioriza OIDC). Las fotos son privadas: solo se leen en el servidor a través de
+// /api/pet/photo/<clave>, que valida la ficha pública o la cuenta dueña. Nunca se expone la URL del Blob.
+export const PET_BLOB_PREFIX = "pet/photos/";
+type BlobSdk = Pick<typeof import("@vercel/blob"), "put" | "get" | "del" | "list">;
+export const validBlobToken = (t: string | undefined) => !!t && /^vercel_blob_rw_[A-Za-z0-9]+_[A-Za-z0-9]+$/.test(t.trim());
+export class BlobPhotoStore implements PetPhotoStore {
+  constructor(private token: string, private sdk?: BlobSdk) {}
+  private async blob() { return this.sdk ?? await import("@vercel/blob"); }
+  private path(key: string) { if (!isPhotoKey(key)) throw new Error("Clave de foto inválida."); return PET_BLOB_PREFIX + key; }
+  async put(key: string, data: Buffer) {
+    const path = this.path(key);
+    const { PetError } = await import("./repo");
+    if (data.length > PHOTO_OBJECT_MAX_BYTES) throw new PetError("La foto procesada supera el tamaño permitido.");
+    await (await this.blob()).put(path, data, { access: "private", token: this.token, contentType: "image/webp",
+      addRandomSuffix: false, allowOverwrite: false, cacheControlMaxAge: 60 });
+  }
+  async get(key: string) {
+    if (!isPhotoKey(key)) return null;
+    const r = await (await this.blob()).get(this.path(key), { access: "private", token: this.token });
+    if (!r || r.statusCode !== 200) return null;
+    return Buffer.from(await new Response(r.stream).arrayBuffer());
+  }
+  async delete(key: string) {
+    if (!isPhotoKey(key)) return;
+    await (await this.blob()).del(this.path(key), { token: this.token });
+  }
+  // Solo el prefijo Pet: nunca enumera ni toca archivos de otros productos.
+  async list() {
+    const sdk = await this.blob(), out: { key: string; modifiedAt: Date }[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await sdk.list({ prefix: PET_BLOB_PREFIX, cursor, limit: 1000, token: this.token });
+      for (const b of page.blobs) {
+        const key = b.pathname.slice(PET_BLOB_PREFIX.length);
+        if (b.pathname.startsWith(PET_BLOB_PREFIX) && isPhotoKey(key)) out.push({ key, modifiedAt: new Date(b.uploadedAt) });
+      }
+      cursor = page.hasMore ? page.cursor : undefined;
+    } while (cursor);
+    return out;
+  }
+}
+
 let override: PetPhotoStore | null = null;
 export const setPetPhotoStoreForTests = (s: PetPhotoStore | null) => { override = s; };
 
-// null = almacenamiento no disponible. PET_PHOTO_STORE=db solo en el Preview de laboratorio (nunca en producción);
-// cada operación verifica además la identidad de la base. Si no, local con PET_PHOTO_DIR absoluto y fuera de Vercel.
+// null = almacenamiento no disponible (falla cerrada: el panel oculta la carga).
+// - PET_PHOTO_STORE=blob: solo producción, con Pet habilitado y BLOB_READ_WRITE_TOKEN válido.
+// - PET_PHOTO_STORE=db: solo el Preview de laboratorio (nunca producción); cada operación verifica la base Pet.
+// - Si no, local con PET_PHOTO_DIR absoluto y fuera de Vercel.
 export function petPhotoStore(env: Record<string, string | undefined> = process.env): PetPhotoStore | null {
   if (override) return override;
+  if (env.PET_PHOTO_STORE === "blob")
+    return env.VERCEL_ENV === "production" && env.PET_ENABLED === "1" && validBlobToken(env.BLOB_READ_WRITE_TOKEN) ? new BlobPhotoStore(env.BLOB_READ_WRITE_TOKEN!.trim()) : null;
   if (env.PET_PHOTO_STORE === "db") return env.VERCEL_ENV === "preview" && env.PET_ENABLED === "1" ? new DbPhotoStore(env) : null;
   const dir = env.PET_PHOTO_DIR;
   if (env.VERCEL === "1" || env.VERCEL_ENV || !dir || !isAbsolute(dir)) return null;

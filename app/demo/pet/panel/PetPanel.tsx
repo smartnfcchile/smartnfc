@@ -58,7 +58,7 @@ const primary = `min-h-12 rounded-2xl bg-amber-600 font-bold text-white disabled
 
 function PetPhoto({ pet, sizes, className = "", eager }: { pet: Pet; sizes: string; className?: string; eager?: boolean }) {
   if (!pet.photo) return <div aria-hidden className={`grid h-full w-full place-items-center bg-gradient-to-br from-amber-100 to-amber-300 text-3xl font-extrabold text-amber-900 ${className}`}>{pet.name.charAt(0)}</div>;
-  return <Image src={pet.photo} alt={pet.photoAlt} fill sizes={sizes} unoptimized={pet.photo.startsWith("blob:") || pet.photo.startsWith("/api/pet/photo/")} loading={eager ? "eager" : undefined} className={`object-cover ${className}`} />;
+  return <Image src={pet.photo} alt={pet.photoAlt} fill sizes={sizes} unoptimized={pet.photo.startsWith("blob:") || pet.photo.startsWith("/api/pet/photo/") || pet.photo.startsWith("https://")} loading={eager ? "eager" : undefined} className={`object-cover ${className}`} />;
 }
 
 function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {

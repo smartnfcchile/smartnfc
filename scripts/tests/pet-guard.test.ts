@@ -85,35 +85,49 @@ test("registro de tutores: laboratorio solo fuera de producción; producción ex
   assert.equal(petLegalApproved("2026-12-01", "lab-x"), false);
 });
 
-test("fotos en Blob: solo producción con Pet y PET_PHOTO_STORE=blob; privado, prefijo Pet y sin sobrescritura", async () => {
-  const { BlobPhotoStore, PET_BLOB_PREFIX, newPhotoKey, petPhotoStore } = await import("../../lib/pet/photo-store");
+test("fotos en Blob: mismo estándar público de Locales; solo producción con Pet; prefijo Pet, URL validada y borrado", async () => {
+  const { BlobPhotoStore, PET_BLOB_PREFIX, newPhotoKey, petPhotoStore, keyFromPhotoUrl } = await import("../../lib/pet/photo-store");
   const token = "vercel_blob_rw_store123_secretoFicticio";
+  const host = "https://store123.public.blob.vercel-storage.com/";
   const prod = { VERCEL_ENV: "production", PET_ENABLED: "1", PET_PHOTO_STORE: "blob", BLOB_READ_WRITE_TOKEN: token };
   assert.ok(petPhotoStore(prod) instanceof BlobPhotoStore);
   for (const patch of [{ PET_ENABLED: undefined }, { VERCEL_ENV: "preview" }, { PET_PHOTO_STORE: undefined }, { BLOB_READ_WRITE_TOKEN: "x" }])
     assert.equal(petPhotoStore({ ...prod, VERCEL: "1", ...patch }), null, JSON.stringify(patch));
 
+  // Solo URL canónicas del store autorizado bajo pet/photos/ (o la ruta interna del laboratorio) cuentan como foto Pet.
+  const env = { BLOB_READ_WRITE_TOKEN: token };
+  const key = newPhotoKey();
+  assert.equal(keyFromPhotoUrl(host + PET_BLOB_PREFIX + key, env), key);
+  assert.equal(keyFromPhotoUrl("/api/pet/photo/" + key, env), key);
+  for (const bad of [`https://otro.public.blob.vercel-storage.com/pet/photos/${key}`, `${host}local-brand/x/${key}`,
+    `${host}pet/photos/${key}?x=1`, `http://store123.public.blob.vercel-storage.com/pet/photos/${key}`, `${host}pet/photos/../${key}`])
+    assert.equal(keyFromPhotoUrl(bad, env), null, bad);
+
   const calls: { op: string; path?: string; opts?: Record<string, unknown> }[] = [];
   const files = new Map<string, Buffer>();
+  let returned = (path: string) => host + path;
   const sdk = {
-    put: async (path: string, data: Buffer, opts: Record<string, unknown>) => { calls.push({ op: "put", path, opts }); files.set(path, data); return {} as never; },
-    get: async (path: string, opts: Record<string, unknown>) => { calls.push({ op: "get", path, opts });
-      const d = files.get(path); return (d ? { statusCode: 200, stream: new Blob([new Uint8Array(d)]).stream() } : null) as never; },
+    put: async (path: string, data: Buffer, opts: Record<string, unknown>) => { calls.push({ op: "put", path, opts }); files.set(path, data); return { url: returned(path) } as never; },
     del: async (path: string) => { calls.push({ op: "del", path }); files.delete(path); },
     list: async (opts: Record<string, unknown>) => { calls.push({ op: "list", opts });
-      return { blobs: [...files.keys()].map(pathname => ({ pathname, uploadedAt: new Date() })).concat([{ pathname: "pet/photos/no-es-clave.png", uploadedAt: new Date() }]), hasMore: false } as never; },
+      return { blobs: [...files.keys()].map(pathname => ({ pathname, url: host + pathname, uploadedAt: new Date() })), hasMore: false } as never; },
   };
-  const store = new BlobPhotoStore(token, sdk as never);
-  const key = newPhotoKey();
-  await store.put(key, Buffer.from("webp"));
+  const fetcher = (async (url: string) => { const d = files.get(url.slice(host.length)); return new Response(d ? new Uint8Array(d) : null, { status: d ? 200 : 404 }); }) as typeof fetch;
+  const store = new BlobPhotoStore(token, env, sdk as never, fetcher);
+  assert.equal(await store.put(key, Buffer.from("webp")), host + PET_BLOB_PREFIX + key);
   assert.equal(calls[0].path, PET_BLOB_PREFIX + key);
-  assert.deepEqual({ ...calls[0].opts }, { access: "private", token, contentType: "image/webp", addRandomSuffix: false, allowOverwrite: false, cacheControlMaxAge: 60 });
+  assert.deepEqual({ ...calls[0].opts }, { access: "public", token, contentType: "image/webp", addRandomSuffix: false, allowOverwrite: false, cacheControlMaxAge: 60 });
   assert.equal((await store.get(key))?.toString(), "webp");
-  assert.equal(calls[1].opts?.access, "private");
-  assert.deepEqual((await store.list()).map(f => f.key), [key], "solo claves Pet válidas");
-  assert.equal(calls.find(c => c.op === "list")?.opts?.prefix, PET_BLOB_PREFIX);
+  assert.deepEqual((await store.list()).map(f => [f.key, f.url]), [[key, host + PET_BLOB_PREFIX + key]]);
+  assert.equal(calls.find(c => c.op === "list")?.opts?.prefix, PET_BLOB_PREFIX, "solo enumera el prefijo Pet");
   await store.delete(key);
-  assert.equal(await store.get(key), null);
+  assert.equal(await store.get(key), null, "la foto retirada se borra del Blob");
+
+  // URL devuelta fuera del store o de la ruta esperada: se borra lo subido y se rechaza.
+  returned = path => "https://otro.public.blob.vercel-storage.com/" + path;
+  const k2 = newPhotoKey();
+  await assert.rejects(store.put(k2, Buffer.from("x")), /URL de almacenamiento inesperada/);
+  assert.equal(files.has(PET_BLOB_PREFIX + k2), false);
   await assert.rejects(store.put("../otro.webp", Buffer.from("x")), /Clave de foto inválida/);
   await assert.rejects(store.put(newPhotoKey(), Buffer.alloc(300_001)), /supera el tamaño/);
 });

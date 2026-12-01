@@ -28,7 +28,7 @@ export default function PetPublicCard({ pet, as: Root = "main", preload, sizes =
       <div className="relative aspect-[4/5] w-full overflow-hidden sm:rounded-b-[2rem]">
         {pet.photo
           ? <Image src={pet.photo} alt={pet.photoAlt} fill preload={preload} loading={preload ? undefined : "eager"} sizes={sizes}
-              unoptimized={pet.photo.startsWith("blob:") || pet.photo.startsWith("/api/pet/photo/")} className="object-cover object-[50%_60%]" />
+              unoptimized={pet.photo.startsWith("blob:") || pet.photo.startsWith("/api/pet/photo/") || pet.photo.startsWith("https://")} className="object-cover object-[50%_60%]" />
           : <div aria-hidden className="grid h-full w-full place-items-center bg-gradient-to-br from-amber-100 to-amber-300 text-7xl font-extrabold text-amber-900">{pet.name.charAt(0)}</div>}
         <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent" />
         <div className="absolute left-4 top-4 flex items-center gap-2 rounded-full bg-white/85 py-1.5 pl-1.5 pr-3 text-xs font-bold backdrop-blur">

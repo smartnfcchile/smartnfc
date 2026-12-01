@@ -11,17 +11,21 @@ Diferencias con el laboratorio (`feat/pet-v1-lab`, que se conserva intacta):
 - La experiencia comercial no muestra fotos de prueba, créditos, insignias ni textos de laboratorio. La acción de fotos de prueba se rechaza en producción.
 - Registro de tutores en producción: requiere `PET_SIGNUP=1` **y** textos legales aprobados, es decir, versiones sin el prefijo `lab-` en `lib/pet/legal-versions.ts`. Con los textos provisionales actuales permanece cerrado (falla cerrada).
 
-- Fotos en producción (`BlobPhotoStore`):
-  - se guardan en el Blob existente de SmartNFC, con acceso `private`, bajo el prefijo exclusivo `pet/photos/`, sin sufijo aleatorio y sin sobrescritura;
-  - antes de guardarse se convierten a WebP sin metadatos;
-  - solo se leen mediante `/api/pet/photo/<clave>`, que exige una ficha pública activa o la cuenta dueña;
-  - al cambiar una foto, quitarla o eliminar la cuenta se borra el archivo correspondiente;
+- Fotos en producción (`BlobPhotoStore`), con la misma arquitectura que Personas, Locales y campañas:
+  - se guardan en el Blob existente con acceso `public` y el `BLOB_READ_WRITE_TOKEN` explícito, igual que `lib/local/brand-upload.ts` y `lib/soluciones/campaign-image.ts`;
+  - el nombre lo decide el servidor: `pet/photos/<clave aleatoria de 128 bits>.webp`, sin datos del tutor;
+  - la URL devuelta se valida con `getAuthorizedBlobHosts`, el mismo control de Personas, y con la ruta exacta;
+  - el tutor sube hasta 2 MB y la imagen se convierte a WebP con sharp: se corrige la orientación y se quitan los metadatos, incluido el GPS;
+  - solo el tutor dueño puede escribir, reemplazar o quitar una foto. Lo exigen la sesión, la cuenta y el propietario dentro de la transacción;
+  - al reemplazar o quitar una foto, o al eliminar la cuenta, se borra el archivo del Blob;
+  - la caché es de 60 s, así que una foto retirada deja de servirse en ese plazo. Personas y Locales no borran sus imágenes y no cambian;
+  - el mantenimiento solo enumera el prefijo `pet/photos/`;
   - se activan solo con `PET_PHOTO_STORE=blob`, `VERCEL_ENV=production` y `PET_ENABLED=1`. Sin esas condiciones, la carga queda oculta.
 
 **Pendiente de aprobación o verificación:**
 
 1. Textos legales definitivos, que se entregarán por separado. Después hay que reemplazar `LegalDraft` y asignar una versión sin el prefijo `lab-` en `lib/pet/legal-versions.ts`.
-2. Comprobar que el store Blob existente admite objetos privados. En Vercel el modo de acceso se define al crear el store. Si el store es público, la carga de fotos falla cerrada y hará falta un store privado, sin servicio nuevo.
+2. Tras habilitar Pet, subir, reemplazar y quitar una foto de prueba. Comprobar que la URL anterior deja de responder en menos de un minuto.
 3. Precio, garantía, reposición y retención de datos.
 4. Huérfanos de fotos: `scripts/pet/maintenance.ts` no está programado en producción. Se ejecuta manualmente con aprobación.
 

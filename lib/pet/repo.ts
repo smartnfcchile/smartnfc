@@ -113,7 +113,7 @@ export function setLostMode(actor: PetActor, petId: string, lost: boolean, place
     : { isLost: false, lostSince: null, lostPlace: null }, db);
 }
 
-// Fotos de prueba del laboratorio (rutas fijas) o fotos subidas (/api/pet/photo/<clave>, ver photo-store.ts).
+// Fotos de prueba del laboratorio (rutas fijas) o fotos subidas (ruta interna o URL pública del Blob, ver photo-store.ts).
 // Cambiar o quitar la foto bloquea la fila de la mascota y devuelve la URL anterior para borrar su archivo.
 export async function replacePetPhoto(actor: PetActor, petId: string, photoUrl: string | null, db: Db = prisma) {
   if (photoUrl !== null && !(LAB_PET_PHOTOS as readonly string[]).includes(photoUrl) && !keyFromPhotoUrl(photoUrl))

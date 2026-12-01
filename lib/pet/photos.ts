@@ -1,6 +1,6 @@
 import { prisma } from "../prisma";
 import { processPetPhoto } from "./photo-image";
-import { keyFromPhotoUrl, newPhotoKey, petPhotoStore, photoUrlForKey, type PetPhotoStore } from "./photo-store";
+import { keyFromPhotoUrl, newPhotoKey, petPhotoStore, type PetPhotoStore } from "./photo-store";
 import { PetError, replacePetPhoto, setPetPhoto, type PetActor } from "./repo";
 
 type Db = typeof prisma;
@@ -20,12 +20,12 @@ export async function uploadPetPhoto(actor: PetActor, petId: string, input: Buff
   const s = requireStore(store);
   const webp = await processPetPhoto(input);
   const key = newPhotoKey();
-  await s.put(key, webp);
+  const photoUrl = await s.put(key, webp);
   let previous: string | null;
-  try { ({ previous } = await replacePetPhoto(actor, petId, photoUrlForKey(key), db)); }
+  try { ({ previous } = await replacePetPhoto(actor, petId, photoUrl, db)); }
   catch (e) { await s.delete(key); throw e; }
   await dropPrevious(s, previous);
-  return { photoUrl: photoUrlForKey(key), bytes: webp.length };
+  return { photoUrl, bytes: webp.length };
 }
 
 export async function removePetPhoto(actor: PetActor, petId: string, db: Db = prisma, store = petPhotoStore()) {
@@ -44,6 +44,6 @@ export async function orphanPhotoKeys(now = new Date(), db: Db = prisma, store =
   if (!store) return [];
   const files = (await store.list()).filter(f => +now - +f.modifiedAt > 3_600_000);
   if (!files.length) return [];
-  const used = new Set((await db.pet.findMany({ where: { photoUrl: { in: files.map(f => photoUrlForKey(f.key)) } }, select: { photoUrl: true } })).map(p => keyFromPhotoUrl(p.photoUrl)));
+  const used = new Set((await db.pet.findMany({ where: { photoUrl: { in: files.map(f => f.url) } }, select: { photoUrl: true } })).map(p => keyFromPhotoUrl(p.photoUrl)));
   return files.map(f => f.key).filter(k => !used.has(k));
 }

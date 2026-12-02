@@ -18,10 +18,12 @@ type Props = {
   notice?: string;
   onContact?: (kind: "whatsapp" | "call", contact: PublicPetContact) => void;
   footerNote: string;
+  // Acción opcional sobre los contactos (ficha pública real: «Encontré a esta mascota»).
+  foundAction?: React.ReactNode;
   photoCredit?: { author: string; license: string; source: string };
 };
 
-export default function PetPublicCard({ pet, as: Root = "main", preload, sizes = "(max-width: 448px) 100vw, 448px", phoneLabel = "Teléfono", notice, onContact, footerNote, photoCredit }: Props) {
+export default function PetPublicCard({ pet, as: Root = "main", preload, sizes = "(max-width: 448px) 100vw, 448px", phoneLabel = "Teléfono", notice, onContact, footerNote, foundAction, photoCredit }: Props) {
   const meta = [pet.species, pet.breed, pet.age].filter(Boolean).join(" · ");
   return <Root className="mx-auto max-w-md pb-10">
     <section className="relative">
@@ -73,6 +75,7 @@ export default function PetPublicCard({ pet, as: Root = "main", preload, sizes =
       <section className="rounded-3xl bg-[#1c1917] p-5 text-white">
         <h2 className="text-lg font-bold">Contacto autorizado</h2>
         {pet.contacts.length === 0 && <p className="mt-1 text-sm text-stone-300">Sin contactos públicos.</p>}
+        {foundAction}
         {pet.contacts.map((c, i) => <div key={c.id} className={i > 0 ? "mt-5 border-t border-white/10 pt-4" : undefined}>
           <p className="mt-1 text-sm text-stone-300">{[c.name, c.relation].filter(Boolean).join(" · ")}</p>
           {c.phone && <p className="mt-1 text-sm text-stone-400">{phoneLabel}: {c.phone}</p>}

@@ -4,9 +4,10 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import Image from "next/image";
 import QRCode from "qrcode";
 import {
-  AlertTriangle, BarChart3, Camera, Check, Copy, Download, Eye, MapPin, Nfc, Plus, QrCode, ShieldCheck, UserRound, X,
+  AlertTriangle, BarChart3, Camera, Check, Copy, Download, Eye, IdCard, MapPin, Nfc, Plus, QrCode, ShieldCheck, UserRound, X,
 } from "lucide-react";
 import PetPublicCard from "../../../../components/pet/PetPublicCard";
+import PetDigitalCard from "../../../../components/pet/PetDigitalCard";
 import { initialPets, photoCredits, type Pet, type TagStatus, type Visibility } from "./panel-data";
 
 // Con `live`, cada operación se ejecuta en el servidor y el panel se actualiza con los datos
@@ -443,6 +444,12 @@ function TagTab({ pet, update, say, live, run, busy }: { pet: Pet; update: (patc
         </div>
       </div>
     </section> : <section className={card}><p className="text-sm text-stone-600">Vincula una chapita para generar su QR de respaldo.</p></section>}
+    {url && qr && <section className={card}>
+      <h3 className="flex items-center gap-2 text-lg font-bold"><IdCard size={20} aria-hidden className="text-amber-600" /> Carnet digital</h3>
+      <p className="mt-1 text-sm text-stone-600">Identificación complementaria con el mismo QR de la chapita. No es un documento oficial.</p>
+      <div className="mt-3"><PetDigitalCard name={pet.name} species={pet.species} breed={pet.breed} age={pet.age} photo={pet.photo} photoAlt={pet.photoAlt} code={pet.tag.code} qr={qr}
+        downloadName={`carnet-${live ? "" : "demo-"}${pet.name.normalize("NFD").replace(/[^a-zA-Z0-9]/g, "").toLowerCase()}.png`} /></div>
+    </section>}
   </>;
 }
 

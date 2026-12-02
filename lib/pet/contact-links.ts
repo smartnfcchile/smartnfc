@@ -27,3 +27,22 @@ export function contactLinks(c: { phone: string | null; whatsapp: boolean; call:
 // Enlaces reales solo en producción y con habilitación explícita. En el laboratorio la simulación es obligatoria.
 export const contactLinksLive = (env: Record<string, string | undefined> = process.env) =>
   env.VERCEL_ENV === "production" && env.PET_CONTACT_LINKS === "1";
+
+// «Encontré a esta mascota»: la ubicación es voluntaria y solo viaja dentro del mensaje de WhatsApp que abre quien
+// encontró a la mascota. Nunca se envía a servidores SmartNFC.
+export function mapsLink(lat: number, lng: number): string | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return `https://www.google.com/maps?q=${lat.toFixed(5)},${lng.toFixed(5)}`;
+}
+
+export function foundMessage(petName: string, lost: boolean, maps: string | null) {
+  const name = cleanName(petName);
+  const intro = lost ? `Hola, encontré a ${name}, que figura como extraviada en su ficha SmartNFC Pet.` : `Hola, encontré a ${name} gracias a su ficha SmartNFC Pet.`;
+  return maps ? `${intro} Estoy aquí: ${maps} ¿Cómo podemos coordinar?` : `${intro} ¿Cómo podemos coordinar?`;
+}
+
+// Reescribe solo el texto de un enlace wa.me ya autorizado (mismo número); cualquier otro enlace se descarta.
+export function withWhatsappText(href: string | null | undefined, text: string): string | null {
+  const m = /^https:\/\/wa\.me\/([1-9][0-9]{7,14})\?text=/.exec(String(href ?? ""));
+  return m ? `https://wa.me/${m[1]}?text=${encodeURIComponent(text)}` : null;
+}

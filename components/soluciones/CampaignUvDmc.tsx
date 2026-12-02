@@ -68,14 +68,14 @@ export default function CampaignUvDmc({ block, stations }: { block: Block; stati
     {block.mode === "fixed" && !station && <p>Sin cobertura disponible para la estación configurada.</p>}
     <p className={styles.legal}>Una estación es una referencia. La distancia, la altitud y las condiciones locales pueden afectar su representatividad.</p>
     <p className={styles.legal}>Fuente: <a href={dmcPortal}>Dirección Meteorológica de Chile</a>.</p>
-    <section className="rounded border p-3" aria-label="Índice UV diario estimado">
-      <h3 className="font-semibold">Índice UV diario estimado · DMC</h3>
-      {block.dailyDate === localeDay && block.dailyIndex !== undefined
-        ? <p>{format.format(block.dailyIndex)} · {block.dailyDate} · Publicado por el encargado de prevención</p>
-        : <p>El encargado de prevención aún no ha publicado el índice estimado para hoy.</p>}
+    <section className="rounded border p-3" aria-label="Pronóstico oficial diario DMC">
+      <h3 className="font-semibold">Pronóstico oficial diario DMC</h3>
+      {/* Only today's explicitly entered value is shown; absent or past values are never displayed. */}
+      {block.dailyDate === localeDay && block.dailyIndex !== undefined &&
+        <p>Índice UV estimado para hoy: {format.format(block.dailyIndex)} · {block.dailyDate}</p>}
       <p><a href={dmcForecastPortal}>Consultar el pronóstico oficial de la DMC</a></p>
-      <p className={styles.legal}>La medición observada no sustituye la publicación diaria del índice estimado ni de las medidas de control del DS 594.</p>
     </section>
+    <p className={styles.legal}>La medición observada corresponde a una estación de referencia y no sustituye el pronóstico oficial diario ni las medidas de control del DS 594.</p>
     <p className={styles.tip}>Sigue las medidas preventivas y usa los elementos de protección definidos por tu empresa.</p>
     <small>SmartNFC UV — Prevención inteligente al alcance de un toque.</small>
   </section>;

@@ -60,6 +60,8 @@ function BlockFields({ scope, block, change }: { scope: { companyId: string; pro
           else next.dailyIndex = e.target.valueAsNumber;
           change(next);
         }} /></label>
+        <p className="text-xs text-slate-500 dark:text-slate-400">Opcional. La landing muestra el índice solo el día indicado; sin índice vigente, muestra únicamente el acceso al pronóstico oficial de la DMC.
+          {block.dailyDate && block.dailyIndex === undefined && " Falta el índice para la fecha indicada."}</p>
       </>;
     case "uv-forecast":
       return <>

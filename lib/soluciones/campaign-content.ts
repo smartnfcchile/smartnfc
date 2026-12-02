@@ -94,8 +94,10 @@ function validBlock(value: unknown): value is CampaignBlock {
         ["fixed", "suggested", "manual"].includes(String(value.mode)) &&
         (value.mode === "fixed" ? typeof value.stationCode === "string" && /^\d{1,12}$/.test(value.stationCode) : value.stationCode === undefined) &&
         dmcTimezones.some(zone => zone === value.timezone) &&
-        (value.dailyDate === undefined && value.dailyIndex === undefined ||
-          dmcDate(value.dailyDate) && typeof value.dailyIndex === "number" && Number.isFinite(value.dailyIndex) && value.dailyIndex >= 0);
+        // The estimated index is optional (absent = pending publication); when present it needs a date.
+        (value.dailyDate === undefined ? value.dailyIndex === undefined : dmcDate(value.dailyDate)) &&
+        (value.dailyIndex === undefined ||
+          typeof value.dailyIndex === "number" && Number.isFinite(value.dailyIndex) && value.dailyIndex >= 0);
     case "uv-forecast":
       return exact(value, [...common, "title", "latitude", "longitude", "timezone", "locationMode"]) &&
         (value.locationMode === undefined || LOCATION_MODES.some(mode => mode === value.locationMode)) &&

@@ -56,3 +56,19 @@ test("valida estaciones y mantiene el índice estimado separado y fechado", () =
   assert.throws(() => validateCampaignContent(content({ ...block, dailyIndex: 7 })));
   assert.throws(() => validateCampaignContent(content({ ...block, dailyDate: "2026-11-31", dailyIndex: 7 })));
 });
+
+test("permite retirar el índice estimado sin convertirlo en cero", () => {
+  const block = newCampaignBlock("uv-dmc", "dmc");
+  const content = (value: unknown) => ({
+    schemaVersion: 1, design: { name: "UV", color: "#123456", font: "system", style: "clean" },
+    blocks: [value], variants: [],
+  });
+  const pending = validateCampaignContent(content({ ...block, dailyDate: "2026-12-01" })).blocks[0];
+  assert.equal("dailyIndex" in pending, false);
+  const zero = validateCampaignContent(content({ ...block, dailyDate: "2026-12-01", dailyIndex: 0 })).blocks[0];
+  assert.equal(zero.type === "uv-dmc" && zero.dailyIndex, 0);
+  for (const invalid of ["", null, -1, Number.NaN, "9"]) {
+    assert.throws(() => validateCampaignContent(content({ ...block, dailyDate: "2026-12-01", dailyIndex: invalid })));
+  }
+  assert.throws(() => validateCampaignContent(content({ ...block, dailyDate: "" })));
+});

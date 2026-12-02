@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { CampaignBlock } from "../../lib/soluciones/campaign-content";
-import { dmcBand, dmcBands, dmcForecastPortal, dmcPortal, dmcQuality, selectDmcStation, type DmcStation } from "../../lib/soluciones/dmc-uv";
+import { dmcBand, dmcBands, dmcForecastPortal, dmcPortal, dmcQuality, dmcStationLabel, dmcStationOptions, selectDmcStation, type DmcStation } from "../../lib/soluciones/dmc-uv";
 import { locateOnce } from "../../lib/soluciones/smartnfc-geo";
 import styles from "./CampaignUvPremium.module.css";
 
@@ -20,15 +20,19 @@ export default function CampaignUvDmc({ block, stations }: { block: Block; stati
     const timer = setInterval(refresh, 1000);
     return () => clearInterval(timer);
   }, []);
+  // In suggested mode a manual choice overrides the location suggestion until the worker locates again.
+  const manualChoice = block.mode === "manual" || block.mode === "suggested" && !!selected;
   const station = stations.find(item => item.code === (
-    block.mode === "fixed" ? block.stationCode : block.mode === "suggested" ? suggestion?.code : selected
+    block.mode === "fixed" ? block.stationCode : manualChoice ? selected : suggestion?.code
   ));
+  const options = dmcStationOptions(stations);
   const reading = station?.reading;
   const status = now === null ? "missing" : dmcQuality(reading ?? null, now);
   const band = status === "recent" && reading ? dmcBand(reading.value) : -1;
   const label = dmcBands[band]?.label;
   const localeDay = now === null ? null : new Intl.DateTimeFormat("en-CA", { timeZone: block.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
   async function locate() {
+    setSelected("");
     setSuggestion(null);
     setMessage("Buscando una estación de referencia…");
     const result = await locateOnce({ maxAccuracyMeters: 500, timeoutMs: 10000 });
@@ -42,7 +46,7 @@ export default function CampaignUvDmc({ block, stations }: { block: Block; stati
   }
   const point = (angle: number) => [120 - 96 * Math.cos(angle), 110 - 96 * Math.sin(angle)].map(n => n.toFixed(3));
   return <section className={styles.card} aria-label="Índice UV observado">
-    <div className={styles.top}><div><h2>Índice UV observado</h2><small>{station?.name ?? "Red nacional DMC"}</small></div>
+    <div className={styles.top}><div><h2>Índice UV observado</h2><small>{station ? dmcStationLabel(station.name) : "Red nacional DMC"}</small></div>
       <span>{status === "recent" ? "RECIENTE" : status === "stale" ? "NO ACTUALIZADO" : "SIN DATOS"}</span></div>
     <div className={styles.gauge}>
       <svg viewBox="0 0 240 116" aria-hidden="true">
@@ -57,14 +61,15 @@ export default function CampaignUvDmc({ block, stations }: { block: Block; stati
     {reading && <p>{status === "stale" ? "Última medición registrada" : "Hora de medición"}: {new Intl.DateTimeFormat("es-CL", {
       timeZone: block.timezone, dateStyle: "short", timeStyle: "short",
     }).format(new Date(reading.at))} ({block.timezone})</p>}
-    {block.mode === "manual" && <label>Estación<select aria-label="Estación" className="block w-full rounded border p-2" value={selected} onChange={e => setSelected(e.target.value)}>
-      <option value="">Seleccionar estación</option>{stations.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}
-    </select></label>}
     {block.mode === "suggested" && <>
       <button type="button" disabled={!stations.length} onClick={locate}>Usar mi ubicación</button>
       {message && <p role="status">{message}</p>}
-      {suggestion && <p>Distancia de referencia: {format.format(suggestion.km)} km</p>}
+      {suggestion && !selected && <p>Distancia de referencia: {format.format(suggestion.km)} km</p>}
     </>}
+    {block.mode !== "fixed" && <label>{block.mode === "suggested" ? "O elige una estación de la red DMC" : "Estación"}<select aria-label="Estación" className="block w-full rounded border p-2" value={selected} onChange={e => { setSelected(e.target.value); if (e.target.value) setMessage(""); }}>
+      <option value="">Seleccionar estación</option>{options.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
+    </select></label>}
+    {manualChoice && station && <p className={styles.legal}>Estación elegida manualmente: es una referencia regional y no corresponde a una medición en tu ubicación exacta.</p>}
     {block.mode === "fixed" && !station && <p>Sin cobertura disponible para la estación configurada.</p>}
     <p className={styles.legal}>Una estación es una referencia. La distancia, la altitud y las condiciones locales pueden afectar su representatividad.</p>
     <p className={styles.legal}>Fuente: <a href={dmcPortal}>Dirección Meteorológica de Chile</a>.</p>

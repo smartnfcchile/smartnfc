@@ -72,3 +72,12 @@ test("permite retirar el índice estimado sin convertirlo en cero", () => {
   }
   assert.throws(() => validateCampaignContent(content({ ...block, dailyDate: "" })));
 });
+
+test("muestra nombres amigables y ordenados sin alterar los códigos", async () => {
+  const { dmcStationLabel, dmcStationOptions } = await import("../../lib/soluciones/dmc-uv");
+  assert.equal(dmcStationLabel("Mataveri  Isla de Pascua Ap."), "Mataveri Isla de Pascua Aeropuerto");
+  assert.equal(dmcStationLabel("Vallenar, Ad."), "Vallenar, Aeródromo");
+  assert.equal(dmcStationLabel("Quinta Normal, Santiago"), "Quinta Normal, Santiago");
+  const station = (code: string, name: string) => ({ code, name, latitude: 0, longitude: 0, altitude: 0, reading: null });
+  assert.deepEqual(dmcStationOptions([station("2", "Valdivia"), station("1", "Ángeles")]).map(o => o.code), ["1", "2"]);
+});

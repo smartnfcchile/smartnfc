@@ -88,3 +88,15 @@ export function selectDmcStation(stations: DmcStation[], latitude: number, longi
   }
   return best;
 }
+
+/** Display-only label: expands DMC abbreviations without altering cached data. */
+export function dmcStationLabel(name: string) {
+  return name.replace(/\s+/g, " ").trim()
+    .replace(/\bAp\.(?=$|\s|,|\))/g, "Aeropuerto")
+    .replace(/\bAd\.(?=$|\s|,|\))/g, "Aeródromo");
+}
+
+export function dmcStationOptions(stations: DmcStation[]) {
+  return stations.map(station => ({ code: station.code, label: dmcStationLabel(station.name) }))
+    .sort((a, b) => a.label.localeCompare(b.label, "es"));
+}

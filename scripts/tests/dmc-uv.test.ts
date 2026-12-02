@@ -81,3 +81,30 @@ test("muestra nombres amigables y ordenados sin alterar los códigos", async () 
   const station = (code: string, name: string) => ({ code, name, latitude: 0, longitude: 0, altitude: 0, reading: null });
   assert.deepEqual(dmcStationOptions([station("2", "Valdivia"), station("1", "Ángeles")]).map(o => o.code), ["1", "2"]);
 });
+
+test("intervalo DMC configurable con mínimo de 15 minutos", async () => {
+  const { dmcIntervalMs } = await import("../../lib/soluciones/dmc-uv");
+  assert.equal(dmcIntervalMs(undefined), 15 * 60_000);
+  assert.equal(dmcIntervalMs("30"), 30 * 60_000);
+  for (const value of ["5", "0", "-1", "abc", "1.5", ""]) assert.equal(dmcIntervalMs(value), 15 * 60_000);
+  assert.equal(dmcIntervalMs("9999"), 1440 * 60_000);
+});
+
+test("la ruta cron DMC queda desactivada por defecto y protegida", async () => {
+  const { GET } = await import("../../app/api/cron/dmc-uv/route");
+  const keys = ["SMARTNFC_DMC_UV_AUTO", "SMARTNFC_DMC_UV", "CRON_SECRET", "SMARTNFC_DMC_USER", "SMARTNFC_DMC_TOKEN"] as const;
+  const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  const call = (auth?: string) => GET(new Request("http://127.0.0.1/api/cron/dmc-uv", auth ? { headers: { authorization: auth } } : {}));
+  try {
+    for (const key of keys) delete process.env[key];
+    assert.equal((await call()).status, 404);
+    Object.assign(process.env, { SMARTNFC_DMC_UV_AUTO: "1", SMARTNFC_DMC_UV: "1", CRON_SECRET: "test-only-cron-secret" });
+    assert.equal((await call()).status, 401);
+    assert.equal((await call("Bearer otro")).status, 401);
+    const missing = await call("Bearer test-only-cron-secret");
+    assert.equal(missing.status, 503);
+    assert.doesNotMatch(await missing.text(), /DMC_USER|TOKEN|meteochile/i);
+  } finally {
+    for (const key of keys) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+  }
+});

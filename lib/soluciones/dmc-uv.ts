@@ -100,3 +100,9 @@ export function dmcStationOptions(stations: DmcStation[]) {
   return stations.map(station => ({ code: station.code, label: dmcStationLabel(station.name) }))
     .sort((a, b) => a.label.localeCompare(b.label, "es"));
 }
+
+/** Minimum spacing between national DMC queries. Default 15 min; never below 15 min; at most daily. */
+export function dmcIntervalMs(value = process.env.SMARTNFC_DMC_UV_INTERVAL_MINUTES) {
+  const minutes = value && /^\d{1,4}$/.test(value.trim()) ? Number(value) : 15;
+  return Math.min(Math.max(minutes, 15), 1440) * 60_000;
+}

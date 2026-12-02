@@ -1,9 +1,8 @@
 import { get } from "node:https";
 import { prisma } from "../prisma";
-import { parseDmcUv, type DmcStation } from "./dmc-uv";
+import { dmcIntervalMs, parseDmcUv, type DmcStation } from "./dmc-uv";
 
 const endpoint = "https://climatologia.meteochile.gob.cl/application/servicios/getRecienteUvb";
-const interval = 15 * 60_000;
 
 export async function readDmcUv(): Promise<DmcStation[]> {
   if (process.env.SMARTNFC_DMC_UV !== "1") return [];
@@ -13,14 +12,15 @@ export async function readDmcUv(): Promise<DmcStation[]> {
   } catch { return []; }
 }
 
-// A manual CLI is the sole caller. Public pages only read the last snapshot.
+// Callers: the manual CLI and the disabled-by-default cron route. Public pages only read the last snapshot.
+// The advisory lock plus attemptedAt strictly enforce the configured interval across manual and automatic callers.
 export async function ingestDmcUv(load: () => Promise<unknown> = fetchDmcUv) {
   const reserved = await prisma.$transaction(async tx => {
     const [lock] = await tx.$queryRaw<{ locked: boolean }[]>`SELECT pg_try_advisory_xact_lock(745102, 30) AS locked`;
     if (!lock?.locked) return null;
     const previous = await tx.dmcUvSnapshot.findUnique({ where: { id: 1 } });
     const now = new Date();
-    if (previous && +now - +previous.attemptedAt < interval) return null;
+    if (previous && +now - +previous.attemptedAt < dmcIntervalMs()) return null;
     await tx.dmcUvSnapshot.upsert({ where: { id: 1 }, create: { id: 1, stations: [], attemptedAt: now }, update: { attemptedAt: now } });
     return { at: now, previous: Array.isArray(previous?.stations) ? previous.stations as unknown as DmcStation[] : [] };
   });

@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/dmc-uv",
+      "schedule": "*/15 * * * *"
+    }
+  ]
+}

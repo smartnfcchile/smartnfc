@@ -7,7 +7,7 @@ import { Sun, Moon, Laptop, ShieldCheck } from "lucide-react";
 import SmartNFCLogo from "../../../components/brand/SmartNFCLogo";
 import SmartNFCIcon from "../../../components/brand/SmartNFCIcon";
 
-export default function ConfiguracionClient({ canEditPolicy = false }: { canEditPolicy?: boolean }) {
+export default function ConfiguracionClient({ canEditPolicy = false, showBrandPreview = true }: { canEditPolicy?: boolean; showBrandPreview?: boolean }) {
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
 
@@ -125,7 +125,7 @@ export default function ConfiguracionClient({ canEditPolicy = false }: { canEdit
       </div>
 
       {/* Sección Vista Previa de Logotipo (Requisito 4) */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800/80 rounded-3xl p-6 shadow-sm space-y-6">
+      {showBrandPreview && <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800/80 rounded-3xl p-6 shadow-sm space-y-6">
         <div className="space-y-1 text-left">
           <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
             Identidad Visual de SmartNFC
@@ -170,7 +170,7 @@ export default function ConfiguracionClient({ canEditPolicy = false }: { canEdit
             </div>
           </div>
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

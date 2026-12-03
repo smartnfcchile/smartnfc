@@ -1,6 +1,8 @@
 import { resend } from "./resend";
 import React from "react";
 import { render } from "@react-email/render";
+import { deliverToLabOutbox, labOutboxEnabled } from "./lab-outbox";
+import { deliverToPreviewOutbox, previewOutboxRequested } from "./preview-outbox";
 
 interface SendEmailParams {
   to: string;
@@ -9,6 +11,11 @@ interface SendEmailParams {
 }
 
 export async function sendEmail({ to, subject, react }: SendEmailParams) {
+  // Laboratorio: buzón simulado, sin Resend ni correos reales (ver lab-outbox.ts).
+  if (labOutboxEnabled()) return deliverToLabOutbox({ to, subject, html: await render(react) });
+  // Preview de laboratorio Pet: buzón simulado en la base Pet. Nunca recurre a Resend (ver preview-outbox.ts).
+  if (previewOutboxRequested()) return deliverToPreviewOutbox({ to, subject, html: await render(react) });
+
   // 4. Verificar configuración antes de intentar enviar (Requisito 4)
   const resendApiKey = process.env.RESEND_API_KEY;
   const from = process.env.EMAIL_FROM;

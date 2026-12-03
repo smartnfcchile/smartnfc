@@ -10,9 +10,11 @@ export const BASE = ["PROFILE", "PROFILE_EDIT", "CONTACT_AND_SOCIAL", "CUSTOM_LI
 export const PRO = ["CRM", "LEAD_CAPTURE", "ANALYTICS"] as const;
 export const TEAM = [...PRO, "TEAM_MANAGEMENT", "COMPANY_AGGREGATED_ANALYTICS", "PROFILE_EDIT_POLICY"] as const;
 export const LOCAL = ["LOCAL_ACCESS", "LOCAL_TOUCHPOINTS", "LOCAL_GOOGLE_REVIEW", "LOCAL_WHATSAPP", "LOCAL_SOCIAL", "LOCAL_CLUB", "LOCAL_PROMOTION", "LOCAL_MENU", "LOCAL_SMART_LANDING", "LOCAL_SUBSCRIBERS", "LOCAL_REPORTS", "LOCAL_EXPORTS"] as const;
-export const CAPABILITIES = [...BASE, ...TEAM, ...LOCAL] as const;
+// SmartNFC Pet: derecho permanente por chapita activada (D3). Independiente de Empresas y Local.
+export const PET = ["PET_PROFILES"] as const;
+export const CAPABILITIES = [...BASE, ...TEAM, ...LOCAL, ...PET] as const;
 export type Capability = typeof CAPABILITIES[number];
-export const LIMITS = ["MAX_IDENTITIES", "MAX_LOCATIONS", "MAX_TOUCHPOINTS_PER_LOCATION", "LEGACY_MAX_CAMPAIGNS", "LEGACY_MAX_TOUCHPOINTS"] as const;
+export const LIMITS = ["MAX_IDENTITIES", "MAX_LOCATIONS", "MAX_TOUCHPOINTS_PER_LOCATION", "LEGACY_MAX_CAMPAIGNS", "LEGACY_MAX_TOUCHPOINTS", "MAX_PETS"] as const;
 export type Limit = typeof LIMITS[number];
 type Offer = { product: "EMPRESAS" | "LOCAL"; name: string; capabilities: readonly Capability[]; identities?: number; locations?: number; points?: number; monthlyClp?: number; annualClp?: number; contract?: boolean };
 export const DIGITAL_CATALOG = {

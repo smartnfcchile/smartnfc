@@ -1,6 +1,7 @@
 import React from "react";
 import type { Metadata } from "next";
 import SuperadminSidebar from "./SuperadminSidebar";
+import { petFlagOn } from "../../lib/pet/flags";
 import PanelSessionGuard from "../../components/PanelSessionGuard";
 import { requireSuperadminPage } from "./access";
 
@@ -17,7 +18,7 @@ export default async function SuperadminLayout({
     <div data-panel-content className="min-h-screen bg-slate-50 dark:bg-[#07101F] text-slate-900 dark:text-white flex flex-col lg:flex-row transition-colors duration-200">
       {/* Barra lateral de Superadministración */}
       <PanelSessionGuard />
-      <SuperadminSidebar />
+      <SuperadminSidebar petEnabled={petFlagOn()} />
 
       {/* Contenedor de contenido */}
       <div className="flex-grow lg:pl-64 flex flex-col min-w-0">

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import { notFound } from "next/navigation";
-import { Building, ChevronRight, ClipboardCheck, Cog, Factory, FireExtinguisher, Fish, HardHat, Landmark, Layers3, MapPinned, Mountain, Nfc, ScanLine, Settings2, ShieldCheck, Sun, TrendingUp, Zap, type LucideIcon } from "lucide-react";
+import { Building, ChevronRight, KeyRound, ClipboardCheck, Cog, Factory, FireExtinguisher, Fish, HardHat, Landmark, Layers3, MapPinned, Mountain, Nfc, ScanLine, Settings2, ShieldCheck, Sun, TrendingUp, Zap, type LucideIcon } from "lucide-react";
 import { CtaBand, CtaButton, Hero, Section, SectionHeading, SiteShell } from "../../components/site";
 import CampaignLandingContent from "../../components/soluciones/CampaignLandingContent";
 import SolucionesQuote from "../../components/soluciones/SolucionesQuote";
@@ -9,6 +9,7 @@ import styles from "../../components/soluciones/soluciones.module.css";
 import { SOLUCIONES_ASSETS as A } from "../../content/soluciones/assets";
 import { SOLUCIONES_BENEFITS, SOLUCIONES_CARDS, SOLUCIONES_SECTORS, SOLUCIONES_STEPS, STATUS_LABEL, WA_DEMO } from "../../content/soluciones/landing";
 import { quoteHref } from "../../content/soluciones/quote";
+import { SALES_WHATSAPP_DIGITS } from "../../content/locales/contact";
 import { uvDemo, uvImage } from "../../lib/soluciones/uv-demo";
 
 // Landing Soluciones NFC. En producción responde 404 hasta definir SOLUCIONES_LANDING_ENABLED=1; no se indexa.
@@ -20,6 +21,8 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
+const WA_LLAVEROS = `https://wa.me/${SALES_WHATSAPP_DIGITS}?text=${encodeURIComponent("Hola, quiero cotizar llaveros NFC multicampaña de SmartNFC.")}`;
+
 const CARD_ICONS: Record<(typeof SOLUCIONES_CARDS)[number]["id"], LucideIcon> = { uv: Sun, extintores: FireExtinguisher, turismo: MapPinned, seguridad: ShieldCheck };
 const STEP_ICONS = [ClipboardCheck, Nfc, ScanLine] as const;
 const BENEFIT_ICONS = [Zap, Cog, TrendingUp, Layers3] as const;
@@ -30,8 +33,8 @@ export default function SolucionesNfcPage() {
   const demoRoutes = process.env.VERCEL_ENV !== "production"; // /demo/uv-2 solo existe fuera de producción
   return (
     <SiteShell current="soluciones">
-      <Hero id="s-h1" eyebrow="Soluciones NFC" title={<>Conectamos el mundo físico con el <span>digital.</span></>}
-        lead="Transformamos equipos, espacios y servicios en puntos inteligentes de información, seguridad y gestión."
+      <Hero id="s-h1" eyebrow="Soluciones NFC" title={<>Transformamos tu operación en una red de <span>puntos inteligentes.</span></>}
+        lead="Equipos, espacios y servicios conectados a información, seguridad y gestión con un toque NFC o un código QR."
         actions={<><CtaButton href="#cotizador" variant="accent">Cotizar mi proyecto</CtaButton><CtaButton href={WA_DEMO} variant="ghost" external>Solicitar demostración</CtaButton></>}
         badges={[{ icon: ShieldCheck, label: "Más seguridad y prevención" }, { icon: Layers3, label: "Trazabilidad" }, { icon: Settings2, label: "Información actualizable" }, { icon: Cog, label: "Operación eficiente" }]}
         image={A.hero} />
@@ -55,6 +58,24 @@ export default function SolucionesNfcPage() {
         </ul>
       </Section>
 
+      <Section labelledBy="s-dest" tone="soft" tight>
+        <SectionHeading id="s-dest" align="center" eyebrow="Aplicaciones destacadas" title="Cada objeto, un punto de información." />
+        <ul className={styles.highlights}>
+          <li>
+            <span className={styles.flowIcon} aria-hidden="true"><FireExtinguisher size={26} /></span>
+            <h3>Extintores identificados uno a uno</h3>
+            <p>Cada extintor tiene su propio punto NFC y QR con número, ubicación, agente, capacidad, clase y fecha de próxima mantención. La información se actualiza sin cambiar la etiqueta.</p>
+            <a className={styles.cardCta} href={quoteHref("extintores")}>Cotizar gestión de extintores<ChevronRight size={16} aria-hidden="true" /></a>
+          </li>
+          <li>
+            <span className={styles.flowIcon} aria-hidden="true"><KeyRound size={26} /></span>
+            <h3>Llaveros multicampaña</h3>
+            <p>Llaveros NFC personalizados con tu marca para entregar a clientes, colaboradores o visitantes. Tu organización cambia la campaña que abren sin reemplazar el llavero.</p>
+            <a className={styles.cardCta} href={WA_LLAVEROS} target="_blank" rel="noopener noreferrer">Cotizar llaveros multicampaña<ChevronRight size={16} aria-hidden="true" /></a>
+          </li>
+        </ul>
+      </Section>
+
       <Section labelledBy="s-como" tone="soft" tight>
         <SectionHeading id="s-como" align="center" eyebrow="Cómo funciona" title="De la necesidad al punto inteligente." />
         <ol className={styles.flow}>
@@ -75,7 +96,7 @@ export default function SolucionesNfcPage() {
         <div className={styles.action}>
           <div className={styles.actionText}>
             <SectionHeading id="s-acc" eyebrow="Tecnología en acción" title="Así se ve un punto de Prevención UV."
-              lead="Esta es la página de demostración de la campaña UV de SmartNFC, con el mismo componente que se abre al acercar el celular a un punto en faena." />
+              lead="Esta es la página de demostración de la campaña UV de SmartNFC, con el mismo componente que se abre al acercar el celular a un punto en faena. Es informativa: los valores mostrados son de ejemplo y no corresponden a mediciones actuales." />
             <ul className={styles.actionList}>
               <li><Sun size={20} aria-hidden="true" />Escala de radiación UV y recomendaciones de protección.</li>
               <li><Building size={20} aria-hidden="true" />Contenido administrado por la organización.</li>

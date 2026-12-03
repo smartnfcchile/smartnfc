@@ -118,3 +118,10 @@
 @media(min-width:900px){.legal{padding:14px 40px}}
 .legal p{margin:0}
 @media(min-width:1100px) and (max-width:1299px){.cardBody{padding:14px 14px 16px}.cardCta{padding:0 8px;font-size:13.5px;white-space:nowrap;gap:2px}}
+
+/* C1.1 · Aplicaciones destacadas: extintores individuales y llaveros multicampaña. */
+.highlights{display:grid;gap:16px;max-width:1100px;margin:26px auto 0;padding:0;list-style:none}
+.highlights li{display:grid;gap:10px;align-content:start;padding:26px;border:1px solid #e1e6ee;border-radius:22px;background:#fff;box-shadow:0 12px 30px #08183a10}
+.highlights h3{margin:4px 0 0;font-size:21px;font-weight:700;color:#08183a}
+.highlights p{margin:0;color:#4b5768;line-height:1.6}
+@media(min-width:820px){.highlights{grid-template-columns:1fr 1fr}}

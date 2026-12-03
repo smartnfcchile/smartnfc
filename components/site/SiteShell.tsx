@@ -7,11 +7,11 @@ import styles from "./site.module.css";
 
 import { cartEnabled } from "../../lib/cart/rules";
 
-/** B3.1: el icono del carrito de demostración solo aparece en Mascotas y en el carrito (Personas tiene su propio encabezado). */
-export default function SiteShell({ current, cart = false, children }: { current?: SiteLineId; cart?: boolean; children: ReactNode }) {
+/** C1.1: encabezado y pie únicos en todas las páginas comerciales; el carrito de cotización aparece en todas mientras esté habilitado. */
+export default function SiteShell({ current, children }: { current?: SiteLineId; cart?: boolean; children: ReactNode }) {
   return (
     <div className={styles.shell}>
-      <SiteHeader current={current} showCart={cartEnabled() && (cart || current === "mascotas")} />
+      <SiteHeader current={current} showCart={cartEnabled()} />
       <main id="contenido" tabIndex={-1}>{children}</main>
       <SiteFooter />
     </div>

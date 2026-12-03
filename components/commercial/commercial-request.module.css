@@ -15,7 +15,7 @@
 .actions > *{flex:1 1 200px;width:auto}
 /* Botones propios: el panel se usa en cinco páginas con hojas de estilo distintas y no debe depender de variables globales. */
 .btn,.btnGhost{display:inline-flex;align-items:center;justify-content:center;min-height:50px;padding:0 24px;border-radius:14px;font:inherit;font-size:15px;font-weight:800;text-decoration:none;cursor:pointer}
-.btn{border:0;background:#246bfd;color:#fff}
+.btn{border:0;background:#0a84d6;color:#fff}
 .btn:hover{background:#1459e8;color:#fff}
 .btn:disabled{opacity:.6;cursor:progress}
 .btnGhost{border:1.5px solid #cfd6df;background:#fff;color:#08183a}

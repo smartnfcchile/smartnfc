@@ -4,11 +4,11 @@
 .onDark{color:#fff}.onDark:hover{background:#ffffff14}
 .onLight{color:var(--ink,#08183a)}.onLight:hover{background:#08183a0d}
 .count{position:absolute;top:2px;right:0;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#f97316;color:#fff;font-size:11.5px;font-weight:800;line-height:20px;text-align:center}
-.add{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border-radius:12px;border:1.5px solid #246bfd;background:#fff;color:#1d4fd7;font-weight:750;font-size:14.5px;cursor:pointer}
+.add{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border-radius:12px;border:1.5px solid #0a84d6;background:#fff;color:#0a6fb3;font-weight:750;font-size:14.5px;cursor:pointer}
 .add:hover{background:#eef4ff}
-.add:focus-visible{outline:3px solid #246bfd;outline-offset:2px}
+.add:focus-visible{outline:3px solid #0a84d6;outline-offset:2px}
 .added{font-size:13.5px;color:#0f7a43;margin-left:10px}
-.added a{color:#1d4fd7;font-weight:700;text-decoration:underline}
+.added a{color:#0a6fb3;font-weight:700;text-decoration:underline}
 .addRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
 
 .page{max-width:1080px;margin:0 auto;padding:28px 16px 56px;color:#08183a}
@@ -18,9 +18,10 @@
 @media(min-width:900px){.layout{grid-template-columns:1fr 340px;align-items:start}}
 .lines{list-style:none;margin:0;padding:0;display:grid;gap:12px}
 .lineItem{display:grid;gap:10px;padding:16px;border-radius:16px;border:1px solid #dbe4f3;background:#fff}
-.lineHead{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}
+.lineHead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
+.lineHead .thumb+span{flex:1;min-width:0}
 .name{font-weight:800;font-size:16.5px}
-.tag{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#eef4ff;color:#1d4fd7;font-size:12px;font-weight:700;vertical-align:middle}
+.tag{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#eef4ff;color:#0a6fb3;font-size:12px;font-weight:700;vertical-align:middle}
 .tagPet{background:#fff4e5;color:#b45309}
 .muted{color:#5b6b86;font-size:13.5px}
 .note{margin:0;color:#5b6b86;font-size:13.5px}
@@ -57,3 +58,6 @@
 .choices{display:flex;flex-wrap:wrap;gap:10px}
 .choice{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border-radius:12px;border:1.5px solid #c9d6ec;font-weight:700;cursor:pointer}
 .ghost{min-height:44px;padding:0 14px;border-radius:12px;border:1.5px dashed #f59e0b;background:#fffbeb;color:#7c4a03;font-weight:700;cursor:pointer}
+/* C1.1 · Carrito de cotización: miniaturas y campos pendientes visibles. */
+.thumb{flex:none;width:64px;height:48px;border-radius:10px;object-fit:cover;background:#eef2f7;border:1px solid #e1e6ee}
+.missing{margin:4px 0 0;padding:8px 12px;border-radius:10px;background:#fff6e0;color:#7a4a00;font-size:13.5px;font-weight:600}

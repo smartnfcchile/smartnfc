@@ -7,6 +7,13 @@ import { CART_MAX_QTY } from "../../lib/cart/products";
 import { PERSONALIZATION } from "../../lib/cart/personalization";
 import { usePricedCart } from "./usePricedCart";
 import OrderSummary from "./OrderSummary";
+import { cartQuoteUrl } from "../../lib/cart/quote-message";
+
+/** Miniaturas con imágenes existentes de cada línea. */
+const THUMBS: Record<StoredItem["id"], string> = {
+  CARD: "/images/personas/persona-tarjeta.webp", CARD_REPLACEMENT: "/images/personas/persona-tarjeta.webp",
+  PET_TAG: "/images/mascotas/mascotas-chapita.webp", PET_TAG_CUSTOM: "/images/mascotas/mascotas-chapita.webp", PET_TAG_REPLACEMENT: "/images/mascotas/mascotas-chapita.webp",
+};
 import styles from "./cart.module.css";
 
 export default function CartView({ notice, quoteText }: { notice: string; quoteText: string }) {
@@ -18,7 +25,7 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
 
   return (
     <div className={styles.page}>
-      <h1 className={styles.title}>Tu carrito</h1>
+      <h1 className={styles.title}>Carrito de cotización</h1>
       <p className={styles.demo} role="note">{notice}</p>
       {!items.length ? (
         <div className={styles.empty}>
@@ -36,6 +43,8 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
                 return (
                   <li key={l.id} className={styles.lineItem}>
                     <div className={styles.lineHead}>
+                      {/* eslint-disable-next-line @next/next/no-img-element -- miniatura decorativa de un recurso local existente */}
+                      <img src={THUMBS[l.id]} alt="" width={64} height={48} className={styles.thumb} loading="lazy" />
                       <span className={styles.name}>{l.name}<span className={`${styles.tag} ${l.line === "mascotas" ? styles.tagPet : ""}`}>{l.line === "mascotas" ? "Mascotas" : "Personas"}</span></span>
                       <span className={styles.muted}>{l.unitText} c/u · {l.charge.type === "one_time" ? "pago único" : l.charge.interval === "year" ? "cada año" : "cada mes"} · IVA incluido</span>
                     </div>
@@ -50,7 +59,8 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
                               {f.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                             </select>
                           </label>))}
-                        {spec.pending.length > 0 && <p className={styles.pending}>Por definir por SmartNFC: {spec.pending.join("; ")}.</p>}
+                        {l.personalization?.missing.length ? <p className={styles.missing}>Falta elegir: {l.personalization.missing.join(", ")}.</p> : null}
+                        {spec.pending.length > 0 && <p className={styles.pending}>Lo coordinamos contigo al cotizar: {spec.pending.join("; ").toLowerCase()}.</p>}
                       </div>
                     )}
                     <div className={styles.controls}>
@@ -70,13 +80,16 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
             {state.kind === "loading" && <p className={styles.muted} role="status">Calculando…</p>}
           </section>
           {state.kind === "ok" ? (
-            <OrderSummary cart={state.cart} deliveryHint="Se elige en el paso siguiente">
-              <Link href="/carrito/compra" className={styles.next}>Continuar con los datos de compra</Link>
+            <OrderSummary cart={state.cart} deliveryHint={state.cart.checkoutEnabled ? "Se elige en el paso siguiente" : "Por confirmar"}>
+              {state.cart.checkoutEnabled
+                ? <Link href="/carrito/compra" className={styles.next}>Continuar con los datos de compra</Link>
+                : <a href={cartQuoteUrl(state.cart)} target="_blank" rel="noopener noreferrer" className={styles.next}>Solicitar cotización por WhatsApp</a>}
+              {!state.cart.checkoutEnabled && <p className={styles.note}>Se abrirá WhatsApp con tu cotización lista. Tú decides si enviarla; no guardamos tus datos.</p>}
               <Link href="/personas#precio" className={styles.continue}>Seguir en Personas</Link>
               <Link href="/mascotas#catalogo" className={styles.continue}>Seguir en Mascotas</Link>
               <button type="button" className={styles.remove} onClick={clearCart}>Vaciar carrito</button>
             </OrderSummary>
-          ) : <aside className={styles.summary} aria-label="Resumen del pedido"><p className={styles.muted}>Calculando…</p></aside>}
+          ) : <aside className={styles.summary} aria-label="Resumen de tu cotización"><p className={styles.muted}>Calculando…</p></aside>}
         </div>
       )}
     </div>

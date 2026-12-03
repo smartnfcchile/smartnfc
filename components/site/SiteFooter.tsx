@@ -3,6 +3,7 @@ import Link from "next/link";
 import SmartNFCLogo from "../brand/SmartNFCLogo";
 import SocialLinks from "../brand/SocialLinks";
 import { SITE_ACCESS, SITE_LINES } from "../../content/site";
+import { PRIVACY_CONTROLLER } from "../../content/legal/privacy";
 import styles from "./site.module.css";
 
 export default function SiteFooter() {
@@ -10,7 +11,7 @@ export default function SiteFooter() {
     <footer className={styles.footer}>
       <div className={`${styles.wrap} ${styles.footerGrid}`}>
         <div>
-          <SmartNFCLogo size={32} variant="dark" />
+          <SmartNFCLogo size={45} variant="dark" />
           <p className={styles.footerLead}>Conectamos el mundo físico con el digital.</p>
           <SocialLinks tone="light" />
         </div>
@@ -28,6 +29,12 @@ export default function SiteFooter() {
           <a href={SITE_ACCESS.whatsapp.href} target="_blank" rel="noopener noreferrer">Contacto por WhatsApp</a>
           <Link href={SITE_ACCESS.privacy.href} prefetch={false}>{SITE_ACCESS.privacy.label}</Link>
         </nav>
+        <div className={styles.footerContact}>
+          <b>Contacto comercial</b>
+          <p>Cotizaciones, demostraciones y pedidos.</p>
+          <a href={SITE_ACCESS.whatsapp.href} target="_blank" rel="noopener noreferrer" className={styles.footerWa}>WhatsApp {PRIVACY_CONTROLLER.whatsappDisplay}</a>
+          <a href={`mailto:${PRIVACY_CONTROLLER.email}`}>{PRIVACY_CONTROLLER.email}</a>
+        </div>
       </div>
       <div className={styles.wrap}><p className={styles.footerBottom}>© 2026 SmartNFC · Valdivia, Chile</p></div>
     </footer>

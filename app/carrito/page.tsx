@@ -6,7 +6,7 @@ import CartView from "../../components/cart/CartView";
 import { CART_DEMO_NOTICE, CART_QUOTE_TEXT, cartEnabled } from "../../lib/cart/rules";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Carrito de demostración · SmartNFC", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "Carrito de cotización · SmartNFC", robots: { index: false, follow: false } };
 
 export default function CarritoPage() {
   if (!cartEnabled()) notFound();

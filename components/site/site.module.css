@@ -128,7 +128,14 @@ a.navLink:hover{color:#fff;background:#ffffff12}
 .footerNav a{color:#dbe5f6;font-weight:500;transition:color .2s var(--ease)}
 .footerNav a:hover{color:var(--cyan)}
 .footerBottom{margin-top:22px;padding-top:16px;border-top:1px solid #ffffff1f}
-@media(min-width:720px){.footerGrid{grid-template-columns:1.4fr 1fr 1fr}}
+.footerContact{display:grid;gap:8px;align-content:start}
+.footerContact b{color:#fff;font-weight:650}
+.footerContact p{margin:0;line-height:1.5}
+.footerContact a{color:#dbe5f6;font-weight:550}
+.footerContact a:hover{color:var(--cyan)}
+.footerContact .footerWa{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 18px;border-radius:12px;background:var(--cyan);color:#04132e;font-weight:700;justify-self:start}
+.footerContact .footerWa:hover{background:#4fe0f0;color:#04132e}
+@media(min-width:720px){.footerGrid{grid-template-columns:1.3fr 1fr 1fr 1.2fr}}
 
 /* Rejilla utilitaria para tarjetas */
 .grid{display:grid;gap:16px}
@@ -171,6 +178,7 @@ a.navLink:hover{color:#fff;background:#ffffff12}
 .heroBadges{display:grid;grid-template-columns:1fr 1fr;gap:10px 18px;margin:14px 0 0;padding:0;list-style:none;font-size:13.5px;font-weight:500;color:#dbe5f6}
 .heroBadges li{display:flex;align-items:center;gap:10px;min-height:36px;line-height:1.3}
 .heroBadges svg{color:var(--cyan);flex:none}
+.imageNote{position:absolute;right:12px;bottom:12px;z-index:2;padding:3px 10px;border-radius:999px;background:#08183acc;color:#e7ecf3;font-size:11px;font-weight:500}
 .heroExtra{margin:2px 0 0;font-size:14.5px;color:#d6e1f3}
 .heroExtra a{color:#fff;font-weight:600;text-decoration:underline;text-underline-offset:3px;display:inline-flex;align-items:center;min-height:44px}
 @media(min-width:900px){
@@ -200,3 +208,9 @@ a.navLink:hover{color:#fff;background:#ffffff12}
   .hero[data-tone="warm"] .heroBadges li+li{border-left-color:#08183a22}
   .hero[data-tone="warm"] .heroInner{min-height:min(560px,72vh);padding-block:52px}
 }
+
+/* C1.1 · Preguntas frecuentes: indicador de expansión único en todas las páginas comerciales (no afecta al menú). */
+.shell main details>summary{display:flex;align-items:center;gap:12px;list-style:none;cursor:pointer}
+.shell main details>summary::-webkit-details-marker{display:none}
+.shell main details>summary::after{content:"";flex:none;margin-left:auto;width:9px;height:9px;border-right:2.5px solid var(--sky-d);border-bottom:2.5px solid var(--sky-d);transform:translateY(-2px) rotate(45deg);transition:transform .2s var(--ease)}
+.shell main details[open]>summary::after{transform:translateY(2px) rotate(-135deg)}

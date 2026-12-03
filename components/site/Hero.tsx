@@ -11,12 +11,15 @@ type Props = {
   image: { file: string; width: number; height: number; alt: string };
   tone?: "dark" | "warm";
   extra?: ReactNode;
+  /** Leyenda sobre la fotografía, p. ej. «Imagen ilustrativa». */
+  imageNote?: string;
 };
 
-export default function Hero({ id, eyebrow, title, lead, actions, badges, image, tone = "dark", extra }: Props) {
+export default function Hero({ id, eyebrow, title, lead, actions, badges, image, tone = "dark", extra, imageNote }: Props) {
   return (
     <section className={styles.hero} data-tone={tone} aria-labelledby={id}>
       <Image src={image.file} alt={image.alt} fill preload sizes="100vw" className={styles.heroImg} />
+      {imageNote ? <span className={styles.imageNote}>{imageNote}</span> : null}
       <div className={`${styles.wrap} ${styles.heroInner}`}>
         <div className={styles.heroText}>
           {eyebrow ? <p className={styles.heroEyebrow}>{eyebrow}</p> : null}

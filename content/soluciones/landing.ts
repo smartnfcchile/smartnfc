@@ -6,7 +6,7 @@ export const WA_DEMO = waSol("Hola, quiero solicitar una demostración de Soluci
 
 export const SOLUCIONES_CARDS = [
   { id: "uv", title: "Radiación UV", asset: "uv", status: "available", cta: "Cotizar solución UV", text: "Información de prevención y cuidado de la salud en faena, accesible desde el punto NFC." },
-  { id: "extintores", title: "Extintores", asset: "extintores", status: "proposal", cta: "Cotizar gestión de extintores", text: "Información, mantención y trazabilidad de cada equipo con un toque." },
+  { id: "extintores", title: "Extintores", asset: "extintores", status: "proposal", cta: "Cotizar gestión de extintores", text: "Identificación individual de cada extintor y su próxima mantención, con un toque." },
   { id: "turismo", title: "Turismo Inteligente", asset: "turismo", status: "proposal", cta: "Cotizar proyecto turístico", text: "Destinos conectados con información útil y actualizable para visitantes." },
   { id: "seguridad", title: "Seguridad Ciudadana", asset: "seguridad", status: "proposal", cta: "Cotizar proyecto municipal", text: "Puntos con información para la comunidad en espacios públicos. No reemplaza los servicios de emergencia." },
 ] as const;

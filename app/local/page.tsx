@@ -2,17 +2,17 @@
 // Todos los precios y condiciones salen de lib/commercial/public-offers.ts (F1). Sin Club (D9), sin captura de
 // datos (D6) y sin contratación inmediata (D16). El resultado económico y la solicitud final (F3) viven en LocalesFlow.
 import type { Metadata } from "next";
-import Link from "next/link";
-import SmartNFCLogo from "../../components/brand/SmartNFCLogo";
+import SiteShell from "../../components/site/SiteShell";
 import LocalesFlow from "../../components/locales/LocalesFlow";
 import SupportToken from "../../components/locales/SupportToken";
 import { PACK_3_MINI_CLP, PACK_5_MINI_CLP, TAX_NOTE, formatCLP, getPublicOffer, priceOf } from "../../lib/commercial/public-offers";
 import { MAX_POINT_ACTIONS } from "../../lib/local/public-actions";
-import { SALES_WHATSAPP_DIGITS } from "../../content/locales/contact";
-import { PRIVACY_PATH } from "../../content/legal/privacy";
 import JsonLd from "../../components/seo/JsonLd";
-import SocialLinks from "../../components/brand/SocialLinks";
 import { faqSchema, graph, organizationSchema, serviceSchema } from "../../lib/seo/structured-data";
+import Image from "next/image";
+import { BarChart3, MousePointerClick, CalendarRange } from "lucide-react";
+import { CtaButton, Hero } from "../../components/site";
+import { SUPPORT_ASSETS } from "../../content/locales/assets";
 import styles from "./local.module.css";
 
 const title = "SmartNFC Locales | Puntos NFC y QR para tu negocio";
@@ -26,14 +26,18 @@ export const metadata: Metadata = {
     images: [{ url: "/images/locales/local-og.jpg", width: 1200, height: 630, alt: "Comedor de un restaurante de ejemplo con puntos SmartNFC Locales" }] },
 };
 
-const WHATSAPP = `https://wa.me/${SALES_WHATSAPP_DIGITS}?text=${encodeURIComponent("Hola, quiero información sobre SmartNFC para mi local.")}`;
-
 const FEATURES = [
   { t: "Tu marca en cada punto", d: "Una página con el logo, la portada y los colores de tu local." },
   { t: "Las acciones que tú eliges", d: `WhatsApp, reseñas en Google, redes sociales, carta, promociones, ubicación y teléfono. Hasta ${MAX_POINT_ACTIONS} acciones por punto, en el orden que quieras.` },
   { t: "Promociones con vigencia", d: "Cada promoción puede tener fecha de inicio y de término." },
   { t: "Cambia sin reimprimir", d: "El mismo NFC y QR sirven aunque cambies lo que abre el punto." },
-  { t: "Visitas y clics por acción", d: "Métricas por período: hoy, esta semana, la semana pasada, este mes o un rango que elijas." },
+] as const;
+
+/** Métricas existentes del panel Local Pro (visitas y clics por acción, por período). */
+const METRICS = [
+  { icon: BarChart3, t: "Visitas por punto", d: "Cuántas personas abrieron tu página desde cada mesa, mesón o entrada." },
+  { icon: MousePointerClick, t: "Clics por acción", d: "Qué eligen tus clientes: carta, reseñas, Instagram, WhatsApp o promociones." },
+  { icon: CalendarRange, t: "Comparación por período", d: "Hoy, esta semana, la semana pasada, este mes o el rango que elijas." },
 ] as const;
 
 const STEPS = [
@@ -62,8 +66,16 @@ export default function LocalPage() {
   const annual = priceOf("LOCAL_PRO", "annual");
   const supports = (["LOCAL_MINI", "LOCAL_STANDARD", "LOCAL_XL"] as const).map(id => ({ id, offer: getPublicOffer(id), price: priceOf(id, "one_time")! }));
   const includes = supports[0].offer.physical?.includes ?? [];
+  // C1.1 · Ejemplos de inicio con el primer mes de licencia (montos calculados desde el catálogo vigente, sin escribirlos a mano).
+  const starters = [
+    { t: "1 Mini + Local Pro", soporte: priceOf("LOCAL_MINI", "one_time")! },
+    { t: "Pack 3 Mini + Local Pro", soporte: PACK_3_MINI_CLP },
+    { t: "Pack 5 Mini + Local Pro", soporte: PACK_5_MINI_CLP },
+  ].map(s => ({ ...s, total: s.soporte + monthly }));
+  const proOpen = localPro.availability === "available";
 
   return (
+    <SiteShell current="locales">
     <div className={styles.page}>
       <JsonLd data={graph(organizationSchema(), serviceSchema({ path: "/local", name: "SmartNFC Locales", description, serviceType: "Puntos NFC y QR para negocios",
         offers: [
@@ -72,31 +84,32 @@ export default function LocalPage() {
           { name: "Soporte XL", price: priceOf("LOCAL_XL", "one_time")! },
           { name: "Local Pro", price: priceOf("LOCAL_PRO", "monthly")!, unit: "mes" },
         ] }), faqSchema(FAQ))} />
-      <header className={styles.header}>
-        <div className={styles.wrap}>
-          <Link href="/" className={styles.logo} aria-label="SmartNFC, ir al inicio"><SmartNFCLogo size={26} /></Link>
-          <nav aria-label="Principal" className={styles.nav}>
-            <a href="#precios">Precios</a>
-            <a href="#preguntas" className={styles.navOptional}>Preguntas</a>
-            <Link href="/login">Ingresar</Link>
-          </nav>
-        </div>
-      </header>
 
-      <main>
-        <section className={`${styles.hero} ${styles.wrap}`} aria-labelledby="local-title">
-          <p className={styles.eyebrow}>SmartNFC Locales</p>
-          <h1 id="local-title" className={styles.h1}>Convierte cada visita en una reseña, un seguidor o una conversación.</h1>
-          <p className={styles.lead}>Un punto NFC y QR en tu mesón, tus mesas o tu entrada abre una página con tu marca y las acciones que tú eliges.</p>
-          <div className={styles.heroActions}>
-            <a className={styles.primary} href="#configurador">Arma tu propuesta</a>
-            <a className={styles.secondary} href="#precios">Ver precios</a>
-          </div>
-          <p className={styles.note}>Toma unos minutos. No pedimos tus datos y nada se guarda mientras respondes.</p>
-        </section>
+      <div>
+        <Hero id="local-title" eyebrow="SmartNFC Locales" title={<>Convierte cada visita en una <span>oportunidad.</span></>}
+          lead="Conecta a tus clientes con tu carta, promociones, redes sociales y reseñas de Google. Todo con un solo toque."
+          actions={<><CtaButton href="#configurador" variant="accent">Arma tu propuesta</CtaButton><CtaButton href="#soportes" variant="ghost">Ver soportes y precios</CtaButton></>}
+          extra="Toma unos minutos. No pedimos tus datos y nada se guarda mientras respondes."
+          image={{ file: "/images/locales/escena-sakura-meson.webp", width: 1600, height: 900, alt: "Barra de un restaurante de ejemplo con un punto SmartNFC" }} imageNote="Imagen ilustrativa" />
 
         <section id="configurador" className={`fl-page ${styles.configurator}`} aria-label="Configurador de propuesta">
           <LocalesFlow exitHref="#precios" />
+        </section>
+
+        <section id="soportes" className={`${styles.section} ${styles.wrap}`} aria-labelledby="soportes-title" tabIndex={-1}>
+          <p className={styles.eyebrow}>Soportes · pago único</p>
+          <h2 id="soportes-title" className={styles.h2}>Elige el soporte para cada lugar de tu local</h2>
+          <p className={styles.sectionLead}>Acrílico personalizado con tu marca, NFC y QR. Incluye {listText(includes)}.</p>
+          <ul className={styles.supportCards}>
+            {supports.map(s => { const a = SUPPORT_ASSETS[s.id]; return (
+              <li key={s.id} className={styles.supportCard}>
+                <div className={styles.supportMedia}>{a ? <Image src={a.src} alt={`${s.offer.name}, soporte de acrílico de ejemplo`} width={a.width} height={a.height} sizes="(max-width: 719px) 60vw, 240px" loading="lazy" /> : <SupportToken size={s.id} scale={3} />}</div>
+                <h3>{s.offer.name.replace("Soporte ", "")}</h3>
+                <p className={styles.supportSize}>{s.offer.physical?.size}</p>
+                <p className={styles.supportPrice}>{formatCLP(s.price)}<span> {TAX_NOTE}</span></p>
+              </li>); })}
+          </ul>
+          <p className={styles.small}>Los soportes requieren una licencia {localPro.name} activa para funcionar. Instalación y despacho no incluidos.</p>
         </section>
 
         <section className={`${styles.section} ${styles.wrap}`} aria-labelledby="que-hace">
@@ -104,6 +117,16 @@ export default function LocalPage() {
           <ul className={styles.features}>
             {FEATURES.map(f => <li key={f.t}><h3>{f.t}</h3><p>{f.d}</p></li>)}
           </ul>
+        </section>
+
+        <section className={styles.metricsBand} aria-labelledby="metricas-title">
+          <div className={styles.wrap}>
+            <p className={styles.eyebrow}>Métricas incluidas en {localPro.name}</p>
+            <h2 id="metricas-title" className={styles.h2}>Mide qué pasa en cada punto</h2>
+            <ul className={styles.metrics}>
+              {METRICS.map(({ icon: I, t, d }) => <li key={t}><I size={28} aria-hidden="true" /><h3>{t}</h3><p>{d}</p></li>)}
+            </ul>
+          </div>
         </section>
 
         <section className={`${styles.section} ${styles.wrap}`} aria-labelledby="como-funciona">
@@ -154,6 +177,16 @@ export default function LocalPage() {
               </ul>
               <p className={styles.small}>Solo soportes: no incluyen meses de licencia.</p>
             </article>
+
+            <article className={`${styles.card} ${styles.cardStarter}`} aria-labelledby="price-starters">
+              <p className={styles.cardKicker}>Ejemplos referenciales para empezar</p>
+              <h3 id="price-starters">Soportes + primer mes de {localPro.name}</h3>
+              <ul className={styles.sizes}>
+                {starters.map(s => <li key={s.t}><span><b>{s.t}</b></span><b>{formatCLP(s.total)}</b></li>)}
+              </ul>
+              <p className={styles.small}>Incluye el primer mes de licencia. Luego {formatCLP(monthly)} mensuales. {TAX_NOTE}. Despacho e instalación no incluidos.</p>
+              {!proOpen && <p className={styles.small}><b>Valores referenciales sujetos a disponibilidad comercial.</b> Consulta por WhatsApp antes de contratar.</p>}
+            </article>
           </div>
 
           <ul className={styles.terms}>
@@ -169,16 +202,9 @@ export default function LocalPage() {
             {FAQ.map(([q, a]) => <details key={q}><summary>{q}</summary><p>{a}</p></details>)}
           </div>
         </section>
-      </main>
+      </div>
 
-      <footer className={styles.footer}>
-        <div className={styles.wrap}>
-          <span>© 2026 SmartNFC · Valdivia, Chile</span>
-          <a href={WHATSAPP} target="_blank" rel="noopener noreferrer">¿Prefieres conversar? Escríbenos por WhatsApp</a>
-          <Link href={PRIVACY_PATH} prefetch={false}>Aviso de privacidad</Link>
-          <SocialLinks />
-        </div>
-      </footer>
     </div>
+    </SiteShell>
   );
 }

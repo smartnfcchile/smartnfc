@@ -41,10 +41,10 @@ export const HOME_PRODUCTS = [
     image: { file: "/images/personas/persona-tarjeta.webp", width: 1600, height: 1200, alt: "Tarjeta NFC SmartNFC" },
     benefits: ["Perfil digital editable cuando quieras", "Guarda tu contacto en el celular de quien la toca", "NFC y QR en la misma tarjeta"],
     primary: { label: "Conocer la tarjeta", href: "/personas" },
-    secondary: { label: "Adquirir con asesoría", href: wa("Hola, quiero adquirir una tarjeta profesional NFC SmartNFC.") } },
+    secondary: { label: "Cotizar ahora", href: wa("Hola, quiero adquirir una tarjeta profesional NFC SmartNFC.") } },
   { id: "tag", title: "Chapita inteligente para mascotas", tagline: "Su camino de vuelta a casa.",
     image: { file: "/images/mascotas/mascotas-chapita.webp", width: 1200, height: 900, alt: "Chapitas inteligentes SmartNFC Pet" },
     benefits: ["Ficha de tu mascota sin instalar aplicaciones", "Modo extravío en un toque", "Contacto directo con el tutor"],
     primary: { label: "Conocer la chapita", href: "/mascotas" },
-    secondary: { label: "Adquirir con asesoría", href: wa("Hola, quiero adquirir la chapita inteligente SmartNFC Pet.") } },
+    secondary: { label: "Cotizar ahora", href: wa("Hola, quiero adquirir la chapita inteligente SmartNFC Pet.") } },
 ] as const;

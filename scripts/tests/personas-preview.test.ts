@@ -8,7 +8,7 @@ import { effectiveAnswers } from "../../lib/flow/engine";
 import type { Answers } from "../../lib/flow/types";
 import { PERSONAS_FLOW } from "../../content/flows/personas";
 import { COLOR_HEX, ESTILO_TEMPLATE, PERSONAS_EXAMPLES, readPersonasAnswers } from "../../lib/personas/answers";
-import { DEMO_QR_PATH, ESTILO_PHYSICAL_TEMPLATE, EXAMPLE_CONTACT, PREVIEW_CARD_ID, demoQrUrl, previewCardSides, previewProfile, previewSummaryText } from "../../lib/personas/preview-data";
+import { DEMO_QR_PATH, ESTILO_PHYSICAL_TEMPLATE, EXAMPLE_AVATAR, EXAMPLE_CONTACT, PREVIEW_CARD_ID, demoQrUrl, previewCardSides, previewProfile, previewSummaryText } from "../../lib/personas/preview-data";
 import { PHYSICAL_CARD_TEMPLATES } from "../../lib/physical-card/templates";
 import CardProfileView from "../../components/card-profile/CardProfileView";
 import CardPreview from "../../components/physical-card/CardPreview";
@@ -27,7 +27,9 @@ test("perfil de ejemplo: nombre aprobado, sin empresa, sin captura de datos (D6)
   assert.equal(p.companyName, null);
   assert.equal(p.shareContactEnabled, false);
   assert.equal(p.videoUrl, null);
-  assert.deepEqual([p.avatarUrl, p.coverUrl, p.logoUrl, p.heroImageUrl], [null, null, null, null], "iniciales, sin fotos");
+  // C1.1: foto ilustrativa local (recurso propio de la landing); sin portada, logo ni imagen hero.
+  assert.deepEqual([p.avatarUrl, p.coverUrl, p.logoUrl, p.heroImageUrl], [EXAMPLE_AVATAR, null, null, null], "solo la foto ilustrativa local");
+  assert.match(EXAMPLE_AVATAR, /^\/images\/personas\/[a-z-]+\.webp$/);
 });
 
 test("perfil de ejemplo: muestra solo lo elegido en P2 y P2a", () => {
@@ -64,8 +66,10 @@ test("estilo y color del perfil: formato real y color elegido", () => {
 test("vista previa del perfil real: sin enlaces navegables, imágenes externas ni iframes", () => {
   for (const a of [full, { ...full, uso: "personal" }, { uso: "profesional", mostrar: ["correo", "agenda", "zona"], estilo: "llamativo" }]) {
     const html = renderToStaticMarkup(createElement(CardProfileView, { card: previewProfile(model(a)), isPreview: true }));
-    assert.ok(!/href="/.test(html), "sin enlaces");
-    assert.ok(!/<img\b/.test(html), "sin imágenes");
+    assert.ok(!/<a\b[^>]*\shref="/.test(html), "sin enlaces navegables");
+    // C1.1: la única imagen permitida es la foto ilustrativa local del perfil de ejemplo.
+    assert.ok(!/(src|href|srcset)="(https?:)?\/\//i.test(html), "sin imágenes ni recursos externos");
+    for (const m of html.matchAll(/<img\b[^>]*\ssrc="([^"]+)"/g)) assert.ok(decodeURIComponent(m[1]).includes(EXAMPLE_AVATAR), `imagen no permitida: ${m[1]}`);
     assert.ok(!/<iframe\b/.test(html), "sin iframes");
     assert.ok(!html.includes("Compárteme"), "sin captura de datos");
   }

@@ -21,7 +21,7 @@ export type CartItemInput = { id: CartProductId; quantity: number; options?: Per
 export const cartEnabled = () => process.env.NEXT_PUBLIC_CART_ENABLED === "1";
 export const CART_MAX_LINES = CART_PRODUCT_IDS.length;
 export const CART_QUOTE_TEXT = `Para ${CANTIDAD_COTIZACION_TEXT} unidades, solicita una cotización.`;
-export const CART_DEMO_NOTICE = "Carrito de demostración: no es una compra ni un pedido. Los pagos en línea aún no están habilitados.";
+export const CART_DEMO_NOTICE = "Carrito de cotización: no es una compra ni un pedido. Envíanos tu cotización por WhatsApp y te confirmamos disponibilidad, despacho y plazos.";
 
 /** Nombre visible en el carrito. La tarjeta del tarifario es la personalizada; el resto usa el nombre del catálogo. */
 const LABEL: Partial<Record<CartProductId, string>> = { CARD: "Tarjeta personalizada" };

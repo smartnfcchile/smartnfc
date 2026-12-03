@@ -15,7 +15,7 @@ export default function SiteHeader({ current, showCart = false }: { current?: Si
     <header className={styles.header}>
       <a href="#contenido" className={styles.skip}>Saltar al contenido</a>
       <div className={styles.headerRow}>
-        <Link href="/" className={styles.logo} aria-label="SmartNFC, inicio"><SmartNFCLogo size={42} variant="dark" /></Link>
+        <Link href="/" className={styles.logo} aria-label="SmartNFC, inicio"><SmartNFCLogo size={50} variant="dark" /></Link>
 
         <nav aria-label="Principal" className={styles.navDesktop}>
           {SITE_LINES.map(l => l.live

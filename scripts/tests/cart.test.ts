@@ -181,7 +181,25 @@ test("aislamiento: sin carrito en Empresas, Locales ni Soluciones; interruptor a
   const walk = (dir: string, out: string[] = []): string[] => { for (const f of readdirSync(join(root, dir))) { const p = `${dir}/${f}`; if (statSync(join(root, p)).isDirectory()) walk(p, out); else if (/\.tsx?$/.test(f)) out.push(p); } return out; };
   const users = [...walk("app"), ...walk("components")].filter(f => /AddToCartButton|CartLink|CartView|CheckoutView|components\/cart\//.test(read(f)) && !f.startsWith("components/cart/"));
   assert.deepEqual(users.sort(), ["app/carrito/compra/page.tsx", "app/carrito/page.tsx", "app/mascotas/page.tsx", "app/personas/page.tsx", "components/site/SiteHeader.tsx"]);
-  assert.match(read("components/site/SiteShell.tsx"), /showCart=\{cartEnabled\(\) && \(cart \|\| current === "mascotas"\)\}/);
+  // C1.1 (decisión del operador): el icono del carrito va en el encabezado común de todas las páginas comerciales.
+  assert.match(read("components/site/SiteShell.tsx"), /showCart=\{cartEnabled\(\)\}/);
   assert.match(read("lib/cart/rules.ts"), /process\.env\.NEXT_PUBLIC_CART_ENABLED === "1"/);
   for (const p of ["app/carrito/page.tsx", "app/carrito/compra/page.tsx"]) assert.match(read(p), /if \(!cartEnabled\(\)\) notFound\(\);/);
+});
+
+test("C1 · cotización por WhatsApp: productos, cantidades, personalización y subtotal; sin presentarse como compra", async () => {
+  const { buildCartQuoteMessage, cartQuoteUrl } = await import("../../lib/cart/quote-message");
+  const estilo = Object.keys(PERSONAS_LABELS.estilo)[0];
+  const cart = price([{ id: "CARD", quantity: 5, options: { estilo } }, { id: "PET_TAG", quantity: 2 }]);
+  const msg = buildCartQuoteMessage(cart);
+  assert.ok(msg.includes("5 × Tarjeta personalizada — $24.990 c/u"), "precio del tramo por volumen");
+  assert.match(msg, /2 × Chapita estándar/);
+  assert.match(msg, new RegExp(`Personalización: Estilo: ${PERSONAS_LABELS.estilo[estilo as keyof typeof PERSONAS_LABELS.estilo]}`));
+  assert.match(msg, /Por elegir: Color/);
+  assert.ok(msg.includes(`Subtotal de productos: ${cart.productsSubtotalText}`));
+  assert.match(msg, /Despacho: por confirmar/);
+  assert.match(msg, /no una compra confirmada/);
+  assert.doesNotMatch(msg, /@|RUT|\+56/, "sin datos personales");
+  assert.match(cartQuoteUrl(cart), /^https:\/\/wa\.me\/56930106251\?text=/);
+  assert.equal(cart.checkoutEnabled, false, "el pago sigue apagado");
 });

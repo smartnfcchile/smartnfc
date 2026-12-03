@@ -18,6 +18,10 @@ import JsonLd from "../../components/seo/JsonLd";
 import SocialLinks from "../../components/brand/SocialLinks";
 import { faqSchema, graph, organizationSchema, serviceSchema } from "../../lib/seo/structured-data";
 import styles from "./personas.module.css";
+import AddToCartButton from "../../components/cart/AddToCartButton";
+import CartLink from "../../components/cart/CartLink";
+import cartStyles from "../../components/cart/cart.module.css";
+import { cartEnabled } from "../../lib/cart/rules";
 
 const title = "SmartNFC Personas | Tu contacto en una tarjeta NFC";
 const description = "Una tarjeta con NFC y QR que abre tu perfil: WhatsApp, redes, tus trabajos y tus datos para guardarte. Sin aplicaciones.";
@@ -77,6 +81,7 @@ export default function PersonasPage() {
         <li>{PERSONAS_NOT_A_PURCHASE}</li>
       </ul>
       <a className={styles.primary} href="#configurador">Arma tu tarjeta</a>
+      {cartEnabled() && <div className={cartStyles.addRow}><AddToCartButton id="CARD" label="Agregar tarjeta personalizada" /><AddToCartButton id="CARD_REPLACEMENT" label="Agregar reposición" /></div>}
     </>
   );
   return (
@@ -91,6 +96,7 @@ export default function PersonasPage() {
             <a href="#precio">Precio</a>
             <a href="#preguntas" className={styles.navOptional}>Preguntas</a>
             <Link href="/login">Ingresar</Link>
+            {cartEnabled() && <CartLink tone="light" />}
           </nav>
         </div>
       </header>

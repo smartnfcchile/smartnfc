@@ -1,7 +1,7 @@
 // Árbol de preguntas de SmartNFC Empresas (E1). Solo contenido: el motor (lib/flow) decide el recorrido y el modelo
 // de respuestas vive en lib/empresas/answers.ts.
 // E1 personas → E2 tarjetas → E3 quién administra → E4 control de edición → E5 rotación → resultado.
-// Reglas: planes y montos solo desde lib/commercial/public-offers.ts (teamPlanFor, cardOrderPrice). Altas de Equipo
+// Reglas: planes y montos solo desde lib/commercial/public-offers.ts (teamPlanFor; tarjetas sin precio automático). Altas de Equipo
 // suspendidas (D16): el cierre es una solicitud. Equipo sin CRM ni captura de prospectos (D10, D6). Sin permanencia (D2).
 import type { FlowDefinition } from "../../lib/flow/types";
 
@@ -32,9 +32,9 @@ const options = <K extends keyof typeof EMPRESAS_LABELS>(key: K) =>
 export const PERSONAS_MIN = 1;
 export const PERSONAS_MAX = 25;
 export const PERSONAS_COTIZACION = "26+" as const;
-/** Tarjetas con precio automático (cardOrderPrice: desde 50, cotización). */
+/** Cantidad de tarjetas corporativas a cotizar (B1.4: sin precio automático; mismo límite práctico que Personas). */
 export const TARJETAS_MIN = 0;
-export const TARJETAS_MAX = 49;
+export const TARJETAS_MAX = 999;
 export const TARJETAS_POR_PERSONA = "por-persona" as const;
 
 export const EMPRESAS_FLOW: FlowDefinition = {
@@ -45,7 +45,7 @@ export const EMPRESAS_FLOW: FlowDefinition = {
       min: PERSONAS_MIN, max: PERSONAS_MAX, step: 1, unit: "personas", defaultValue: 10,
       alternative: { value: PERSONAS_COTIZACION, label: "Más de 25 personas: solicitar cotización" } },
     { id: "tarjetas", kind: "number", title: "¿Cuántas tarjetas físicas necesitan?",
-      help: `Lo habitual es una por persona. Puede ser menos: el perfil también se comparte por QR o enlace (0 si por ahora no necesitan tarjetas). Hasta ${TARJETAS_MAX} con precio automático; para más, cotizamos.`,
+      help: `Lo habitual es una por persona. Puede ser menos: el perfil también se comparte por QR o enlace (0 si por ahora no necesitan tarjetas). Las tarjetas corporativas se cotizan por separado según la cantidad.`,
       when: a => typeof a.personas === "number",
       min: TARJETAS_MIN, max: TARJETAS_MAX, step: 1, unit: "tarjetas", defaultValue: 0,
       alternative: { value: TARJETAS_POR_PERSONA, label: "Una tarjeta por persona" } },

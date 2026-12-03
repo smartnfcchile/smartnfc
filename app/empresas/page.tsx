@@ -1,7 +1,7 @@
 // SmartNFC Empresas: landing para responsables comerciales, gerencias y administración de equipos.
 // Modelo comercial (19-10-2026): dos componentes independientes. 1) Suscripción mensual de la plataforma (Equipo 5,
 // 10 y 25 desde teamPlanFor; sobre 25, «Empresa 26+» por cotización). 2) Tarjetas físicas, pago único por volumen
-// (cardOrderPrice; desde 50, cotización). Ningún plan incluye tarjetas. Montos solo desde el motor comercial.
+// (tarjetas corporativas: siempre cotización por separado, B1.4). Ningún plan incluye tarjetas. Montos solo desde el motor comercial.
 // Altas de Equipo suspendidas (D16): cierre por solicitud. Sin CRM ni captura de prospectos (D10, D6). Sin
 // permanencia (D2). Fuera de buscadores y del sitemap hasta autorizar el lanzamiento (EMPRESAS_PUBLISHED).
 import type { Metadata } from "next";
@@ -40,7 +40,6 @@ export const metadata: Metadata = {
 
 const C = empresasConditions();
 const WHATSAPP = `https://wa.me/${SALES_WHATSAPP_DIGITS}?text=${encodeURIComponent("Hola, quiero conversar sobre SmartNFC Empresas para mi equipo.")}`;
-const range = (min: number, max: number | null) => (max === null ? `${min} o más` : `${min} a ${max}`);
 
 const PROBLEMS = [
   { t: "Se desactualizan", d: "Un cambio de cargo, de teléfono o de sitio deja cajas completas de tarjetas con datos antiguos." },
@@ -149,7 +148,7 @@ export default function EmpresasPage() {
             <h2 id="planes-title" className={styles.h2}>Planes y precios</h2>
             <p className={styles.sectionLeadLight}>Dos componentes independientes: la suscripción de la plataforma y la compra de tarjetas. Ningún plan incluye tarjetas físicas. Valores {C.taxNote}.</p>
 
-            <p className={styles.kindLabel} data-kind="suscripcion">Suscripción mensual · plataforma y administración</p>
+            <p className={styles.kindLabel} data-kind="suscripcion">Suscripción mensual o anual · plataforma y administración</p>
             <ul className={styles.plans}>
               {C.plans.map(p => (
                 <li key={p.id} className={p.monthlyClp === null ? styles.planQuote : undefined}>
@@ -158,6 +157,7 @@ export default function EmpresasPage() {
                   {p.monthlyClp !== null ? <>
                     <p className={styles.planPrice}>{formatCLP(p.monthlyClp)}<small>/mes</small></p>
                     <p className={styles.planNet}>{C.netLabel}: {formatCLP(p.monthlyNetClp!)}</p>
+                    {p.annualClp !== null && <p className={styles.planNet}>Plan anual: <b>{formatCLP(p.annualClp)}</b>/año</p>}
                   </> : <p className={styles.planPriceQuote}>Cotización personalizada</p>}
                 </li>
               ))}
@@ -170,13 +170,8 @@ export default function EmpresasPage() {
 
             <div className={styles.cardsBlock}>
               <div>
-                <p className={styles.kindLabel} data-kind="pago-unico">Pago único · tarjetas físicas</p>
-                <p className={styles.cardsLead}>El precio del tramo se aplica a todas las tarjetas del pedido.</p>
-                <table className={styles.tiers}>
-                  <caption className={styles.srOnly}>Precio por tarjeta según la cantidad, {C.taxNote}</caption>
-                  <thead><tr><th scope="col">Cantidad</th><th scope="col">Por tarjeta</th></tr></thead>
-                  <tbody>{C.tiers.map(t => <tr key={t.min}><td>{range(t.min, t.max)}</td><td>{t.unitClp === null ? "Cotización" : formatCLP(t.unitClp)}</td></tr>)}</tbody>
-                </table>
+                <p className={styles.kindLabel} data-kind="pago-unico">Tarjetas corporativas · cotización por separado</p>
+                <p className={styles.cardsLead}>Indica cuántas tarjetas necesita tu equipo y te enviamos una cotización según cantidad, personalización y despacho. Ningún plan incluye tarjetas físicas.</p>
               </div>
               <ul className={styles.planTerms}>
                 <li>Reposición de una tarjeta: {formatCLP(C.replacementClp)}.</li>

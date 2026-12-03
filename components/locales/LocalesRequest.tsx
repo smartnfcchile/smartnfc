@@ -10,6 +10,7 @@ import { REQUEST_CONSENT } from "../../content/locales/consent";
 import { buildLocalesQuote } from "../../lib/locales/quote";
 import { REQUEST_FIELD_MAX, buildRequestMessage, whatsappRequestUrl } from "../../lib/locales/request-message";
 import type { LocalesResultInput } from "./contracts";
+import CommercialRequestPanel, { flatAnswers } from "../commercial/CommercialRequestPanel";
 import styles from "./locales.module.css";
 
 export default function LocalesRequest({ proposal, selection }: LocalesResultInput) {
@@ -66,6 +67,8 @@ export default function LocalesRequest({ proposal, selection }: LocalesResultInp
             <button type="button" className="fl-secondary" onClick={() => { setStage("form"); setCopied(""); }}>Editar datos</button>
           </div>
           <p className={styles.copyStatus} role="status">{copied === "ok" ? "Mensaje copiado." : copied === "fail" ? "No se pudo copiar: selecciona el texto del mensaje." : ""}</p>
+          <CommercialRequestPanel whatsappMessage={message} requireOrganization organizationLabel="Nombre del negocio" demoOption defaults={{ organization: businessName, location: city }}
+            draft={{ line: "LOCALES", type: "QUOTE", product: "LOCAL_PRO", answers: { ...flatAnswers(proposal), ...flatAnswers(selection) }, origin: "/local" }} />
         </div>
       )}
     </section>

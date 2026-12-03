@@ -25,7 +25,8 @@ const C = personasConditions();
 
 test("tramos públicos calculados con cardOrderPrice (D1, IVA incluido)", () => {
   assert.deepEqual(personasTiers(), [
-    { min: 1, max: 4, unitClp: 29990 }, { min: 5, max: 19, unitClp: 24990 }, { min: 20, max: 49, unitClp: 21990 }, { min: 50, max: null, unitClp: null },
+    { min: 1, max: 4, unitClp: 29990 }, { min: 5, max: 19, unitClp: 24990 }, { min: 20, max: 49, unitClp: 21990 },
+    { min: 50, max: 99, unitClp: 18990 }, { min: 100, max: null, unitClp: 15990 },
   ]);
   for (const t of personasTiers()) {
     const o = cardOrderPrice(t.min);
@@ -34,8 +35,8 @@ test("tramos públicos calculados con cardOrderPrice (D1, IVA incluido)", () => 
   assert.equal(C.taxNote, "IVA incluido");
 });
 
-test("precio: cada cantidad de 1 a 49 coincide exactamente con cardOrderPrice", () => {
-  for (let n = 1; n <= 49; n++) {
+test("precio: cada cantidad de 1 a 999 coincide exactamente con cardOrderPrice", () => {
+  for (let n = 1; n <= 999; n++) {
     const q = buildPersonasQuote(model({ ...base, cantidad: n }));
     const o = cardOrderPrice(n);
     assert.ok(q.kind === "priced" && o.kind === "priced");
@@ -47,26 +48,32 @@ test("precio: cada cantidad de 1 a 49 coincide exactamente con cardOrderPrice", 
   assert.deepEqual(q5.kind === "priced" && [q5.unitClp, q5.totalClp], [24990, 124950], "el tramo aplica a todas las unidades");
   const q20 = buildPersonasQuote(model({ ...base, cantidad: 20 }));
   assert.deepEqual(q20.kind === "priced" && [q20.unitClp, q20.totalClp], [21990, 439800]);
+  const q50 = buildPersonasQuote(model({ ...base, cantidad: 50 }));
+  assert.deepEqual(q50.kind === "priced" && [q50.unitClp, q50.totalClp], [18990, 949500]);
+  const q100 = buildPersonasQuote(model({ ...base, cantidad: 100 }));
+  assert.deepEqual(q100.kind === "priced" && [q100.unitClp, q100.totalClp], [15990, 1599000]);
 });
 
-test("siguiente tramo: sugerencia solo dentro del rango 1–49", () => {
+test("siguiente tramo: sugerencia dentro del rango del configurador", () => {
   const next = (n: number) => { const q = buildPersonasQuote(model({ ...base, cantidad: n })); return q.kind === "priced" ? q.nextTier : "x"; };
   assert.deepEqual(next(1), { min: 5, unitClp: 24990 });
   assert.deepEqual(next(4), { min: 5, unitClp: 24990 });
   assert.deepEqual(next(5), { min: 20, unitClp: 21990 });
   assert.deepEqual(next(19), { min: 20, unitClp: 21990 });
-  assert.equal(next(20), null, "no sugiere la cotización de 50 como tramo con precio");
-  assert.equal(next(49), null);
+  assert.deepEqual(next(20), { min: 50, unitClp: 18990 });
+  assert.deepEqual(next(50), { min: 100, unitClp: 15990 });
+  assert.equal(next(100), null, "último tramo");
+  assert.equal(next(999), null);
 });
 
-test("50 o más: «solicitar cotización» sin precio automático", () => {
+test("1.000 o más: «solicitar cotización» sin precio automático", () => {
   const m = model({ ...base, cantidad: CANTIDAD_COTIZACION });
   assert.deepEqual(buildPersonasQuote(m), { kind: "volume-quote" });
   const offer = renderToStaticMarkup(createElement(PersonasOffer, { quote: buildPersonasQuote(m), conditions: C }));
   assert.ok(offer.includes("Solicitar cotización"));
   assert.ok(!offer.includes("pago único"), "sin total calculado");
   const msg = buildPersonasRequestMessage(m, buildPersonasQuote(m), C);
-  assert.ok(msg.includes("Tarjetas: 50 o más, solicito cotización"));
+  assert.ok(msg.includes("Tarjetas: 1.000 o más, solicito cotización"));
   assert.ok(!/\$\d/.test(msg), "el mensaje no lleva montos");
   const req = renderToStaticMarkup(createElement(PersonasRequest, { model: m, quote: buildPersonasQuote(m), conditions: C }));
   assert.ok(req.includes(">Solicitar cotización</button>"));

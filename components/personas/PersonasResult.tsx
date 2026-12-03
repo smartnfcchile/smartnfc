@@ -3,7 +3,7 @@
 // Pantalla final de SmartNFC Personas: resumen de respuestas, vistas previas grandes y, por `renderOffer`,
 // el resultado comercial (P3: precio, condiciones y solicitud por WhatsApp).
 import type { ReactNode } from "react";
-import { PERSONAS_LABELS } from "../../content/flows/personas";
+import { CANTIDAD_COTIZACION_TEXT, PERSONAS_LABELS } from "../../content/flows/personas";
 import { exampleIdentity, type PersonasAnswersModel } from "../../lib/personas/answers";
 import { CardFaces, ILLUSTRATIVE_NOTE, ProfileFrame, QR_NOTE } from "./PersonasPreview";
 import { previewSummaryText } from "../../lib/personas/preview-data";
@@ -24,7 +24,7 @@ export default function PersonasResult({ model, onChangeAnswers, onRestart, rend
     ["Mostrará", [...model.mostrar.map(m => PERSONAS_LABELS.mostrar[m]), "Guardar contacto", "Compartir"].join(", ")],
     ...(model.redes.length ? [["Redes", model.redes.map(r => PERSONAS_LABELS.redes[r]).join(", ")] as [string, string]] : []),
     ["Estilo", `${model.estilo ? PERSONAS_LABELS.estilo[model.estilo] : "—"}${model.color ? ` · ${PERSONAS_LABELS.color[model.color]}` : ""}`],
-    ["Tarjetas", model.cotizacionVolumen ? "50 o más · cotización" : model.cantidad !== null ? String(model.cantidad) : "—"],
+    ["Tarjetas", model.cotizacionVolumen ? `${CANTIDAD_COTIZACION_TEXT} · cotización` : model.cantidad !== null ? String(model.cantidad) : "—"],
   ];
 
   return (

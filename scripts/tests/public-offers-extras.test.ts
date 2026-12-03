@@ -50,14 +50,15 @@ test("decisión 4: neto referencial solo en Empresas y consistente con el total 
   assert.equal(netFromGrossClp(19990), 16798);
   assert.equal(netFromGrossClp(34990), 29403);
   assert.equal(netFromGrossClp(69990), 58815);
-  assert.deepEqual(empresasNetReference("EMPRESAS_TEAM_10", "monthly"), { grossClp: 34990, netClp: 29403, label: NET_REFERENCE_LABEL });
+  assert.deepEqual(empresasNetReference("EMPRESAS_TEAM_10", "monthly"), { grossClp: 44990, netClp: netFromGrossClp(44990), label: NET_REFERENCE_LABEL });
   assert.equal(empresasNetReference("LOCAL_PRO", "monthly"), null, "no se muestra fuera de Empresas");
   assert.equal(empresasNetReference("EMPRESAS_PRO", "monthly"), null, "Pro se vende a Personas");
   assert.equal(empresasNetReference("EMPRESAS_TEAM_26_PLUS", "quote"), null, "cotización sin monto");
-  // Neto + IVA (redondeado) vuelve exactamente al total publicado en todo precio con monto.
+  // Neto + IVA (redondeado) vuelve al total publicado con a lo más $1 de diferencia: el neto se redondea al peso, y con
+  // montos del tarifario:2026-12-02 como $899.900 la ida y vuelta exacta es aritméticamente imposible (756.218 × 1,19 = 899.899,4).
   for (const o of PUBLIC_OFFERS as readonly PublicOffer[]) for (const p of o.prices) {
     if (p.amountClp === null) continue;
-    assert.equal(Math.round(netFromGrossClp(p.amountClp) * 1.19), p.amountClp, `${o.id} ${p.billing}`);
+    assert.ok(Math.abs(Math.round(netFromGrossClp(p.amountClp) * 1.19) - p.amountClp) <= 1, `${o.id} ${p.billing}`);
     assert.equal(p.taxNote, TAX_NOTE);
   }
   assert.throws(() => netFromGrossClp(-1), RangeError);

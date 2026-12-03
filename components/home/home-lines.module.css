@@ -1,0 +1,75 @@
+/* Portada: cinco líneas, productos destacados, soluciones NFC, cómo funciona. */
+.lines{display:grid;gap:16px;margin:32px 0 0;padding:0;list-style:none}
+@media(min-width:720px){.lines{grid-template-columns:repeat(6,1fr)}.line{grid-column:span 2}.line:nth-child(4),.line:nth-child(5){grid-column:span 3}}
+@media(min-width:1100px){.lines{grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}.line,.line:nth-child(4),.line:nth-child(5){grid-column:auto}
+  .body{padding:14px 14px 16px}.body h3{font-size:18.5px}.tagline{font-size:13.5px}.bullets{font-size:13px;gap:5px}.body > a{font-size:14px;padding:0 10px}}
+@media(min-width:1300px){.body{padding:16px 16px 18px}.body h3{font-size:20px}.tagline{font-size:14.5px}.bullets{font-size:14px}}
+.line{display:flex;flex-direction:column;overflow:hidden;border-radius:18px;background:#fff;border:1px solid #e1e6ee;box-shadow:0 8px 24px #08183a0f;transition:transform .25s cubic-bezier(.2,.7,.2,1),box-shadow .25s cubic-bezier(.2,.7,.2,1)}
+.line:hover{transform:translateY(-3px);box-shadow:0 18px 38px #08183a1f}
+.media{position:relative;overflow:hidden;aspect-ratio:16/10;background:#08183a;flex:none}
+.media img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .5s cubic-bezier(.2,.7,.2,1)}
+.line:hover .media img{transform:scale(1.04)}
+.icon{position:absolute;left:14px;bottom:12px;display:grid;place-items:center;width:40px;height:40px;border-radius:11px;background:#08183ae6;color:#19d3e8;backdrop-filter:blur(4px)}
+.tag{position:absolute;right:8px;top:8px;padding:2px 8px;border-radius:999px;background:#08183acc;color:#e7ecf3;font-size:10.5px;font-weight:500}
+.body{display:flex;flex:1;flex-direction:column;gap:6px;padding:16px 16px 18px}
+.body h3{margin:0;font-size:20px;font-weight:700;letter-spacing:-.02em;color:#08183a}
+.tagline{margin:0;color:#4b5768;font-size:14.5px;line-height:1.4}
+.productPrice{margin:0;color:#4b5768;font-size:13px;line-height:1.35}.productPrice b{color:#08183a;font-size:20px;font-weight:750;margin-right:2px}
+.bullets{margin:6px 0 12px;padding:0;list-style:none;display:grid;gap:6px;font-size:14px;color:#2c3746;line-height:1.35}
+.bullets li{display:flex;gap:8px;align-items:flex-start}
+.bullets svg{flex:none;margin-top:2px;color:#0a9a6a}
+.body > a{margin-top:auto;width:100%;min-height:44px;font-size:14.5px}
+.soon{margin-top:auto;display:inline-flex;min-height:44px;align-items:center;justify-content:center;border-radius:12px;background:#eef1f6;color:#5b6676;font-weight:600}
+
+.products{display:grid;gap:16px;margin-top:28px}
+@media(min-width:1000px){.products{grid-template-columns:1fr 1fr}}
+.product{display:grid;overflow:hidden;border-radius:20px;background:#fff;border:1px solid #d9e6f3;box-shadow:0 10px 28px #08183a10;transition:box-shadow .25s ease}
+.product:hover{box-shadow:0 18px 40px #08183a1c}
+.productMedia{background:#eef3f9}
+.productMedia img{display:block;width:100%;height:100%;max-height:260px;object-fit:cover}
+.productBody{display:flex;flex-direction:column;gap:6px;padding:20px}
+.productBody h3{margin:0;font-size:22px;font-weight:700;letter-spacing:-.02em;color:#08183a}
+.productActions{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}
+@media(min-width:600px){.product{grid-template-columns:.9fr 1.1fr}.productMedia img{max-height:none;min-height:100%}}
+
+.solHead{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px}
+.sol{display:grid;gap:12px;margin:24px 0 0;padding:0;list-style:none}
+@media(min-width:600px){.sol{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:1100px){.sol{grid-template-columns:repeat(4,1fr)}}
+.solItem{position:relative;display:block;overflow:hidden;aspect-ratio:2/1;border-radius:16px;background:#08183a;color:#fff}
+.solItem img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .5s cubic-bezier(.2,.7,.2,1)}
+.solItem::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,#06122b00 35%,#06122be0 100%)}
+.solItem:hover img{transform:scale(1.05)}
+.solItem:focus-visible{outline:3px solid #0a84d6;outline-offset:3px}
+.solLabel{position:absolute;left:14px;right:14px;bottom:12px;z-index:1;display:flex;align-items:center;gap:10px}
+.solLabel b{flex:1;font-size:16px;font-weight:650}
+.solIcon{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#19d3e8;color:#04132e;flex:none}
+.solCta{display:inline-flex;align-items:center;gap:2px;font-size:13.5px;font-weight:600;color:#19d3e8}
+
+.how{position:relative;display:grid;gap:14px;margin:32px 0 0;padding:0;list-style:none}
+.how li{position:relative;display:grid;gap:6px;justify-items:start;padding:22px;border-radius:18px;background:#fff;border:1px solid #e1e6ee}
+.how b{font-size:18px;font-weight:700;color:#08183a}
+.how li > span:last-child{color:#4b5768;font-size:15px;line-height:1.5}
+.howIcon{display:grid;place-items:center;width:48px;height:48px;border-radius:14px;background:linear-gradient(135deg,#08183a,#12306b);color:#19d3e8}
+.howNum{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#0a84d6}
+@media(min-width:900px){
+  .how{grid-template-columns:repeat(3,1fr);gap:28px}
+  .how li:not(:last-child)::after{content:"";position:absolute;top:46px;right:-22px;width:16px;height:16px;border-top:2px solid #9fb6d2;border-right:2px solid #9fb6d2;transform:rotate(45deg)}
+}
+
+.whyRow{display:grid;gap:20px;align-items:center}
+.whyTitle{margin:0;font-size:clamp(24px,2.6vw,32px);font-weight:750;letter-spacing:-.03em;color:#08183a}
+.why{display:grid;gap:14px;margin:0;padding:0;list-style:none}
+.why li{display:flex;gap:12px;align-items:flex-start;color:#4b5768;font-size:14.5px;line-height:1.45}
+.why svg{flex:none;color:#0a84d6}
+.why b{display:block;color:#08183a;font-size:16px;font-weight:650}
+@media(min-width:720px){.why{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:1100px){.whyRow{grid-template-columns:auto 1fr;gap:40px}.why{grid-template-columns:repeat(4,1fr)}.why li{padding-left:20px;border-left:1px solid #e1e6ee}}
+
+.faq{display:grid;gap:8px;max-width:960px;margin:28px auto 0}
+@media(min-width:1000px){.faq{grid-template-columns:1fr 1fr;align-items:start}}
+.faq details{border-radius:14px;background:#fff;border:1px solid #e1e6ee;transition:border-color .2s ease}
+.faq details[open]{border-color:#b9cfe8}
+.faq summary{display:flex;align-items:center;min-height:54px;padding:12px 18px;font-weight:600;cursor:pointer;color:#08183a}
+.faq summary:focus-visible{outline:3px solid #0a84d6;outline-offset:2px;border-radius:12px}
+.faq p{margin:0;padding:0 18px 16px;color:#4b5768;font-size:15px;line-height:1.55}

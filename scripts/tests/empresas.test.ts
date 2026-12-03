@@ -18,7 +18,7 @@ import { EMPRESAS_SLOTS } from "../../content/empresas/assets";
 import { EMPRESAS_PUBLISHED } from "../../content/empresas/launch";
 import { PRIVACY_MESSAGE_TAG, PRIVACY_NOTICE, PRIVACY_PATH } from "../../content/legal/privacy";
 import { BASE, DIGITAL_CATALOG, TEAM } from "../../lib/entitlements/catalog";
-import { cardOrderPrice, empresasNetReference, getPublicOffer, netFromGrossClp, teamPlanFor } from "../../lib/commercial/public-offers";
+import { empresasNetReference, getPublicOffer, teamPlanFor } from "../../lib/commercial/public-offers";
 import EmpresasOffer from "../../components/empresas/EmpresasOffer";
 import EmpresasRequest from "../../components/empresas/EmpresasRequest";
 import EmpresasPreview from "../../components/empresas/EmpresasPreview";
@@ -35,11 +35,12 @@ test("planes publicados: Equipo 5, 10 y 25 del catálogo, mensuales, IVA incluid
     ["EMPRESAS_TEAM_25", 25, DIGITAL_CATALOG.EMPRESAS_TEAM_25.monthlyClp],
     ["EMPRESAS_TEAM_26_PLUS", null, null],
   ]);
-  assert.deepEqual(C.plans.slice(0, 3).map(p => p.monthlyClp), [19990, 34990, 69990]);
+  assert.deepEqual(C.plans.slice(0, 3).map(p => p.monthlyClp), [24990, 44990, 89990], "tarifario:2026-12-02");
+  assert.deepEqual(C.plans.slice(0, 3).map(p => p.annualClp), [249900, 449900, 899900], "plan anual del tarifario:2026-12-02");
   for (const p of C.plans.slice(0, 3)) assert.equal(p.monthlyNetClp, empresasNetReference(p.id as "EMPRESAS_TEAM_5", "monthly")!.netClp);
   assert.equal(C.plans[3].name, "Empresa 26+", "nombre del motor público (el catálogo interno dice «Empresa 50+»)");
   assert.equal(C.taxNote, "IVA incluido");
-  assert.ok(C.planConditions.includes("Sin plan anual para Empresas.") && C.planConditions.includes("Las tarjetas físicas se cobran aparte."));
+  assert.ok(C.planConditions.includes("Suscripción mensual o anual.") && C.planConditions.includes("Las tarjetas físicas se cotizan por separado."));
   assert.equal(C.teamSignupSuspended, true, "D16 vigente en el motor");
 });
 
@@ -55,22 +56,15 @@ test("plan: cada cantidad de 1 a 25 coincide con teamPlanFor; «Más de 25» es 
   assert.equal(effectiveAnswers(EMPRESAS_FLOW, { personas: PERSONAS_COTIZACION, tarjetas: 5 }).tarjetas, undefined, "sin pregunta de tarjetas al cotizar");
 });
 
-test("tarjetas: cardOrderPrice para 1 a 49 (tramos D1), una por persona, cero y neto referencial; nunca incluidas en el plan", () => {
-  for (let n = 1; n <= 49; n++) {
-    const q = buildEmpresasQuote(model({ ...base, tarjetas: n }));
-    const o = cardOrderPrice(n);
-    assert.ok(q.cards.kind === "priced" && o.kind === "priced");
-    if (q.cards.kind === "priced" && o.kind === "priced") {
-      assert.deepEqual([q.cards.unitClp, q.cards.totalClp], [o.unitClp, o.totalClp], `${n}`);
-      assert.equal(q.cards.totalNetClp, netFromGrossClp(o.totalClp));
-    }
-  }
-  assert.deepEqual(C.tiers, [{ min: 1, max: 4, unitClp: 29990 }, { min: 5, max: 19, unitClp: 24990 }, { min: 20, max: 49, unitClp: 21990 }, { min: 50, max: null, unitClp: null }]);
+// B1.4: las tarjetas corporativas se cotizan siempre por separado; se registra la cantidad, sin precio automático.
+test("tarjetas: cantidad de 1 a 999 sin precio automático, una por persona y cero; nunca incluidas en el plan", () => {
+  for (const n of [1, 4, 5, 49, 50, 100, 999]) assert.deepEqual(buildEmpresasQuote(model({ ...base, tarjetas: n })).cards, { kind: "requested", quantity: n }, `${n}`);
+  assert.ok(!("tiers" in C), "sin tramos de Personas en Empresas");
   const perPerson = buildEmpresasQuote(model(base));
-  assert.ok(perPerson.cards.kind === "priced" && perPerson.cards.quantity === 8 && perPerson.cards.unitClp === 24990);
+  assert.deepEqual(perPerson.cards, { kind: "requested", quantity: 8 });
   assert.deepEqual(buildEmpresasQuote(model({ ...base, tarjetas: 0 })).cards, { kind: "none" });
   const html = renderToStaticMarkup(createElement(EmpresasOffer, { quote: perPerson, conditions: C }));
-  assert.ok(html.includes("Suscripción mensual · plataforma") && html.includes("Pago único · tarjetas físicas"));
+  assert.ok(html.includes("Suscripción · plataforma") && html.includes("O plan anual: $449.900/año IVA incluido") && html.includes("Tarjetas corporativas · cotización por separado") && !/\$24\.990|\$199\.920/.test(html));
   assert.ok(html.includes("el plan no incluye tarjetas físicas"));
   assert.ok(!/incluid[ao]s? en el plan|gratis|gratuit|sin costo/i.test(html.replace("el plan no incluye", "")), "nada de tarjetas incluidas o gratuitas");
 });
@@ -84,8 +78,8 @@ test("mensaje: solo lo elegido o escrito, con plan, tarjetas, aviso de no contra
     "Administración: Gerencia o jefatura comercial",
     "Edición de perfiles: La empresa controla la imagen; cada persona actualiza sus datos",
     "Cambios en el equipo: Ocasionales", "",
-    "Plan: Equipo 10 (hasta 10 personas): $34.990/mes IVA incluido",
-    "Tarjetas: 8 × $24.990 = $199.920 IVA incluido, pago único",
+    "Plan: Equipo 10 (hasta 10 personas): $44.990/mes IVA incluido",
+    "Tarjetas corporativas: 8, solicito cotización",
     "Despacho: según destino, por confirmar.",
     "Entiendo que es una solicitud, no una contratación.", "",
     `Ref: ${EMPRESAS_REQUEST_REF} · ${PRIVACY_MESSAGE_TAG}`,

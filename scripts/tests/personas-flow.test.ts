@@ -86,17 +86,18 @@ test("P3–P3a: estilos mapeados a formatos personales reales y colores válidos
 });
 
 test(`P4: cantidad entera entre ${CANTIDAD_MIN} y ${CANTIDAD_MAX}`, () => {
-  for (const cantidad of [1, 4, 5, 19, 20, 49]) assert.equal(validate(q("cantidad"), { cantidad }), null, String(cantidad));
+  for (const cantidad of [1, 4, 5, 19, 20, 49, 50, 99, 100, 999]) assert.equal(validate(q("cantidad"), { cantidad }), null, String(cantidad));
   assert.match(validate(q("cantidad"), { cantidad: 0 })!, /mínimo es 1/);
-  assert.match(validate(q("cantidad"), { cantidad: 50 })!, /máximo es 49/);
+  assert.match(validate(q("cantidad"), { cantidad: 1000 })!, /máximo es 999/);
   assert.match(validate(q("cantidad"), { cantidad: 2.5 })!, /entero/);
   assert.match(validate(q("cantidad"), {})!, /Elige una opción/, "obligatoria");
   assert.equal(q("cantidad").defaultValue, 1, "la pantalla parte en 1 tarjeta (F1)");
-  assert.match(q("cantidad").help!, /50 o más.*cotización/);
+  assert.match(q("cantidad").help!, /1\.000 o más.*cotización/);
 });
 
-test("P4: «50 o más: solicitar cotización» es una alternativa independiente y sin precio automático", () => {
-  assert.deepEqual(q("cantidad").alternative, { value: CANTIDAD_COTIZACION, label: "50 o más: solicitar cotización" });
+// tarifario:2026-12-02: todos los tramos tienen precio (100 o más sin tope); la alternativa queda sobre el límite práctico.
+test("P4: «1.000 o más: solicitar cotización» es una alternativa independiente y sin precio automático", () => {
+  assert.deepEqual(q("cantidad").alternative, { value: CANTIDAD_COTIZACION, label: "1.000 o más: solicitar cotización" });
   assert.equal(validate(q("cantidad"), { cantidad: CANTIDAD_COTIZACION }), null, "permite avanzar");
   assert.match(validate(q("cantidad"), { cantidad: "51" })!, /número/, "solo el valor de la alternativa se acepta como texto");
   assert.equal(path({ ...base, cantidad: CANTIDAD_COTIZACION }).at(-1), RESULT);
@@ -107,15 +108,14 @@ test("P4: «50 o más: solicitar cotización» es una alternativa independiente 
   assert.deepEqual([n.cotizacionVolumen, n.cantidad], [false, 12]);
 });
 
-test("P4 respeta el motor comercial vigente: todo el rango tiene precio de tramo (D1) y 50 es cotización", () => {
+test("P4 respeta el motor comercial vigente: todo el rango tiene precio de tramo (D1, tarifario:2026-12-02)", () => {
   const units = new Map<number, number>();
   for (let n = CANTIDAD_MIN; n <= CANTIDAD_MAX; n++) {
     const order = cardOrderPrice(n);
     assert.equal(order.kind, "priced", `${n} tarjetas`);
     if (order.kind === "priced") { assert.equal(order.totalClp, order.unitClp * n, "el tramo aplica a todas las unidades"); units.set(n, order.unitClp); }
   }
-  assert.deepEqual([units.get(1), units.get(4), units.get(5), units.get(19), units.get(20), units.get(49)], [29990, 29990, 24990, 24990, 21990, 21990]);
-  assert.equal(cardOrderPrice(CANTIDAD_MAX + 1).kind, "quote");
+  assert.deepEqual([1, 4, 5, 19, 20, 49, 50, 99, 100, 999].map(n => units.get(n)), [29990, 29990, 24990, 24990, 21990, 21990, 18990, 18990, 15990, 15990]);
 });
 
 test("recorrido más largo posible: 9 pantallas antes del resultado", () => {
@@ -158,7 +158,7 @@ test("modelo: aviso de contenido no publicado y respuestas incompletas", () => {
   assert.deepEqual([partial.uso, partial.mostrar, partial.estilo, partial.color, partial.cantidad], ["oficio", [], null, null, null]);
   const empty = model({});
   assert.equal(empty.uso, null);
-  assert.equal(model({ ...base, cantidad: 50 }).cantidad, null, "fuera de rango no cuenta");
+  assert.equal(model({ ...base, cantidad: 1000 }).cantidad, null, "fuera de rango no cuenta");
   assert.equal(readPersonasAnswers({ uso: "otro", estilo: "x", color: "y" }).uso, null, "valores desconocidos se ignoran");
 });
 

@@ -1,6 +1,6 @@
 "use client";
 
-// P3 · «Solicitar mi tarjeta» (o «Solicitar cotización» desde 50 tarjetas). Consentimiento explícito sin marcar
+// P3 · «Solicitar mi tarjeta» (o «Solicitar cotización» sobre el límite del configurador). Consentimiento explícito sin marcar
 // (borrador funcional sujeto a revisión legal), vista previa del mensaje, copia y apertura de WhatsApp por decisión
 // de la persona. Sin almacenamiento ni envío a servidores de SmartNFC: no hay fetch, formularios enviados, cookies
 // ni almacenamiento local; el mensaje solo existe en esta página hasta que la persona abre WhatsApp.
@@ -11,6 +11,7 @@ import { PERSONAS_CONSENT, PERSONAS_NOT_A_PURCHASE } from "../../content/persona
 import type { PersonasAnswersModel } from "../../lib/personas/answers";
 import type { PersonasConditions, PersonasQuote } from "../../lib/personas/quote";
 import { PERSONAS_FIELD_MAX, buildPersonasRequestMessage, whatsappRequestUrl } from "../../lib/personas/request-message";
+import CommercialRequestPanel, { flatAnswers } from "../commercial/CommercialRequestPanel";
 import styles from "./personas.module.css";
 
 export default function PersonasRequest({ model, quote, conditions }: { model: PersonasAnswersModel; quote: PersonasQuote; conditions: PersonasConditions }) {
@@ -68,6 +69,8 @@ export default function PersonasRequest({ model, quote, conditions }: { model: P
             <button type="button" className="fl-secondary" onClick={() => { setStage("form"); setCopied(""); }}>Editar datos</button>
           </div>
           <p className={styles.copyStatus} role="status">{copied === "ok" ? "Mensaje copiado." : copied === "fail" ? "No se pudo copiar: selecciona el texto del mensaje." : ""}</p>
+          <CommercialRequestPanel whatsappMessage={message} defaults={{ name, location: city }}
+            draft={{ line: "PERSONAS", type: quote.kind === "volume-quote" ? "QUOTE" : "PURCHASE", product: "CARD", quantity: model.cantidad, answers: flatAnswers(model), origin: "/personas" }} />
         </div>
       )}
     </section>

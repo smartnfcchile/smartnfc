@@ -1,9 +1,10 @@
 "use client";
 
 // P3 · Resultado comercial de SmartNFC Personas: precio por cardOrderPrice (tramos vigentes, IVA incluido),
-// cotización sin monto para 50 o más, condiciones del catálogo y prestaciones verificadas (sin Pro ni permanencia).
+// cotización sin monto sobre el límite del configurador, condiciones del catálogo y prestaciones verificadas (sin Pro ni permanencia).
 import { useId } from "react";
 import { formatCLP } from "../../lib/commercial/public-offers";
+import { CANTIDAD_COTIZACION_TEXT } from "../../content/flows/personas";
 import { PERSONAS_LANDING_FEATURES } from "../../content/personas/features";
 import type { PersonasConditions, PersonasQuote } from "../../lib/personas/quote";
 import { PERSONAS_NOT_A_PURCHASE } from "../../content/personas/consent";
@@ -29,7 +30,7 @@ export default function PersonasOffer({ quote, conditions }: { quote: PersonasQu
       {quote.kind === "volume-quote" && (
         <div className={styles.priceBox}>
           <p className={styles.priceQuote}>Solicitar cotización</p>
-          <p className={styles.priceDetail}>Para 50 o más tarjetas preparamos una cotización. No hay un precio automático.</p>
+          <p className={styles.priceDetail}>Para {CANTIDAD_COTIZACION_TEXT} tarjetas preparamos una cotización. No hay un precio automático.</p>
         </div>
       )}
 

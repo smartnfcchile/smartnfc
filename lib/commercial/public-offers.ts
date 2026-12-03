@@ -12,6 +12,8 @@
 import { BASE, DIGITAL_CATALOG, PHYSICAL_CATALOG, type Capability } from "../entitlements/catalog";
 
 export const TAX_NOTE = "IVA incluido" as const;
+/** Origen de los montos aprobados por la dirección comercial (B1.3). Ofertas con otro `source` no figuran en ese tarifario. */
+export const TARIFF_SOURCE = "tarifario:2026-12-02" as const;
 
 export type Billing = "one_time" | "monthly" | "annual" | "quote";
 /** available: se puede ofrecer · restricted: se ofrece con límites · suspended: no hay altas nuevas · quote: solo cotización. */
@@ -59,7 +61,9 @@ const R = {
   D9: { decision: "D9", note: "Club Local no se promueve ni se habilita para clientes nuevos." },
   D10: { decision: "D10", note: "Equipo se vende limitado: perfiles y administración de equipo, sin CRM." },
   D13: { decision: "D13", note: "Los cambios de plan rigen al término del período; sin prorrateo." },
-  D15: { decision: "D15", note: "Venta manual de tarjetas solo a clientes con Pro o Equipo activo." },
+  // D15 (B1.4): retirada como restricción comercial. La tarjeta personal se adquiere sin contratar Pro y no otorga
+  // funciones Pro: solo el derecho al perfil básico (BASE). La protección técnica (capability PROFILE) no cambia.
+  D15: { decision: "D15", note: "Histórica: exigía Pro o Equipo activo para comprar tarjetas. Sin efecto desde B1.4." },
   D16: { decision: "D16", note: "Altas comerciales nuevas suspendidas hasta validar B1 y B1-R." },
 } as const satisfies Record<string, Restriction>;
 
@@ -69,12 +73,17 @@ export const CARD_VOLUME_TIERS = [
   { min: 1, max: 4, unitClp: PHYSICAL_CATALOG.CARD.priceClp },
   { min: 5, max: 19, unitClp: 24990 },
   { min: 20, max: 49, unitClp: 21990 },
-  { min: 50, max: null, unitClp: null }, // cotización
-] as const;
-export const CARD_REPLACEMENT_CLP = 14990; // D1
+  { min: 50, max: 99, unitClp: 18990 },
+  { min: 100, max: null, unitClp: 15990 },
+] as const; // tarifario:2026-12-02
+export const CARD_REPLACEMENT_CLP = 14990; // tarifario:2026-12-02
+/** SmartNFC Mascotas (tarifario:2026-12-02). La chapita Premium no se publica hasta confirmar especificaciones. */
+export const PET_TAG_STANDARD_CLP = 12990;
+export const PET_TAG_CUSTOM_CLP = 14990;
+export const PET_TAG_REPLACEMENT_CLP = 8990;
 export const CARD_ADDITIONAL_CLP = 14990; // D1 / pauta
-export const PACK_3_MINI_CLP = 49990; // pauta
-export const PACK_5_MINI_CLP = 74990; // pauta
+export const PACK_3_MINI_CLP = 49990; // aprobado en B1.4 sobre el tarifario:2026-12-02
+export const PACK_5_MINI_CLP = 74990; // aprobado en B1.4 sobre el tarifario:2026-12-02
 /** Máximo de puntos activos por local en Local Pro (del catálogo); sobre esto, cotización. */
 export const LOCAL_PRO_POINTS = DIGITAL_CATALOG.LOCAL_PRO.points;
 
@@ -93,17 +102,16 @@ export const PUBLIC_OFFERS = [
   // ===== Tarjetas =====
   {
     id: "CARD", name: "Tarjeta NFC", kind: "physical",
-    prices: [price("one_time", P.CARD.priceClp, "tarjeta", "catalog:PHYSICAL_CATALOG.CARD")],
-    availability: "restricted", restrictions: [R.D15, R.D2],
+    prices: [price("one_time", P.CARD.priceClp, "tarjeta", TARIFF_SOURCE)],
+    availability: "restricted", restrictions: [R.D2],
     conditions: [
       "Pago único por tarjeta.",
       "Por volumen, el precio del tramo se aplica a todas las unidades (ver CARD_VOLUME_TIERS).",
-      "Desde 50 tarjetas: cotización.",
     ],
   },
   {
     id: "CARD_REPLACEMENT", name: "Reposición de tarjeta", kind: "physical",
-    prices: [price("one_time", CARD_REPLACEMENT_CLP, "tarjeta", "decision:D1")],
+    prices: [price("one_time", CARD_REPLACEMENT_CLP, "tarjeta", TARIFF_SOURCE)],
     availability: "available", restrictions: [],
     conditions: ["Pago único por tarjeta."],
   },
@@ -114,6 +122,18 @@ export const PUBLIC_OFFERS = [
     conditions: ["Pago único por tarjeta.", "Se vincula a un perfil existente.", "No crea una identidad digital nueva."],
   },
 
+  // ===== Mascotas (tarifario:2026-12-02) =====
+  ...([
+    ["PET_TAG", "Chapita estándar", PET_TAG_STANDARD_CLP],
+    ["PET_TAG_CUSTOM", "Chapita personalizada", PET_TAG_CUSTOM_CLP],
+    ["PET_TAG_REPLACEMENT", "Reposición de chapita", PET_TAG_REPLACEMENT_CLP],
+  ] as const).map(([id, name, amount]) => ({
+    id, name, kind: "physical" as const,
+    prices: [price("one_time", amount, "chapita", TARIFF_SOURCE)],
+    availability: "available" as const, restrictions: [] as Restriction[],
+    conditions: ["Pago único.", "Perfil digital incluido.", "Alerta de extravío incluida.", "Sin mensualidad obligatoria."],
+  })),
+
   // ===== Soportes Local =====
   ...([
     ["LOCAL_MINI", "Soporte Mini", "10 × 15 cm"],
@@ -121,7 +141,7 @@ export const PUBLIC_OFFERS = [
     ["LOCAL_XL", "Soporte XL", "20 × 30 cm"],
   ] as const).map(([id, name, size]) => ({
     id, name, kind: "physical" as const,
-    prices: [price("one_time", P[id].priceClp, "soporte", `catalog:PHYSICAL_CATALOG.${id}`)],
+    prices: [price("one_time", P[id].priceClp, "soporte", TARIFF_SOURCE)],
     availability: "available" as const, restrictions: [] as Restriction[],
     conditions: SUPPORT_CONDITIONS,
     requiresLicense: "LOCAL_PRO" as const,
@@ -129,7 +149,7 @@ export const PUBLIC_OFFERS = [
   })),
   {
     id: "PACK_3_MINI", name: "Pack 3 Mini", kind: "physical",
-    prices: [price("one_time", PACK_3_MINI_CLP, "pack", "pauta")],
+    prices: [price("one_time", PACK_3_MINI_CLP, "pack", TARIFF_SOURCE)],
     availability: "available", restrictions: [],
     conditions: [...SUPPORT_CONDITIONS, "Solo soportes físicos: no incluye meses de licencia."],
     requiresLicense: "LOCAL_PRO",
@@ -137,7 +157,7 @@ export const PUBLIC_OFFERS = [
   },
   {
     id: "PACK_5_MINI", name: "Pack 5 Mini", kind: "physical",
-    prices: [price("one_time", PACK_5_MINI_CLP, "pack", "pauta")],
+    prices: [price("one_time", PACK_5_MINI_CLP, "pack", TARIFF_SOURCE)],
     availability: "available", restrictions: [],
     conditions: [...SUPPORT_CONDITIONS, "Solo soportes físicos: no incluye meses de licencia."],
     requiresLicense: "LOCAL_PRO",
@@ -157,9 +177,9 @@ export const PUBLIC_OFFERS = [
   },
   ...(["EMPRESAS_TEAM_5", "EMPRESAS_TEAM_10", "EMPRESAS_TEAM_25"] as const).map(id => ({
     id, name: C[id].name, kind: "digital" as const,
-    prices: [price("monthly", C[id].monthlyClp, "mes", `catalog:${id}.monthlyClp`)],
-    availability: "suspended" as const, restrictions: [R.D16, R.D10, R.D13],
-    conditions: ["Suscripción mensual.", "Sin plan anual para Empresas.", "Las tarjetas físicas se cobran aparte."],
+    prices: [price("monthly", C[id].monthlyClp, "mes", TARIFF_SOURCE), price("annual", C[id].annualClp, "año", TARIFF_SOURCE)],
+    availability: "suspended" as const, restrictions: [R.D16, R.D10, R.D5, R.D13],
+    conditions: ["Suscripción mensual o anual.", "Pago anual gestionado manualmente.", "Las tarjetas físicas se cotizan por separado."],
     limits: { identities: C[id].identities },
     notPromoted: ["CRM", "LEAD_CAPTURE"] as Capability[],
   })),
@@ -172,8 +192,8 @@ export const PUBLIC_OFFERS = [
   {
     id: "LOCAL_PRO", name: C.LOCAL_PRO.name, kind: "digital",
     prices: [
-      price("monthly", C.LOCAL_PRO.monthlyClp, "mes", "catalog:LOCAL_PRO.monthlyClp"),
-      price("annual", C.LOCAL_PRO.annualClp, "año", "catalog:LOCAL_PRO.annualClp"),
+      price("monthly", C.LOCAL_PRO.monthlyClp, "mes", TARIFF_SOURCE),
+      price("annual", C.LOCAL_PRO.annualClp, "año", TARIFF_SOURCE),
     ],
     availability: "suspended", restrictions: [R.D16, R.D9, R.D5, R.D13],
     conditions: [
@@ -215,14 +235,14 @@ export function priceOf(id: PublicOfferId, billing: Billing): number | null {
 
 // ---------- Cálculos ----------
 export type CardOrder =
-  | { kind: "priced"; quantity: number; unitClp: number; totalClp: number; tier: { min: number; max: number } }
+  | { kind: "priced"; quantity: number; unitClp: number; totalClp: number; tier: { min: number; max: number | null } }
   | { kind: "quote"; quantity: number };
 
-/** Precio de un pedido de tarjetas NUEVAS según D1 (todas las unidades al precio del tramo). */
+/** Precio de un pedido de tarjetas NUEVAS según D1 (todas las unidades al precio del tramo). Último tramo sin tope. */
 export function cardOrderPrice(quantity: number): CardOrder {
   if (!Number.isInteger(quantity) || quantity < 1) throw new RangeError("La cantidad de tarjetas debe ser un entero mayor o igual a 1.");
   const tier = CARD_VOLUME_TIERS.find(t => quantity >= t.min && (t.max === null || quantity <= t.max))!;
-  if (tier.unitClp === null || tier.max === null) return { kind: "quote", quantity };
+  if (tier.unitClp === null) return { kind: "quote", quantity };
   return { kind: "priced", quantity, unitClp: tier.unitClp, totalClp: tier.unitClp * quantity, tier: { min: tier.min, max: tier.max } };
 }
 

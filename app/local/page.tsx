@@ -119,10 +119,10 @@ export default function LocalPage() {
 
           <div className={styles.priceGrid}>
             <article className={`${styles.card} ${styles.cardDark}`} aria-labelledby="price-local-pro">
-              <p className={styles.cardKicker}>Licencia mensual</p>
+              <p className={styles.cardKicker}>Licencia mensual o anual</p>
               <h3 id="price-local-pro">{localPro.name}</h3>
               <p className={styles.price}>{formatCLP(monthly)}<span>/mes</span></p>
-              {annual !== null && <p className={styles.altPrice}>Valor anual informado: {formatCLP(annual)}. Referencia comercial; esta página no ofrece contratación.</p>}
+              {annual !== null && <p className={styles.altPrice}>Plan anual: <b>{formatCLP(annual)}</b>/año, {TAX_NOTE}. Se coordina con nuestro equipo comercial.</p>}
               <ul>
                 <li>{localPro.limits?.locations} local y hasta {localPro.limits?.pointsPerLocation} puntos activos</li>
                 <li>El cobro comienza desde la entrega operativa</li>

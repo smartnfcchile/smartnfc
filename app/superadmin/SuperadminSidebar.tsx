@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import SmartNFCLogo from "../../components/brand/SmartNFCLogo";
+import { commercialRequestsEnabled } from "../../content/legal/commercial-requests";
 
 export default function SuperadminSidebar({ petEnabled = false }: { petEnabled?: boolean }) {
   const pathname = usePathname();
@@ -16,6 +17,12 @@ export default function SuperadminSidebar({ petEnabled = false }: { petEnabled?:
       href: "/superadmin",
       icon: "📊",
     },
+    // B2: visible solo con las solicitudes comerciales habilitadas (tablas migradas y aviso de privacidad aprobado).
+    ...(commercialRequestsEnabled() ? [{
+      title: "Comercial · Solicitudes",
+      href: "/superadmin/comercial/solicitudes",
+      icon: "💼",
+    }] : []),
     {
       title: "Empresas",
       href: "/superadmin/empresas",

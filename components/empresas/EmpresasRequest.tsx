@@ -10,6 +10,7 @@ import { EMPRESAS_CONSENT, EMPRESAS_NOT_A_PURCHASE } from "../../content/empresa
 import type { EmpresasAnswersModel } from "../../lib/empresas/answers";
 import type { EmpresasConditions, EmpresasQuote } from "../../lib/empresas/quote";
 import { EMPRESAS_FIELD_MAX, buildEmpresasRequestMessage, whatsappRequestUrl } from "../../lib/empresas/request-message";
+import CommercialRequestPanel, { flatAnswers } from "../commercial/CommercialRequestPanel";
 import styles from "./empresas.module.css";
 
 export default function EmpresasRequest({ model, quote, conditions }: { model: EmpresasAnswersModel; quote: EmpresasQuote; conditions: EmpresasConditions }) {
@@ -65,6 +66,9 @@ export default function EmpresasRequest({ model, quote, conditions }: { model: E
             <button type="button" className="fl-secondary" onClick={() => { setStage("form"); setCopied(""); }}>Editar datos</button>
           </div>
           <p className={styles.copyStatus} role="status">{copied === "ok" ? "Mensaje copiado." : copied === "fail" ? "No se pudo copiar: selecciona el texto del mensaje." : ""}</p>
+          <CommercialRequestPanel whatsappMessage={message} requireOrganization demoOption defaults={{ organization: company, location: city }}
+            draft={{ line: "EMPRESAS", type: "QUOTE", product: quote.plan.kind === "plan" ? quote.plan.id : "EMPRESAS_TEAM_26_PLUS",
+              quantity: quote.cards.kind === "requested" ? quote.cards.quantity : null, answers: flatAnswers(model), origin: "/empresas" }} />
         </div>
       )}
     </section>

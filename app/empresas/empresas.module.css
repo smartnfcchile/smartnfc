@@ -147,3 +147,16 @@
 .twoParts b{color:#19d3e8;font-size:16px}
 .twoParts span{color:#d7e1f1;line-height:1.5}
 @media(min-width:720px){.twoParts{grid-template-columns:1fr 1fr}}
+
+/* C1.2 · Estándar corporativo compartido (mismo contenedor, títulos y botones que components/site). */
+.wrap{max-width:calc(1360px + 80px);padding-inline:18px}
+@media(min-width:900px){.wrap{padding-inline:40px}}
+.eyebrow{font-size:12.5px;font-weight:700;letter-spacing:.12em;color:#0a84d6}
+.h1{font-weight:750;letter-spacing:-.035em;color:#08183a}
+.h2{font-size:clamp(26px,3.4vw,40px);line-height:1.12;font-weight:750;letter-spacing:-.03em;color:#08183a}
+.primary,.secondary{min-height:48px;padding:0 22px;border-radius:12px;font-size:15px;font-weight:650;transition:transform .15s,background .2s,box-shadow .2s}
+.primary{background:#19d3e8;color:#04132e;box-shadow:none}
+.primary:hover{background:#4fe0f0;box-shadow:0 8px 22px #19d3e855;transform:translateY(-1px)}
+.secondary{border:1.5px solid #b9c4d6;background:transparent;color:#08183a}
+.secondary:hover{background:#eaf1fb;border-color:#8fa3c4}
+.section{padding-top:72px}

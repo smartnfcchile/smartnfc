@@ -1,6 +1,6 @@
 // Pie de página comercial compartido. Mismas reglas de enlaces que el encabezado.
 import Link from "next/link";
-import SmartNFCLogo from "../brand/SmartNFCLogo";
+import SiteLogo from "./SiteLogo";
 import SocialLinks from "../brand/SocialLinks";
 import { SITE_ACCESS, SITE_LINES } from "../../content/site";
 import { PRIVACY_CONTROLLER } from "../../content/legal/privacy";
@@ -11,7 +11,7 @@ export default function SiteFooter() {
     <footer className={styles.footer}>
       <div className={`${styles.wrap} ${styles.footerGrid}`}>
         <div>
-          <SmartNFCLogo size={45} variant="dark" />
+          <SiteLogo height={40} />
           <p className={styles.footerLead}>Conectamos el mundo físico con el digital.</p>
           <SocialLinks tone="light" />
         </div>

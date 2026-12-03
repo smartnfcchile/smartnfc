@@ -2,7 +2,7 @@
 // Líneas sin ruta publicada (`live: false`) se muestran como "Próximamente", sin enlace.
 import Link from "next/link";
 import { Building2, Cpu, Menu, PawPrint, Store, UserRound, X } from "lucide-react";
-import SmartNFCLogo from "../brand/SmartNFCLogo";
+import SiteLogo from "./SiteLogo";
 import { SITE_ACCESS, SITE_LINES, type SiteLineId } from "../../content/site";
 import CtaButton from "./CtaButton";
 import CartLink from "../cart/CartLink";
@@ -15,7 +15,7 @@ export default function SiteHeader({ current, showCart = false }: { current?: Si
     <header className={styles.header}>
       <a href="#contenido" className={styles.skip}>Saltar al contenido</a>
       <div className={styles.headerRow}>
-        <Link href="/" className={styles.logo} aria-label="SmartNFC, inicio"><SmartNFCLogo size={50} variant="dark" /></Link>
+        <Link href="/" className={styles.logo} aria-label="SmartNFC, inicio"><SiteLogo height={34} priority /></Link>
 
         <nav aria-label="Principal" className={styles.navDesktop}>
           {SITE_LINES.map(l => l.live

@@ -1,4 +1,4 @@
 {
-  "git": { "deploymentEnabled": { "uv2": false, "uv21": false, "feature/uv-2-2-smartnfc-geo": false, "feature/uv-2-3-cermaq-pilot": false, "feat/pet-v1-lab": false, "feat/pet-v1": false, "feat/pet-legal-v1": false, "feat/pet-v1.1": false, "feature/uv-3-0-dmc": false } },
+  "git": { "deploymentEnabled": { "uv2": false, "uv21": false, "feature/uv-2-2-smartnfc-geo": false, "feature/uv-2-3-cermaq-pilot": false, "feat/pet-v1-lab": false, "feat/pet-v1": false, "feat/pet-legal-v1": false, "feat/pet-v1.1": false } },
   "ignoreCommand": "case \"$VERCEL_GIT_COMMIT_REF\" in feat/local-intelligent-points|feature/campaign-publication-v1|cp[23]|ci4|ca5)exit 0;;esac;for n in 38 41;do s=$(sed -n 's/^# skip-vercel: //p' .github/workflows/neon-production-pr$n.yml);[ \"$s\" ]&&sh -c \"$s\"&&exit;done;! :"
 }

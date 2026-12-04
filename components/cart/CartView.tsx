@@ -9,7 +9,7 @@ import { Headset, PencilLine, ShieldCheck, Trash2, Truck } from "lucide-react";
 import { clearCart, removeFromCart, setCartOption, setCartQuantity, useCartItems, type StoredItem } from "./cart-store";
 import { CART_MAX_QTY } from "../../lib/cart/products";
 import { PERSONALIZATION } from "../../lib/cart/personalization";
-import { STUDIO_TEXT_FIELDS, isStudioProduct } from "../../lib/physical-card/public-design";
+import { STUDIO_TEXT_FIELDS, isStudioProduct, studioStyleSummary } from "../../lib/physical-card/public-design";
 import type { CartDesigns } from "../../lib/cart/quote-message";
 import type { PricedCart } from "../../lib/cart/rules";
 import { usePricedCart } from "./usePricedCart";
@@ -85,7 +85,7 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
                             <p className={styles.designLine}>
                               {spec.fields.length > 0 && <span>{chosen.length ? chosen.join(" · ") : "Diseño por elegir"}</span>}
                               {missing.length > 0 && <span className={styles.chipWarn}>Elige {missing.join(" y ").toLowerCase()}</span>}
-                              {spec.fields.length > 0 && (
+                              {spec.fields.length > 0 && !item(l.id)?.design && !item(l.id)?.options?.plantilla && (
                                 <button type="button" className={styles.editBtn} aria-expanded={open} onClick={() => setEditing(open ? null : l.id)}>
                                   <PencilLine size={15} aria-hidden="true" />Editar diseño
                                 </button>
@@ -93,7 +93,7 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
                             </p>
                             {open && (
                               <div className={styles.fields} role="group" aria-label={`Diseño de ${l.name}`}>
-                                {spec.fields.map(f => (
+                                {spec.fields.filter(f => f.key !== "plantilla").map(f => (
                                   <label key={f.key} className={styles.field}>{f.label}
                                     <select value={item(l.id)?.options?.[f.key] ?? ""} onChange={e => setCartOption(l.id, f.key, e.target.value)}>
                                       <option value="" disabled>Elegir</option>
@@ -102,8 +102,8 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
                                   </label>))}
                               </div>
                             )}
-                            {isStudioProduct(l.id) && (() => { const d = item(l.id)?.design; const texts = d ? STUDIO_TEXT_FIELDS.map(f => d[f.key]).filter(Boolean).join(" · ") : ""; return (
-                              <p className={styles.designLine}>{texts && <span>Textos: {texts}</span>}<Link href="/studio/tarjeta" className={styles.editBtn}>{d ? "Editar en Studio" : "Diseñar en Studio"}</Link></p>); })()}
+                            {isStudioProduct(l.id) && (() => { const d = item(l.id)?.design; const texts = d ? STUDIO_TEXT_FIELDS.map(f => d[f.key]).filter(Boolean).join(" · ") : ""; const look = studioStyleSummary(d); return (
+                              <p className={styles.designLine}>{texts && <span>Textos: {texts}</span>}{look && <span className={styles.cardNote}>{look}</span>}<Link href="/studio/tarjeta" className={styles.editBtn}>{d ? "Editar en Studio" : "Diseñar en Studio"}</Link></p>); })()}
                             {COORDINATED[l.id] && <p className={styles.cardNote}>{COORDINATED[l.id]}</p>}
                           </div>
                         )}

@@ -53,6 +53,8 @@ function subscribe(l: () => void) {
   return () => { listeners.delete(l); window.removeEventListener("storage", onStorage); };
 }
 
+/** Lectura directa (fuera de la hidratación), p. ej. para cargar un editor al montarse. */
+export const readCartItems = () => read();
 export const useCartItems = () => useSyncExternalStore(subscribe, read, () => EMPTY);
 export const cartCount = (items: readonly StoredItem[]) => items.reduce((a, i) => a + i.quantity, 0);
 export function addToCart(id: CartProductId, quantity = 1) {
@@ -68,13 +70,13 @@ export function setCartOption(id: CartProductId, key: string, value: string) {
   if (!OPTION.test(key) || !OPTION.test(value)) return;
   write(read().map(i => (i.id === id ? { ...i, options: { ...i.options, [key]: value } } : i)));
 }
-/** C2a · Guarda el diseño de Studio de un producto (opciones confirmadas + textos). Si no está en el carrito, lo agrega. */
+/** C2a/C2b · Guarda el diseño de Studio de un producto: REEMPLAZA sus opciones (p. ej. `plantilla`) y su diseño. Si no está, lo agrega. */
 export function saveStudioDesign(id: CartProductId, options: Record<string, string>, design: StudioDesign | null) {
   if (!isStudioProduct(id)) return;
   const clean = Object.fromEntries(Object.entries(options).filter(([k, v]) => OPTION.test(k) && OPTION.test(v)));
   const d = sanitizeStudioDesign(design);
   const items = read();
-  const apply = (i: StoredItem): StoredItem => { const { design: _old, ...rest } = i; void _old; return { ...rest, options: { ...i.options, ...clean }, ...(d ? { design: d } : {}) }; };
+  const apply = (i: StoredItem): StoredItem => { const { design: _old, ...rest } = i; void _old; return { ...rest, options: clean, ...(d ? { design: d } : {}) }; };
   write(items.some(i => i.id === id) ? items.map(i => (i.id === id ? apply(i) : i)) : [...items, apply({ id, quantity: 1 })]);
 }
 /** Lo que se envía al cálculo de precios: nunca los textos del diseño. */

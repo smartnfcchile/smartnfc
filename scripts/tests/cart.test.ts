@@ -70,7 +70,9 @@ test("tipo de cobro y requisitos centralizados (Locales y membresías preparados
 
 test("personalización: solo opciones confirmadas; chapita personalizada pendiente", () => {
   const spec = PERSONALIZATION.CARD!;
-  assert.deepEqual(spec.fields.map(f => f.key), ["estilo", "color"]);
+  // C2b (opción A aprobada): `plantilla` de Studio, opcional, es alternativa validada a estilo + color.
+  assert.deepEqual(spec.fields.map(f => [f.key, f.required]), [["estilo", true], ["color", true], ["plantilla", false]]);
+  assert.equal(spec.satisfiedBy, "plantilla");
   assert.deepEqual(spec.fields[1].options.map(o => o.value), Object.keys(PERSONAS_LABELS.color));
   assert.deepEqual(cleanPersonalization("CARD", { estilo: "claro", color: "oro", material: "metal" }), { values: { estilo: "claro" }, missing: ["Color"] });
   assert.equal(PERSONALIZATION.PET_TAG_CUSTOM!.fields.length, 0);

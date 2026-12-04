@@ -5,7 +5,7 @@
 import { PRIVACY_MESSAGE_TAG } from "../../content/legal/privacy";
 import { sanitizeField, whatsappRequestUrl } from "../locales/request-message";
 import type { PricedCart } from "./rules";
-import { STUDIO_TEXT_FIELDS, type StudioDesign } from "../physical-card/public-design";
+import { STUDIO_TEXT_FIELDS, studioStyleSummary, type StudioDesign } from "../physical-card/public-design";
 
 export const CART_QUOTE_REF = "CARRITO-C1";
 
@@ -23,6 +23,8 @@ export function buildCartQuoteMessage(cart: Pick<PricedCart, "lines" | "products
     if (d) {
       const texts = STUDIO_TEXT_FIELDS.filter(f => d[f.key]).map(f => `${f.label}: ${sanitizeField(d[f.key], f.max)}`);
       if (texts.length) lines.push(`  Textos de la tarjeta: ${texts.join(" · ")}`);
+      const look = studioStyleSummary(d);
+      if (look) lines.push(`  Estilo: ${look}`);
       lines.push(`  ${STUDIO_QUOTE_NOTE}`);
     }
     if (l.personalization?.pending.length) lines.push("  Personalización adicional: a coordinar");

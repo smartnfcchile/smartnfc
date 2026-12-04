@@ -4,9 +4,11 @@
 // No hay carga de archivos ni almacenamiento de imágenes en esta etapa. Las opciones son de diseño, no datos personales.
 import { PERSONAS_LABELS } from "../../content/flows/personas";
 import type { CartProductId } from "./products";
+import { STUDIO_TEMPLATES } from "../physical-card/studio-templates";
 
 export type PersonalizationField = { key: string; label: string; options: readonly { value: string; label: string }[]; required: boolean };
-export type PersonalizationSpec = { fields: readonly PersonalizationField[]; pending: readonly string[]; blocksPurchase: boolean };
+/** `satisfiedBy` (C2b): si esa opción tiene un valor válido, los campos obligatorios restantes no faltan. */
+export type PersonalizationSpec = { fields: readonly PersonalizationField[]; pending: readonly string[]; blocksPurchase: boolean; satisfiedBy?: string };
 export type PersonalizationValues = Record<string, string>;
 
 const opts = (o: Record<string, string>) => Object.entries(o).map(([value, label]) => ({ value, label }));
@@ -16,7 +18,10 @@ export const PERSONALIZATION: Partial<Record<CartProductId, PersonalizationSpec>
     fields: [
       { key: "estilo", label: "Estilo", options: opts(PERSONAS_LABELS.estilo), required: true },
       { key: "color", label: "Color", options: opts(PERSONAS_LABELS.color), required: true },
+      // C2b · Plantilla de SmartNFC Studio (catálogo cerrado). Alternativa a estilo + color; el precio no cambia.
+      { key: "plantilla", label: "Plantilla Studio", options: STUDIO_TEMPLATES.map(t => ({ value: t.id, label: t.name })), required: false },
     ],
+    satisfiedBy: "plantilla",
     pending: ["Texto o nombre impreso en la tarjeta", "Logotipo o imagen propia (requiere almacenamiento de archivos)", "Material, terminación y formato", "Diseños distintos dentro de un mismo pedido"],
     blocksPurchase: false,
   },
@@ -38,6 +43,7 @@ export function cleanPersonalization(id: CartProductId, raw: unknown): { values:
     if (typeof v === "string" && f.options.some(o => o.value === v)) values[f.key] = v;
     else if (f.required) missing.push(f.label);
   }
+  if (spec?.satisfiedBy && values[spec.satisfiedBy]) return { values, missing: [] };
   return { values, missing };
 }
 

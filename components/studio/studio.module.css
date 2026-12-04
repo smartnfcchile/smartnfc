@@ -48,3 +48,41 @@
 .status{grid-column:1/-1;margin:0;color:#c7d3e8;font-size:13.5px}
 .status a{color:#19d3e8;font-weight:700;text-decoration:underline}
 .fine{margin:0;color:#6b7686;font-size:12.5px}
+
+/* ---------- C2b · Plantillas, colores y tipografía ---------- */
+.group legend small{margin-left:8px;color:#5b6676;font-size:13px;font-weight:500}
+.cats{display:flex;flex-wrap:wrap;gap:6px;clear:both}
+.cats button{min-height:34px;padding:0 12px;border:1px solid #d5dfec;border-radius:999px;background:#fff;color:#2c3746;font-size:13px;font-weight:600;cursor:pointer}
+.cats button[aria-selected="true"]{background:#08183a;border-color:#08183a;color:#fff}
+.thumbs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.thumb{display:grid;gap:6px;padding:6px;border:1.5px solid #e1e6ee;border-radius:14px;background:#fff;cursor:pointer;text-align:center}
+.thumb > span:first-child{display:block;pointer-events:none}
+.thumb[aria-pressed="true"]{border-color:#19d3e8;box-shadow:0 0 0 3px #19d3e833;background:#f3fdfe}
+.thumbName{color:#08183a;font-size:12.5px;font-weight:650}
+.colorRow{display:grid;grid-template-columns:70px 44px 1fr;gap:10px;align-items:center;margin-top:10px;clear:both}
+.colorLabel{font-size:13.5px;font-weight:650}
+.colorRow input[type="color"]{width:44px;height:40px;padding:2px;border:1.5px solid #d5dfec;border-radius:10px;background:#fff;cursor:pointer}
+.hex{min-height:40px;padding:0 12px;border:1.5px solid #d5dfec;border-radius:10px;font:600 14px ui-monospace,Menlo,Consolas,monospace;color:#08183a;text-transform:lowercase}
+.hex[aria-invalid="true"]{border-color:#dc2626}
+.presets{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+.presets button{width:26px;height:26px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #d5dfec;cursor:pointer}
+.presets button[aria-pressed="true"]{box-shadow:0 0 0 2.5px #19d3e8}
+.reset{display:inline-flex;align-items:center;gap:6px;margin-top:12px;border:0;background:none;color:#0a6fb3;font-size:13px;font-weight:650;cursor:pointer}
+.seg{display:flex;gap:4px;padding:4px;border-radius:12px;background:#eef2f7;clear:both}
+.seg button{flex:1;display:inline-flex;align-items:center;justify-content:center;min-height:40px;border:0;border-radius:9px;background:transparent;color:#2c3746;font-size:15px;font-weight:600;cursor:pointer}
+.seg button[aria-pressed="true"]{background:#fff;color:#08183a;box-shadow:0 2px 8px #08183a22}
+.seg button:disabled{cursor:not-allowed;opacity:.55}
+.range{display:grid;gap:6px;margin:14px 0;font-size:13.5px;font-weight:650}
+.range input{accent-color:#0a84d6}
+.cats button:focus-visible,.thumb:focus-visible,.seg button:focus-visible,.presets button:focus-visible,.hex:focus-visible{outline:3px solid #0a84d6;outline-offset:2px}
+
+/* Vista previa compacta y fija en móviles; en escritorio se usa el panel lateral fijo. */
+.mobilePreview{display:none}
+@media(max-width:999px){
+  .mobilePreview{position:sticky;top:64px;z-index:5;display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid #e1e6ee;border-radius:16px;background:#ffffffee;backdrop-filter:blur(8px);box-shadow:0 10px 24px #08183a1a}
+  .mobileCard{width:min(210px,56vw);flex:none}
+  .flip{display:grid;gap:6px;flex:1}
+  .flip button{min-height:36px;border:1px solid #d5dfec;border-radius:10px;background:#fff;color:#2c3746;font-size:13px;font-weight:650}
+  .flip button[aria-pressed="true"]{background:#08183a;border-color:#08183a;color:#fff}
+  .preview .cards{display:none}
+}

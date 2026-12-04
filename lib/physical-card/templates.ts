@@ -24,6 +24,9 @@ export type CardSideDesign = {
   nfcVisible: boolean;
   nfcText: string;
   alignment: "left" | "center" | "right";
+  /** C2b (opcionales; los diseños guardados sin ellos usan sans y 1). Familias reproducibles en PDF sin fuentes externas. */
+  fontFamily?: "sans" | "serif" | "mono";
+  nameScale?: number;
 };
 
 type TemplateSeed = {

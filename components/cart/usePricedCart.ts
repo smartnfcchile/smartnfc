@@ -4,17 +4,18 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { PricedCart } from "../../lib/cart/rules";
-import type { StoredItem } from "./cart-store";
+import { pricingItems, type StoredItem } from "./cart-store";
 
 export type PricedState = { kind: "loading" } | { kind: "ok"; cart: PricedCart } | { kind: "error"; message: string };
 
 export function usePricedCart(items: readonly StoredItem[], extra: { delivery?: "pickup" | "shipping" | null; replacementUnits?: { card?: string; pet?: string } } = {}): PricedState {
   const [state, setState] = useState<PricedState>({ kind: "loading" });
-  const key = JSON.stringify([items, extra]);
+  const priced = pricingItems(items);
+  const key = JSON.stringify([priced, extra]);
   useEffect(() => {
     if (!items.length) return;
     const ctrl = new AbortController();
-    fetch("/api/public/cart", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", signal: ctrl.signal, body: JSON.stringify({ items, ...extra }) })
+    fetch("/api/public/cart", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", signal: ctrl.signal, body: JSON.stringify({ items: priced, ...extra }) })
       .then(async r => {
         const data = await r.json().catch(() => ({}));
         if (r.ok && data.cart) setState({ kind: "ok", cart: data.cart });

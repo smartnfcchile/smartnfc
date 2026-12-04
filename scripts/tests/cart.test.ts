@@ -169,7 +169,8 @@ test("navegador: sin datos personales almacenados ni enviados; sin catálogo ni 
   assert.doesNotMatch(checkout.replace(/^\/\/.*$/gm, ""), /localStorage|sessionStorage/, "los datos del comprador no se almacenan");
   assert.match(checkout, /usePricedCart\(items, \{ delivery: buyer\.delivery, replacementUnits: selected \}\)/, "al servidor solo va la modalidad de entrega");
   assert.doesNotMatch(checkout, /fetch\([^)]*buyer/);
-  assert.match(read("components/cart/usePricedCart.ts"), /body: JSON\.stringify\(\{ items, \.\.\.extra \}\)/);
+  // C2a: al cálculo de precios van solo id, cantidad y opciones (los textos de Studio se quedan en el navegador).
+  assert.match(read("components/cart/usePricedCart.ts"), /const priced = pricingItems\(items\);[\s\S]*body: JSON\.stringify\(\{ items: priced, \.\.\.extra \}\)/);
   for (const f of readdirSync(join(root, "components/cart")).filter(f => /\.tsx?$/.test(f)).map(f => `components/cart/${f}`)) {
     const s = read(f);
     assert.match(s, /^"use client";$/m, f);

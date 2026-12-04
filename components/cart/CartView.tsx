@@ -9,6 +9,8 @@ import { Headset, PencilLine, ShieldCheck, Trash2, Truck } from "lucide-react";
 import { clearCart, removeFromCart, setCartOption, setCartQuantity, useCartItems, type StoredItem } from "./cart-store";
 import { CART_MAX_QTY } from "../../lib/cart/products";
 import { PERSONALIZATION } from "../../lib/cart/personalization";
+import { STUDIO_TEXT_FIELDS, isStudioProduct } from "../../lib/physical-card/public-design";
+import type { CartDesigns } from "../../lib/cart/quote-message";
 import type { PricedCart } from "../../lib/cart/rules";
 import { usePricedCart } from "./usePricedCart";
 import OrderSummary from "./OrderSummary";
@@ -100,6 +102,8 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
                                   </label>))}
                               </div>
                             )}
+                            {isStudioProduct(l.id) && (() => { const d = item(l.id)?.design; const texts = d ? STUDIO_TEXT_FIELDS.map(f => d[f.key]).filter(Boolean).join(" · ") : ""; return (
+                              <p className={styles.designLine}>{texts && <span>Textos: {texts}</span>}<Link href="/studio/tarjeta" className={styles.editBtn}>{d ? "Editar en Studio" : "Diseñar en Studio"}</Link></p>); })()}
                             {COORDINATED[l.id] && <p className={styles.cardNote}>{COORDINATED[l.id]}</p>}
                           </div>
                         )}
@@ -120,7 +124,7 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
               {state.kind === "loading" && <p className={styles.muted} role="status">Calculando…</p>}
             </section>
 
-            {state.kind === "ok" ? (quote ? <QuoteSummary cart={state.cart} /> : (
+            {state.kind === "ok" ? (quote ? <QuoteSummary cart={state.cart} designs={Object.fromEntries(items.filter(i => i.design).map(i => [i.id, i.design!]))} /> : (
               <OrderSummary cart={state.cart} deliveryHint="Se elige en el paso siguiente">
                 <Link href="/carrito/compra" className={styles.next}>Continuar con los datos de compra</Link>
                 <button type="button" className={styles.remove} onClick={clearCart}>Vaciar carrito</button>
@@ -139,7 +143,7 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
 }
 
 /** Resumen de cotización: panel azul marino con lo esencial; neto e IVA en «Ver detalle de precios». */
-function QuoteSummary({ cart }: { cart: PricedCart }) {
+function QuoteSummary({ cart, designs }: { cart: PricedCart; designs: CartDesigns }) {
   const grossClp = cart.productsSubtotalClp + cart.discountClp;
   const fmt = (n: number) => "$" + n.toLocaleString("es-CL");
   return (
@@ -156,7 +160,7 @@ function QuoteSummary({ cart }: { cart: PricedCart }) {
         <div className={styles.qRow}><span>IVA</span><span>{cart.tax.ivaText}</span></div>
         {cart.lines.map(l => <div key={l.id} className={styles.qRow}><span>{l.quantity} × {l.name}</span><span>{l.subtotalText}</span></div>)}
       </details>
-      <a href={cartQuoteUrl(cart)} target="_blank" rel="noopener noreferrer" className={styles.qCta}><WhatsAppIcon width={22} height={22} aria-hidden="true" />Cotizar por WhatsApp</a>
+      <a href={cartQuoteUrl(cart, designs)} target="_blank" rel="noopener noreferrer" className={styles.qCta}><WhatsAppIcon width={22} height={22} aria-hidden="true" />Cotizar por WhatsApp</a>
       <p className={styles.qNoCommit}>Sin compromiso de compra</p>
       <p className={styles.qFine}>El despacho y las condiciones finales se confirman al cotizar.</p>
       <details className={styles.qExplore}>

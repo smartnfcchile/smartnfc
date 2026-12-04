@@ -1,0 +1,50 @@
+/* C2a · SmartNFC Studio público: identidad comercial aprobada (azul marino + turquesa, superficies blancas). */
+.page{background:#eef2f8;color:#08183a;min-height:70vh}
+.inner{max-width:1240px;margin:0 auto;padding:36px 18px 56px}
+@media(min-width:900px){.inner{padding:48px 40px 72px}}
+.eyebrow{margin:0 0 8px;font-size:12.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#0a84d6}
+.title{margin:0;font-size:clamp(28px,4vw,40px);font-weight:750;letter-spacing:-.03em}
+.lead{margin:8px 0 0;max-width:720px;color:#4b5768;font-size:16px;line-height:1.55}
+.layout{display:grid;gap:22px;margin-top:26px}
+@media(min-width:1000px){.layout{grid-template-columns:380px minmax(0,1fr);align-items:start}}
+
+.panel{display:grid;gap:14px}
+.group{margin:0;padding:18px;border:1px solid #e1e6ee;border-radius:20px;background:#fff;box-shadow:0 10px 26px #08183a0f;min-width:0}
+.group legend{float:left;width:100%;margin:0 0 12px;padding:0;font-size:16px;font-weight:700}
+.templates{display:grid;grid-template-columns:1fr 1fr;gap:10px;clear:both}
+.template{display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 10px;border:1.5px solid #e1e6ee;border-radius:14px;background:#fff;color:#08183a;text-align:left;font-size:14.5px;font-weight:650;cursor:pointer}
+.template small{display:block;color:#5b6676;font-size:11.5px;font-weight:500}
+.template[aria-pressed="true"]{border-color:#19d3e8;box-shadow:0 0 0 3px #19d3e833;background:#f3fdfe}
+.swatch{position:relative;flex:none;width:44px;height:28px;border:1px solid;border-radius:5px;overflow:hidden}
+.swatch span{position:absolute;inset:auto 0 0 0;height:30%}
+.swatch span[data-layout="side-stripe"]{inset:0 auto 0 0;width:22%;height:auto}
+.swatch span[data-layout="diagonal"]{inset:0;height:auto;clip-path:polygon(60% 100%,100% 30%,100% 100%)}
+.swatch span[data-layout="minimal"]{inset:auto auto 30% 14%;width:30%;height:3px;border-radius:2px}
+.colors{display:flex;flex-wrap:wrap;gap:10px;clear:both}
+.color{display:grid;place-items:center;width:44px;height:44px;border:3px solid #fff;border-radius:50%;color:#fff;cursor:pointer;box-shadow:0 0 0 1px #d5dfec}
+.color[aria-pressed="true"]{box-shadow:0 0 0 3px #19d3e8}
+.template:focus-visible,.color:focus-visible,.cta:focus-visible,.field input:focus-visible{outline:3px solid #0a84d6;outline-offset:2px}
+.hint{margin:10px 0 0;color:#5b6676;font-size:13px;line-height:1.45;clear:both}
+.field{display:grid;gap:5px;margin-top:10px;font-size:13.5px;font-weight:650;clear:both}
+.field input{min-height:46px;padding:0 14px;border:1.5px solid #d5dfec;border-radius:12px;background:#fff;color:#08183a;font-size:16px}
+
+.preview{display:grid;gap:14px;padding:20px;border:1px solid #e1e6ee;border-radius:24px;background:#fff;box-shadow:0 14px 34px #08183a12;min-width:0}
+@media(min-width:1000px){.preview{position:sticky;top:88px}}
+.cards{display:grid;gap:18px;padding:18px;border-radius:18px;background:radial-gradient(circle at 50% 0,#f7fbff,#e9f0f8)}
+@media(min-width:700px){.cards{grid-template-columns:1fr 1fr}}
+.qrNote{margin:0;color:#4b5768;font-size:13.5px;line-height:1.45}
+.findings{display:grid;gap:6px;margin:0;padding:12px 14px;border-radius:14px;background:#fff7e6;color:#7a4300;list-style:none;font-size:13.5px}
+.findings li{display:flex;gap:8px;align-items:flex-start}
+.findings svg{flex:none;margin-top:1px}
+.buy{display:grid;gap:12px;align-items:center;padding:16px;border-radius:18px;background:linear-gradient(165deg,#08183a,#12306b);color:#fff}
+@media(min-width:760px){.buy{grid-template-columns:1fr auto}}
+.priceLabel{margin:0;color:#a9bad6;font-size:13px}
+.tiers{display:flex;flex-wrap:wrap;gap:6px 14px;margin:6px 0 0;padding:0;list-style:none;font-size:14px;color:#d7e1f1}
+.tiers span{margin-right:5px}
+.tiers b{color:#fff;font-size:16px}
+.cta{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:52px;padding:0 22px;border:0;border-radius:14px;background:#19d3e8;color:#04132e;font-size:16px;font-weight:750;cursor:pointer}
+.cta:hover:not(:disabled){background:#4fe0f0}
+.cta:disabled{background:#2b4a7a;color:#cfe3f5;cursor:default}
+.status{grid-column:1/-1;margin:0;color:#c7d3e8;font-size:13.5px}
+.status a{color:#19d3e8;font-weight:700;text-decoration:underline}
+.fine{margin:0;color:#6b7686;font-size:12.5px}

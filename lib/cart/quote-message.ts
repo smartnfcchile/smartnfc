@@ -5,15 +5,26 @@
 import { PRIVACY_MESSAGE_TAG } from "../../content/legal/privacy";
 import { sanitizeField, whatsappRequestUrl } from "../locales/request-message";
 import type { PricedCart } from "./rules";
+import { STUDIO_TEXT_FIELDS, type StudioDesign } from "../physical-card/public-design";
 
 export const CART_QUOTE_REF = "CARRITO-C1";
 
-export function buildCartQuoteMessage(cart: Pick<PricedCart, "lines" | "productsSubtotalText" | "discountText" | "tax">): string {
+/** C2a · Textos de Studio por producto (solo los que el visitante escribió para imprimir). */
+export type CartDesigns = Partial<Record<string, StudioDesign>>;
+export const STUDIO_QUOTE_NOTE = "Diseño hecho en SmartNFC Studio: vista previa referencial, no es el arte final. Lo revisamos y confirmamos contigo.";
+
+export function buildCartQuoteMessage(cart: Pick<PricedCart, "lines" | "productsSubtotalText" | "discountText" | "tax">, designs: CartDesigns = {}): string {
   const lines: string[] = ["Hola, quiero solicitar una cotización SmartNFC.", ""];
   for (const l of cart.lines) {
     lines.push(`• ${l.quantity} × ${sanitizeField(l.name, 80)} — ${l.unitText} c/u — subtotal ${l.subtotalText}`);
     if (l.personalization?.labels.length) lines.push(`  Personalización: ${l.personalization.labels.join(", ")}`);
     if (l.personalization?.missing.length) lines.push(`  Por elegir: ${l.personalization.missing.join(", ")}`);
+    const d = designs[l.id];
+    if (d) {
+      const texts = STUDIO_TEXT_FIELDS.filter(f => d[f.key]).map(f => `${f.label}: ${sanitizeField(d[f.key], f.max)}`);
+      if (texts.length) lines.push(`  Textos de la tarjeta: ${texts.join(" · ")}`);
+      lines.push(`  ${STUDIO_QUOTE_NOTE}`);
+    }
     if (l.personalization?.pending.length) lines.push("  Personalización adicional: a coordinar");
   }
   lines.push("");
@@ -24,4 +35,4 @@ export function buildCartQuoteMessage(cart: Pick<PricedCart, "lines" | "products
   return lines.join("\n");
 }
 
-export const cartQuoteUrl = (cart: Parameters<typeof buildCartQuoteMessage>[0]) => whatsappRequestUrl(buildCartQuoteMessage(cart));
+export const cartQuoteUrl = (cart: Parameters<typeof buildCartQuoteMessage>[0], designs?: CartDesigns) => whatsappRequestUrl(buildCartQuoteMessage(cart, designs));

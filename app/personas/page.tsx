@@ -79,6 +79,7 @@ export default function PersonasPage() {
         <>
           <div className={styles.buyRow}>
             <AddToCartButton id="CARD" label="Agregar tarjeta al carrito" />
+            <a className={styles.secondary} href="/studio/tarjeta">Diseñarla en SmartNFC Studio</a>
             <a className={styles.secondary} href="#configurador">Diseñarla con el asistente</a>
           </div>
           <p className={styles.addMore}>Estilo y color se eligen en el carrito. ¿Perdiste tu tarjeta? <AddToCartButton id="CARD_REPLACEMENT" label="Agregar reposición" /></p>

@@ -2,7 +2,7 @@
 // y los datos opcionales que escribió la persona. Nada se envía ni se guarda en servidores de SmartNFC:
 // el único destino es el enlace de WhatsApp que la persona decide abrir.
 // Reutiliza (sin modificar) la limpieza de texto y el número comercial verificado de Locales (F3).
-import { PERSONAS_LABELS } from "../../content/flows/personas";
+import { CANTIDAD_COTIZACION_TEXT, PERSONAS_LABELS } from "../../content/flows/personas";
 import { PRIVACY_MESSAGE_TAG } from "../../content/legal/privacy";
 import { formatCLP } from "../commercial/public-offers";
 import { sanitizeField, whatsappRequestUrl } from "../locales/request-message";
@@ -38,7 +38,7 @@ export function buildPersonasRequestMessage(model: PersonasAnswersModel, quote: 
   if (quote.kind === "priced") {
     lines.push(`Tarjetas: ${quote.quantity} × ${formatCLP(quote.unitClp)} = ${formatCLP(quote.totalClp)} ${conditions.taxNote}`);
   } else if (quote.kind === "volume-quote") {
-    lines.push("Tarjetas: 50 o más, solicito cotización");
+    lines.push(`Tarjetas: ${CANTIDAD_COTIZACION_TEXT}, solicito cotización`);
   }
   lines.push("Despacho: según destino, por confirmar.");
   if (model.notices.some(n => n.id === "content-not-online")) lines.push("Pendiente: publicar mis trabajos o catálogo en internet.");

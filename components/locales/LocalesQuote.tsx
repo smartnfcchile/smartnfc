@@ -50,7 +50,7 @@ export default function LocalesQuote({ proposal, selection }: LocalesResultInput
           <li>Sin licencia activa, los soportes no funcionan. El cobro comienza desde la entrega operativa.</li>
         </ul>
         {l.annualInfoClp !== null && (
-          <p className={styles.annualInfo}>Valor anual informado: {formatCLP(l.annualInfoClp)}. Es una referencia comercial: esta página no ofrece contratación.</p>
+          <p className={styles.annualInfo}>Plan anual: {formatCLP(l.annualInfoClp)}/año, {q.taxNote}. Se coordina con nuestro equipo comercial; esta página no ofrece contratación.</p>
         )}
       </section>
       <p className={styles.taxNote}>Valores en pesos chilenos, {q.taxNote}. Propuesta de referencia: no es una contratación.</p>

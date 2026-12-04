@@ -2,7 +2,7 @@
 
 // Resultado comercial de SmartNFC Empresas: dos componentes independientes y bien separados.
 // 1) Suscripción mensual de la plataforma (teamPlanFor; sobre 25, cotización). 2) Tarjetas físicas, pago único
-// (cardOrderPrice; desde 50, cotización). Total con IVA incluido y valor neto referencial (+ IVA) para empresas.
+// (tarjetas corporativas: cotización por separado, B1.4). Plan con IVA incluido y valor neto referencial (+ IVA).
 import { useId } from "react";
 import { formatCLP } from "../../lib/commercial/public-offers";
 import type { EmpresasConditions, EmpresasQuote } from "../../lib/empresas/quote";
@@ -19,11 +19,12 @@ export default function EmpresasOffer({ quote, conditions }: { quote: EmpresasQu
       <h3 id={`${id}-title`} className={styles.h3}>Tu estimación</h3>
       <div className={styles.offerParts}>
         <div className={`${styles.part} ${styles.partSubscription}`} data-part="suscripcion">
-          <p className={styles.partKind}>Suscripción mensual · plataforma</p>
+          <p className={styles.partKind}>Suscripción · plataforma</p>
           {plan.kind === "plan" && <>
             <p className={styles.partName}>{plan.name} <span>hasta {plan.identities} personas</span></p>
             <p className={styles.partPrice}>{formatCLP(plan.monthlyClp)}<small>/mes</small></p>
             <p className={styles.partDetail}>{conditions.taxNote} · {conditions.netLabel}: {formatCLP(plan.monthlyNetClp)}</p>
+            {plan.annualClp !== null && <p className={styles.partDetail}>{`O plan anual: ${formatCLP(plan.annualClp)}/año ${conditions.taxNote}`}</p>}
           </>}
           {plan.kind === "quote" && <>
             <p className={styles.partName}>{plan.name}</p>
@@ -33,14 +34,14 @@ export default function EmpresasOffer({ quote, conditions }: { quote: EmpresasQu
           {plan.kind === "pending" && <p className={styles.partDetail}>Responde cuántas personas tendrán perfil.</p>}
         </div>
         <div className={`${styles.part} ${styles.partCards}`} data-part="tarjetas">
-          <p className={styles.partKind}>Pago único · tarjetas físicas</p>
-          {cards.kind === "priced" && <>
-            <p className={styles.partName}>{cardsLabel(cards.quantity)} <span>{formatCLP(cards.unitClp)} c/u</span></p>
-            <p className={styles.partPrice}>{formatCLP(cards.totalClp)}</p>
-            <p className={styles.partDetail}>{conditions.taxNote} · {conditions.netLabel}: {formatCLP(cards.totalNetClp)}</p>
+          <p className={styles.partKind}>Tarjetas corporativas · cotización por separado</p>
+          {cards.kind === "requested" && <>
+            <p className={styles.partName}>{cardsLabel(cards.quantity)}</p>
+            <p className={styles.partQuote}>Cotización personalizada</p>
+            <p className={styles.partDetail}>Incluimos la cantidad en tu solicitud y te enviamos el valor según personalización y despacho.</p>
           </>}
           {cards.kind === "none" && <><p className={styles.partName}>Sin tarjetas por ahora</p><p className={styles.partDetail}>Los perfiles se comparten por QR o enlace. Puedes sumar tarjetas después.</p></>}
-          {cards.kind === "quote" && <><p className={styles.partQuote}>Cotización personalizada</p><p className={styles.partDetail}>Para equipos de más de 25 personas o desde 50 tarjetas, el precio se cotiza.</p></>}
+          {cards.kind === "quote" && <><p className={styles.partQuote}>Cotización personalizada</p><p className={styles.partDetail}>Para equipos de más de 25 personas, las tarjetas se cotizan junto con la propuesta.</p></>}
           {cards.kind === "pending" && <p className={styles.partDetail}>Responde cuántas tarjetas necesitan.</p>}
         </div>
       </div>

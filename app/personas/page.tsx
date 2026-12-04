@@ -4,8 +4,7 @@
 // compra (D15). La página no está enlazada desde la portada ni en el sitemap, y sigue fuera de los buscadores
 // hasta que se autorice su publicación.
 import type { Metadata } from "next";
-import Link from "next/link";
-import SmartNFCLogo from "../../components/brand/SmartNFCLogo";
+import SiteShell from "../../components/site/SiteShell";
 import PersonasFlow from "../../components/personas/PersonasFlow";
 import PersonasFigure from "../../components/personas/PersonasFigure";
 import { PERSONAS_HERO, PERSONAS_OG_ASSET, PERSONAS_PRODUCT_ASSET, PERSONAS_SEGMENT_ASSETS } from "../../content/personas/assets";
@@ -13,11 +12,11 @@ import { formatCLP } from "../../lib/commercial/public-offers";
 import { PERSONAS_LANDING_FEATURES } from "../../content/personas/features";
 import { personasConditions } from "../../lib/personas/quote";
 import { PERSONAS_NOT_A_PURCHASE } from "../../content/personas/consent";
-import { PRIVACY_PATH } from "../../content/legal/privacy";
 import JsonLd from "../../components/seo/JsonLd";
-import SocialLinks from "../../components/brand/SocialLinks";
 import { faqSchema, graph, organizationSchema, serviceSchema } from "../../lib/seo/structured-data";
 import styles from "./personas.module.css";
+import AddToCartButton from "../../components/cart/AddToCartButton";
+import { cartEnabled } from "../../lib/cart/rules";
 
 const title = "SmartNFC Personas | Tu contacto en una tarjeta NFC";
 const description = "Una tarjeta con NFC y QR que abre tu perfil: WhatsApp, redes, tus trabajos y tus datos para guardarte. Sin aplicaciones.";
@@ -76,26 +75,24 @@ export default function PersonasPage() {
         <li>Reposición de una tarjeta: {formatCLP(CONDITIONS.replacementClp)}. Tarjeta adicional para tu mismo perfil: {formatCLP(CONDITIONS.additionalClp)}.</li>
         <li>{PERSONAS_NOT_A_PURCHASE}</li>
       </ul>
-      <a className={styles.primary} href="#configurador">Arma tu tarjeta</a>
+      {cartEnabled() ? (
+        <>
+          <div className={styles.buyRow}>
+            <AddToCartButton id="CARD" label="Agregar tarjeta al carrito" />
+            <a className={styles.secondary} href="#configurador">Diseñarla con el asistente</a>
+          </div>
+          <p className={styles.addMore}>Estilo y color se eligen en el carrito. ¿Perdiste tu tarjeta? <AddToCartButton id="CARD_REPLACEMENT" label="Agregar reposición" /></p>
+        </>
+      ) : <a className={styles.primary} href="#configurador">Arma tu tarjeta</a>}
     </>
   );
   return (
+    <SiteShell current="personas">
     <div className={styles.page}>
       <JsonLd data={graph(organizationSchema(), serviceSchema({ path: "/personas", name: "SmartNFC Personas", description, serviceType: "Tarjeta NFC con perfil digital",
         aggregate: { low: Math.min(...PRICED.map(t => t.unitClp)), high: Math.max(...PRICED.map(t => t.unitClp)) } }), faqSchema(FAQ_ALL))} />
-      <header className={styles.header}>
-        <div className={styles.wrap}>
-          <Link href="/" className={styles.logo} aria-label="SmartNFC, ir al inicio"><SmartNFCLogo size={26} /></Link>
-          <nav aria-label="Principal" className={styles.nav}>
-            <a href="#como-funciona" className={styles.navOptional}>Cómo funciona</a>
-            <a href="#precio">Precio</a>
-            <a href="#preguntas" className={styles.navOptional}>Preguntas</a>
-            <Link href="/login">Ingresar</Link>
-          </nav>
-        </div>
-      </header>
 
-      <main>
+      <div>
         <section className={`${styles.hero} ${styles.wrap}`} aria-labelledby="personas-title">
           <div className={styles.heroText}>
             <p className={styles.eyebrow}>SmartNFC Personas</p>
@@ -159,11 +156,9 @@ export default function PersonasPage() {
             {FAQ_ALL.map(([q, a]) => <details key={q}><summary>{q}</summary><p>{a}</p></details>)}
           </div>
         </section>
-      </main>
+      </div>
 
-      <footer className={styles.footer}>
-        <div className={`${styles.wrap} ${styles.footerRow}`}><span>© 2026 SmartNFC · Valdivia, Chile</span><Link href={PRIVACY_PATH} prefetch={false}>Aviso de privacidad</Link><SocialLinks /></div>
-      </footer>
     </div>
+    </SiteShell>
   );
 }

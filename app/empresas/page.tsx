@@ -1,25 +1,23 @@
 // SmartNFC Empresas: landing para responsables comerciales, gerencias y administración de equipos.
 // Modelo comercial (19-10-2026): dos componentes independientes. 1) Suscripción mensual de la plataforma (Equipo 5,
 // 10 y 25 desde teamPlanFor; sobre 25, «Empresa 26+» por cotización). 2) Tarjetas físicas, pago único por volumen
-// (cardOrderPrice; desde 50, cotización). Ningún plan incluye tarjetas. Montos solo desde el motor comercial.
+// (tarjetas corporativas: siempre cotización por separado, B1.4). Ningún plan incluye tarjetas. Montos solo desde el motor comercial.
 // Altas de Equipo suspendidas (D16): cierre por solicitud. Sin CRM ni captura de prospectos (D10, D6). Sin
 // permanencia (D2). Fuera de buscadores y del sitemap hasta autorizar el lanzamiento (EMPRESAS_PUBLISHED).
 import type { Metadata } from "next";
-import Link from "next/link";
-import SmartNFCLogo from "../../components/brand/SmartNFCLogo";
+import SiteShell from "../../components/site/SiteShell";
 import EmpresasFlow from "../../components/empresas/EmpresasFlow";
 import EmpresasFigure from "../../components/empresas/EmpresasFigure";
 import { EMPRESAS_SLOTS } from "../../content/empresas/assets";
 import { EMPRESAS_FEATURES, EMPRESAS_PROFILE_FEATURES } from "../../content/empresas/features";
 import { EMPRESAS_NOT_A_PURCHASE } from "../../content/empresas/consent";
 import { EMPRESAS_PUBLISHED } from "../../content/empresas/launch";
-import { PRIVACY_PATH } from "../../content/legal/privacy";
 import { SALES_WHATSAPP_DIGITS } from "../../content/locales/contact";
 import { formatCLP } from "../../lib/commercial/public-offers";
 import { empresasConditions } from "../../lib/empresas/quote";
 import JsonLd from "../../components/seo/JsonLd";
-import SocialLinks from "../../components/brand/SocialLinks";
 import { faqSchema, graph, organizationSchema, serviceSchema } from "../../lib/seo/structured-data";
+import { BarChart3, LayoutDashboard, Palette, Users } from "lucide-react";
 import styles from "./empresas.module.css";
 
 const title = "SmartNFC Empresas | Identidad digital y tarjetas NFC para tu equipo";
@@ -40,7 +38,16 @@ export const metadata: Metadata = {
 
 const C = empresasConditions();
 const WHATSAPP = `https://wa.me/${SALES_WHATSAPP_DIGITS}?text=${encodeURIComponent("Hola, quiero conversar sobre SmartNFC Empresas para mi equipo.")}`;
-const range = (min: number, max: number | null) => (max === null ? `${min} o más` : `${min} a ${max}`);
+
+const WHATSAPP_DEMO = `https://wa.me/${SALES_WHATSAPP_DIGITS}?text=${encodeURIComponent("Hola, quiero agendar una demostración de SmartNFC Empresas para mi equipo.")}`;
+
+/** C1.1 · Pilares del panel de empresa (funciones existentes). */
+const PILLARS = [
+  { icon: LayoutDashboard, t: "Administración centralizada", d: "Altas, bajas y permisos de todo el equipo en un solo panel." },
+  { icon: BarChart3, t: "Métricas del equipo", d: "Visitas y toques de cada perfil para saber si se usan." },
+  { icon: Palette, t: "Imagen corporativa", d: "Política de edición y plantillas para que todos luzcan igual." },
+  { icon: Users, t: "Gestión de colaboradores", d: "Cuando alguien deja el equipo, su acceso y su perfil se suspenden." },
+] as const;
 
 const PROBLEMS = [
   { t: "Se desactualizan", d: "Un cambio de cargo, de teléfono o de sitio deja cajas completas de tarjetas con datos antiguos." },
@@ -76,31 +83,20 @@ const FAQ: readonly [string, string][] = [
 
 export default function EmpresasPage() {
   return (
+    <SiteShell current="empresas">
     <div className={styles.page}>
       <JsonLd data={graph(organizationSchema(), serviceSchema({ path: "/empresas", name: "SmartNFC Empresas", description, serviceType: "Administración de perfiles digitales y tarjetas NFC para equipos",
         offers: C.plans.filter(p => p.monthlyClp !== null).map(p => ({ name: p.name, price: p.monthlyClp!, unit: "mes" })) }), faqSchema(FAQ))} />
-      <a href="#contenido" className={styles.skip}>Saltar al contenido</a>
-      <header className={styles.header}>
-        <div className={styles.wrap}>
-          <Link href="/" className={styles.logo} aria-label="SmartNFC, ir al inicio"><SmartNFCLogo size={26} /></Link>
-          <nav aria-label="Principal" className={styles.nav}>
-            <a href="#como-funciona" className={styles.navOptional}>Cómo funciona</a>
-            <a href="#planes">Planes</a>
-            <a href="#preguntas" className={styles.navOptional}>Preguntas</a>
-            <Link href="/login">Ingresar</Link>
-          </nav>
-        </div>
-      </header>
 
-      <main id="contenido">
+      <div>
         <section className={`${styles.hero} ${styles.wrap}`} aria-labelledby="empresas-title">
           <div className={styles.heroText}>
             <p className={styles.eyebrow}>SmartNFC Empresas</p>
-            <h1 id="empresas-title" className={styles.h1}>La identidad de tu equipo, administrada desde un solo lugar.</h1>
+            <h1 id="empresas-title" className={styles.h1}>Todo tu equipo conectado. Una sola plataforma.</h1>
             <p className={styles.lead}>Perfiles digitales y tarjetas NFC para cada persona, con altas, bajas, imagen corporativa y métricas del equipo en un panel central.</p>
             <div className={styles.heroActions}>
-              <a className={styles.primary} href="#configurador">Arma tu propuesta</a>
-              <a className={styles.secondary} href="#planes">Ver planes</a>
+              <a className={styles.primary} href="#configurador">Cotizar mi equipo</a>
+              <a className={styles.secondary} href={WHATSAPP_DEMO} target="_blank" rel="noopener noreferrer">Agendar demostración</a>
             </div>
             <ul className={styles.model} aria-label="Cómo se cobra">
               <li data-kind="suscripcion"><b>Suscripción mensual</b><span>Plataforma y administración</span></li>
@@ -109,6 +105,10 @@ export default function EmpresasPage() {
             </ul>
           </div>
           <EmpresasFigure slot={EMPRESAS_SLOTS.hero} priority sizes="(max-width: 899px) 100vw, 50vw" className={styles.heroMedia} />
+        </section>
+
+        <section className={`${styles.wrap} ${styles.pillarsWrap}`} aria-label="Lo esencial de SmartNFC Empresas">
+          <ul className={styles.pillars}>{PILLARS.map(({ icon: I, t, d }) => <li key={t}><I size={26} aria-hidden="true" /><h2>{t}</h2><p>{d}</p></li>)}</ul>
         </section>
 
         <section className={`${styles.section} ${styles.wrap}`} aria-labelledby="problema-title">
@@ -148,8 +148,12 @@ export default function EmpresasPage() {
           <div className={styles.wrap}>
             <h2 id="planes-title" className={styles.h2}>Planes y precios</h2>
             <p className={styles.sectionLeadLight}>Dos componentes independientes: la suscripción de la plataforma y la compra de tarjetas. Ningún plan incluye tarjetas físicas. Valores {C.taxNote}.</p>
+            <ol className={styles.twoParts} aria-label="Cómo se compone el costo">
+              <li><b>1 · Licencia de la plataforma</b><span>Recurrente, mensual o anual. Define cuántas identidades digitales administras.</span></li>
+              <li><b>2 · Tarjetas físicas</b><span>Pago único, por cotización según cantidad, personalización y despacho. Opcionales.</span></li>
+            </ol>
 
-            <p className={styles.kindLabel} data-kind="suscripcion">Suscripción mensual · plataforma y administración</p>
+            <p className={styles.kindLabel} data-kind="suscripcion">Suscripción mensual o anual · plataforma y administración</p>
             <ul className={styles.plans}>
               {C.plans.map(p => (
                 <li key={p.id} className={p.monthlyClp === null ? styles.planQuote : undefined}>
@@ -158,6 +162,7 @@ export default function EmpresasPage() {
                   {p.monthlyClp !== null ? <>
                     <p className={styles.planPrice}>{formatCLP(p.monthlyClp)}<small>/mes</small></p>
                     <p className={styles.planNet}>{C.netLabel}: {formatCLP(p.monthlyNetClp!)}</p>
+                    {p.annualClp !== null && <p className={styles.planNet}>Plan anual: <b>{formatCLP(p.annualClp)}</b>/año</p>}
                   </> : <p className={styles.planPriceQuote}>Cotización personalizada</p>}
                 </li>
               ))}
@@ -170,13 +175,8 @@ export default function EmpresasPage() {
 
             <div className={styles.cardsBlock}>
               <div>
-                <p className={styles.kindLabel} data-kind="pago-unico">Pago único · tarjetas físicas</p>
-                <p className={styles.cardsLead}>El precio del tramo se aplica a todas las tarjetas del pedido.</p>
-                <table className={styles.tiers}>
-                  <caption className={styles.srOnly}>Precio por tarjeta según la cantidad, {C.taxNote}</caption>
-                  <thead><tr><th scope="col">Cantidad</th><th scope="col">Por tarjeta</th></tr></thead>
-                  <tbody>{C.tiers.map(t => <tr key={t.min}><td>{range(t.min, t.max)}</td><td>{t.unitClp === null ? "Cotización" : formatCLP(t.unitClp)}</td></tr>)}</tbody>
-                </table>
+                <p className={styles.kindLabel} data-kind="pago-unico">Tarjetas corporativas · cotización por separado</p>
+                <p className={styles.cardsLead}>Indica cuántas tarjetas necesita tu equipo y te enviamos una cotización según cantidad, personalización y despacho. Ningún plan incluye tarjetas físicas.</p>
               </div>
               <ul className={styles.planTerms}>
                 <li>Reposición de una tarjeta: {formatCLP(C.replacementClp)}.</li>
@@ -207,19 +207,18 @@ export default function EmpresasPage() {
 
         <section className={`${styles.section} ${styles.wrap}`} aria-labelledby="contacto-title">
           <div className={styles.closing}>
-            <h2 id="contacto-title" className={styles.h2}>Conversemos sobre tu equipo</h2>
-            <p>Arma tu propuesta en un par de minutos o escríbenos directamente. {EMPRESAS_NOT_A_PURCHASE}</p>
+            <h2 id="contacto-title" className={styles.h2}>Conecta a todo tu equipo</h2>
+            <p>Te mostramos el panel funcionando o te enviamos una cotización para tu equipo. {EMPRESAS_NOT_A_PURCHASE}</p>
             <div className={styles.heroActions}>
-              <a className={styles.primary} href="#configurador">Arma tu propuesta</a>
+              <a className={styles.primary} href="#configurador">Cotizar mi equipo</a>
+              <a className={styles.secondary} href={WHATSAPP_DEMO} target="_blank" rel="noopener noreferrer">Agendar demostración</a>
               <a className={styles.secondary} href={WHATSAPP} target="_blank" rel="noopener noreferrer">Escríbenos por WhatsApp</a>
             </div>
           </div>
         </section>
-      </main>
+      </div>
 
-      <footer className={styles.footer}>
-        <div className={`${styles.wrap} ${styles.footerRow}`}><span>© 2026 SmartNFC · Valdivia, Chile</span><Link href={PRIVACY_PATH} prefetch={false}>Aviso de privacidad</Link><SocialLinks /></div>
-      </footer>
     </div>
+    </SiteShell>
   );
 }

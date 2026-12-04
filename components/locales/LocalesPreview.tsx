@@ -5,7 +5,7 @@
 import LocalLandingView from "../local/public/LocalLandingView";
 import { brandInitials, readableTextColor, BRAND_DEFAULT_PRIMARY, BRAND_DEFAULT_SECONDARY, type ResolvedLocalBrand } from "../../lib/local/brand";
 import type { PublicAction } from "../../lib/local/public-actions";
-import type { LocalesProposal, Rubro } from "../../lib/locales/proposal";
+import type { LocalesProposal, ProposalAction, Rubro } from "../../lib/locales/proposal";
 import styles from "./locales.module.css";
 
 const EXAMPLE_NAME: Record<Rubro, string> = {
@@ -14,11 +14,32 @@ const EXAMPLE_NAME: Record<Rubro, string> = {
 };
 const CONTACT_TYPES = new Set(["LOCATION", "PHONE"]);
 
+/**
+ * C1.1 · Restaurante ficticio de la vista previa inicial (antes de elegir rubro y acciones): nombre, logo y portada de
+ * ejemplo. La portada es la escena ilustrativa existente; el logo es un dibujo propio sin marcas reales.
+ */
+const EXAMPLE_RESTAURANT = {
+  name: "Restaurante Sakura",
+  cover: "/images/locales/escena-sakura-mesas.webp",
+  logo: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#08183a"/><g fill="#f7b6c8" transform="translate(32 30)">' + [0, 72, 144, 216, 288].map(r => `<ellipse rx="7" ry="12" cy="-11" transform="rotate(${r})"/>`).join("") + '</g><circle cx="32" cy="30" r="5" fill="#19d3e8"/><text x="32" y="58" font-family="sans-serif" font-size="8" font-weight="700" fill="#fff" text-anchor="middle">SAKURA</text></svg>'),
+};
+const EXAMPLE_ACTIONS: ProposalAction[] = [
+  { type: "MENU", label: "Ver la carta", objective: "menu" },
+  { type: "GOOGLE_REVIEW", label: "Déjanos tu reseña en Google", objective: "reviews" },
+  { type: "PROMOTION", label: "Promoción de la semana", objective: "promo" },
+  { type: "INSTAGRAM", label: "Síguenos en Instagram", objective: "social" },
+  { type: "WHATSAPP", label: "Reservar por WhatsApp", objective: "whatsapp" },
+  { type: "LOCATION", label: "Cómo llegar", objective: "contact" },
+];
+/** Vista inicial: sin rubro ni acciones elegidas, se muestra el restaurante de ejemplo completo. */
+const withExample = (p: LocalesProposal): LocalesProposal => (p.actions.length || p.rubro ? p : { ...p, actions: EXAMPLE_ACTIONS });
+
 export function exampleBrand(proposal: LocalesProposal): ResolvedLocalBrand {
-  const displayName = proposal.rubro ? EXAMPLE_NAME[proposal.rubro] : "Tu negocio";
+  const initial = !proposal.rubro;
+  const displayName = proposal.rubro ? EXAMPLE_NAME[proposal.rubro] : EXAMPLE_RESTAURANT.name;
   return {
-    displayName, shortDescription: "Así verán tus clientes tu página al acercar el teléfono.",
-    logoUrl: null, coverImageUrl: null, primaryColor: BRAND_DEFAULT_PRIMARY, secondaryColor: BRAND_DEFAULT_SECONDARY,
+    displayName, shortDescription: initial ? "Cocina de autor junto al lago · ejemplo ficticio" : "Así verán tus clientes tu página al acercar el teléfono.",
+    logoUrl: initial ? EXAMPLE_RESTAURANT.logo : null, coverImageUrl: initial ? EXAMPLE_RESTAURANT.cover : null, primaryColor: BRAND_DEFAULT_PRIMARY, secondaryColor: BRAND_DEFAULT_SECONDARY,
     onPrimary: readableTextColor(BRAND_DEFAULT_PRIMARY), address: null, phone: null, websiteUrl: null, mapsUrl: null,
     initials: brandInitials(displayName.replace(/^Tu\s+/, "")),
     sources: { displayName: "default", logoUrl: "default", coverImageUrl: "default", primaryColor: "default", secondaryColor: "default", address: "default" },
@@ -46,8 +67,8 @@ export function PhoneFrame({ proposal, compact = false, primaryIndex }: { propos
   return (
     <div className={`${styles.phone}${compact ? ` ${styles.phoneCompact}` : ""}`} aria-hidden="true">
       <div className={styles.phoneScreen}>
-        <LocalLandingView brand={exampleBrand(proposal)} actions={exampleActions(proposal, primaryIndex)} framed
-          emptyHint={proposal.actions.length ? undefined : "Elige qué quieres lograr y aquí aparecerán las acciones de tu punto."} />
+        <LocalLandingView brand={exampleBrand(proposal)} actions={exampleActions(withExample(proposal), primaryIndex)} framed
+          emptyHint={withExample(proposal).actions.length ? undefined : "Elige qué quieres lograr y aquí aparecerán las acciones de tu punto."} />
       </div>
     </div>
   );

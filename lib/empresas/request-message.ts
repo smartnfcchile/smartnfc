@@ -31,7 +31,7 @@ export function buildEmpresasRequestMessage(model: EmpresasAnswersModel, quote: 
   if (p.kind === "plan") lines.push(`Plan: ${p.name} (hasta ${p.identities} personas): ${formatCLP(p.monthlyClp)}/mes ${conditions.taxNote}`);
   else if (p.kind === "quote") lines.push(`Plan: ${p.name}, cotización`);
   const c = quote.cards;
-  if (c.kind === "priced") lines.push(`Tarjetas: ${c.quantity} × ${formatCLP(c.unitClp)} = ${formatCLP(c.totalClp)} ${conditions.taxNote}, pago único`);
+  if (c.kind === "requested") lines.push(`Tarjetas corporativas: ${c.quantity}, solicito cotización`);
   else if (c.kind === "none") lines.push("Tarjetas: por ahora ninguna");
   else if (c.kind === "quote") lines.push("Tarjetas: por cotizar");
   lines.push("Despacho: según destino, por confirmar.");

@@ -1,4 +1,5 @@
 // Prices are commercial metadata only. Resolution never reads them.
+// Montos vigentes: tarifario:2026-12-02 (B1.3). Capacidades, identidades y límites no cambian con el tarifario.
 export const PHYSICAL_CATALOG = {
   CARD: { priceClp: 29990, permanentProfile: true },
   LOCAL_MINI: { priceClp: 19990, permanentProfile: false },
@@ -23,9 +24,9 @@ export const DIGITAL_CATALOG = {
   // No fixed price or identity count: a pilot's capacity is set per case via includedIdentities on its
   // license, and its premium capabilities (if any) via CompanyCapabilityOverride — both already exist.
   EMPRESAS_PILOT: { product: "EMPRESAS", name: "Piloto comercial", capabilities: [] },
-  EMPRESAS_TEAM_5: { product: "EMPRESAS", name: "Equipo 5", capabilities: TEAM, identities: 5, monthlyClp: 19990 },
-  EMPRESAS_TEAM_10: { product: "EMPRESAS", name: "Equipo 10", capabilities: TEAM, identities: 10, monthlyClp: 34990 },
-  EMPRESAS_TEAM_25: { product: "EMPRESAS", name: "Equipo 25", capabilities: TEAM, identities: 25, monthlyClp: 69990 },
+  EMPRESAS_TEAM_5: { product: "EMPRESAS", name: "Equipo 5", capabilities: TEAM, identities: 5, monthlyClp: 24990, annualClp: 249900 },
+  EMPRESAS_TEAM_10: { product: "EMPRESAS", name: "Equipo 10", capabilities: TEAM, identities: 10, monthlyClp: 44990, annualClp: 449900 },
+  EMPRESAS_TEAM_25: { product: "EMPRESAS", name: "Equipo 25", capabilities: TEAM, identities: 25, monthlyClp: 89990, annualClp: 899900 },
   EMPRESAS_TEAM_CONTRACT: { product: "EMPRESAS", name: "Empresa 50+", capabilities: TEAM, contract: true },
   LOCAL_PRO: { product: "LOCAL", name: "Local Pro", capabilities: LOCAL, locations: 1, points: 10, monthlyClp: 14990, annualClp: 149900 },
   LOCAL_PACK_3: { product: "LOCAL", name: "Pack Local 3", capabilities: LOCAL, locations: 3, points: 10 },

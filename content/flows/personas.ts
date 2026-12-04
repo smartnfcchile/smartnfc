@@ -42,10 +42,15 @@ const options = <K extends keyof typeof PERSONAS_LABELS>(key: K) =>
 
 export const MAX_MOSTRAR = 4;
 export const OCUPACION_MAX = 40;
-/** Cantidad de tarjetas en el configurador (F1). Desde 50 tarjetas se cotiza aparte, sin precio automático (17-10-2026). */
+/**
+ * Cantidad de tarjetas en el configurador. Todos los tramos del tarifario:2026-12-02 tienen precio automático
+ * (el último, 100 o más, sin tope). CANTIDAD_MAX es solo el límite práctico del configurador: pedidos mayores
+ * se canalizan como solicitud de cotización, sin precio distinto al del tarifario.
+ */
 export const CANTIDAD_MIN = 1;
-export const CANTIDAD_MAX = 49;
-export const CANTIDAD_COTIZACION = "50+" as const;
+export const CANTIDAD_MAX = 999;
+export const CANTIDAD_COTIZACION = "1000+" as const;
+export const CANTIDAD_COTIZACION_TEXT = "1.000 o más";
 
 /** Segmentos donde se ofrece cada opción de P2 (F1 §2). */
 export const USOS_CON_TRABAJOS = ["oficio", "emprende", "profesional"] as const;
@@ -99,8 +104,8 @@ export const PERSONAS_FLOW: FlowDefinition = {
     { id: "estilo", kind: "single", title: "¿Qué estilo prefieres para tu perfil?", options: options("estilo"), autoAdvance: true },
     { id: "color", kind: "single", title: "Elige un color", options: options("color"), autoAdvance: true },
     { id: "cantidad", kind: "number", title: "¿Cuántas tarjetas necesitas?",
-      help: `Entre ${CANTIDAD_MIN} y ${CANTIDAD_MAX}. Si necesitas 50 o más, te preparamos una cotización.`,
+      help: `Entre ${CANTIDAD_MIN} y ${CANTIDAD_MAX}. Desde 5 tarjetas el valor por unidad baja según el tramo. Si necesitas ${CANTIDAD_COTIZACION_TEXT}, te preparamos una cotización.`,
       min: CANTIDAD_MIN, max: CANTIDAD_MAX, step: 1, unit: "tarjetas", defaultValue: CANTIDAD_MIN,
-      alternative: { value: CANTIDAD_COTIZACION, label: "50 o más: solicitar cotización" } },
+      alternative: { value: CANTIDAD_COTIZACION, label: `${CANTIDAD_COTIZACION_TEXT}: solicitar cotización` } },
   ],
 };

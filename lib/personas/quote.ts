@@ -1,6 +1,6 @@
 // Resultado comercial de SmartNFC Personas (P3). Módulo puro: sin red, almacenamiento ni montos escritos a mano.
 // - Tarjetas: exclusivamente cardOrderPrice (tramos D1, el precio del tramo aplica a todas las unidades, IVA incluido).
-// - 50 o más tarjetas («solicitar cotización»): sin precio automático.
+// - Sobre el límite del configurador (CANTIDAD_COTIZACION, «solicitar cotización»): sin precio automático.
 // - Reposición y tarjeta adicional: catálogo público (priceOf). Despacho: condición del catálogo, sin monto.
 // - Solicitud, no compra (D15). Sin Pro ni captura (D6), sin perfil permanente (D2), sin Equipo ni Local (D16).
 import { CARD_VOLUME_TIERS, TAX_NOTE, cardOrderPrice, getPublicOffer, priceOf, type CardOrder } from "../commercial/public-offers";
@@ -10,7 +10,7 @@ import type { PersonasAnswersModel } from "./answers";
 export type PersonasTier = { min: number; max: number | null; unitClp: number | null };
 
 export type PersonasQuote =
-  | { kind: "priced"; quantity: number; unitClp: number; totalClp: number; tier: { min: number; max: number }; nextTier: { min: number; unitClp: number } | null }
+  | { kind: "priced"; quantity: number; unitClp: number; totalClp: number; tier: { min: number; max: number | null }; nextTier: { min: number; unitClp: number } | null }
   | { kind: "volume-quote" }
   | { kind: "pending" };
 

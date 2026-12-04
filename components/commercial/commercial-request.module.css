@@ -1,0 +1,22 @@
+.panel{display:grid;gap:12px;margin-top:18px;padding:16px;border:1px solid #d3e6f5;border-radius:16px;background:#f7fbff}
+.panel h4{margin:0;color:#08183a;font-size:17px;font-weight:750}
+.muted{margin:0;color:#4a5a73;font-size:14px;line-height:1.45}
+.fields{display:grid;gap:10px}
+@media(min-width:640px){.fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.field{display:grid;gap:4px;font-size:14px;font-weight:600;color:#08183a}
+.field input{min-height:44px;padding:8px 12px;border:1px solid #c9d6e6;border-radius:10px;font:inherit;font-weight:400;background:#fff}
+.field small{color:#b42318;font-weight:650}
+.consent{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.4;color:#08183a}
+.consent input{margin-top:3px;width:18px;height:18px;flex:none}
+.hp{position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden}
+.done{display:grid;gap:10px;padding:14px;border-radius:12px;background:#ecfdf3;border:1px solid #a6e9c1;color:#05603a}
+.folio{font-size:20px;font-weight:800;letter-spacing:.04em;color:#08183a}
+.actions{display:flex;flex-wrap:wrap;gap:10px}
+.actions > *{flex:1 1 200px;width:auto}
+/* Botones propios: el panel se usa en cinco páginas con hojas de estilo distintas y no debe depender de variables globales. */
+.btn,.btnGhost{display:inline-flex;align-items:center;justify-content:center;min-height:50px;padding:0 24px;border-radius:14px;font:inherit;font-size:15px;font-weight:800;text-decoration:none;cursor:pointer}
+.btn{border:0;background:#0a84d6;color:#fff}
+.btn:hover{background:#1459e8;color:#fff}
+.btn:disabled{opacity:.6;cursor:progress}
+.btnGhost{border:1.5px solid #cfd6df;background:#fff;color:#08183a}
+.btn:focus-visible,.btnGhost:focus-visible{outline:3px solid #0a84d6;outline-offset:2px}

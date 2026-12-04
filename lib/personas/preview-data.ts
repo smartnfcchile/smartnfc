@@ -39,7 +39,17 @@ const CATALOG_TITLE: Record<ContenidoDonde, string> = {
 const slugName = (name: string) => name.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z]+/g, ".");
 
 /** Perfil de ejemplo para CardProfileView (isPreview). Sin captura de datos (D6) ni empresa. */
-export function previewProfile(model: PersonasAnswersModel): CardProfileData {
+/** Foto ilustrativa del perfil de ejemplo (recurso existente de la landing; nunca datos de una persona real). */
+export const EXAMPLE_AVATAR = "/images/personas/persona-profesional.webp";
+
+/**
+ * C1.1 · Antes de elegir nada, la vista previa muestra un perfil representativo (contacto, redes y un enlace) en vez de
+ * un perfil vacío. En cuanto la persona elige qué mostrar o qué redes, se usa solo lo elegido.
+ */
+const INITIAL_EXAMPLE: Pick<PersonasAnswersModel, "mostrar" | "redes"> = { mostrar: ["whatsapp", "llamada", "correo", "zona", "trabajos"], redes: ["INSTAGRAM", "LINKEDIN"] };
+
+export function previewProfile(input: PersonasAnswersModel): CardProfileData {
+  const model = input.mostrar.length === 0 && input.redes.length === 0 ? { ...input, ...INITIAL_EXAMPLE } : input;
   const { name, role } = exampleIdentity(model);
   const { template, themeColor } = profileStyle(model);
   const show = (x: (typeof model.mostrar)[number]) => model.mostrar.includes(x);
@@ -61,7 +71,7 @@ export function previewProfile(model: PersonasAnswersModel): CardProfileData {
     id: PREVIEW_CARD_ID, slug: "vista-previa", name, isActive: true,
     themeColor, themeMode: template === "classic-light" ? "light" : "dark", template,
     bannerStyle: "straight", photoStyle: "circle",
-    logoUrl: null, avatarUrl: null, coverUrl: null, heroImageUrl: null,
+    logoUrl: null, avatarUrl: EXAMPLE_AVATAR, coverUrl: null, heroImageUrl: null,
     profileName: name, role, companyName: null, bio: null,
     location: show("zona") ? EXAMPLE_CONTACT.location : null,
     videoUrl: null, videoTitle: null, // sin iframe de YouTube (tercero)

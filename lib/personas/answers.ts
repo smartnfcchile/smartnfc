@@ -53,7 +53,7 @@ export type PersonasAnswersModel = {
   color: ColorId | null;
   /** Tarjetas entre 1 y 49 (con precio por tramo en P3). null si no se respondió o si se pidió cotización. */
   cantidad: number | null;
-  /** «50 o más: solicitar cotización»: sin precio automático. */
+  /** «1.000 o más: solicitar cotización»: sin precio automático. */
   cotizacionVolumen: boolean;
   notices: PersonasNotice[];
 };

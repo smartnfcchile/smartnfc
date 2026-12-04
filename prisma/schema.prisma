@@ -1433,3 +1433,87 @@ model LabOutboxMessage {
 
   @@index([expiresAt])
 }
+
+// ===== B2: solicitudes comerciales de SmartNFC (oportunidades propias, NO el CRM `Lead` de las empresas clientes) =====
+// Aditivo: sin relaciones con tablas de clientes. `assignedToUserId` y `actorUserId` guardan el id de un SUPERADMIN
+// (validado en servidor), sin clave foránea, para no tocar el modelo User.
+enum CommercialLine {
+  PERSONAS
+  MASCOTAS
+  LOCALES
+  EMPRESAS
+  SOLUCIONES
+}
+
+enum CommercialRequestType {
+  PURCHASE
+  QUOTE
+  DEMO
+  WHOLESALE
+  CUSTOM_PROJECT
+}
+
+enum CommercialRequestStatus {
+  NEW
+  IN_REVIEW
+  CONTACTED
+  QUOTE_SENT
+  NEGOTIATION
+  WON
+  LOST
+  ARCHIVED
+}
+
+model CommercialRequest {
+  id               String                   @id @default(cuid())
+  folio            String                   @unique
+  /// Generada por el navegador por cada envío: el mismo envío repetido devuelve el mismo folio.
+  idempotencyKey   String                   @unique
+  /// Hash de línea, producto, contacto y respuestas: evita duplicados por reenvío en una ventana corta.
+  fingerprint      String
+  line             CommercialLine
+  type             CommercialRequestType
+  product          String
+  contactName      String
+  organization     String?
+  email            String?
+  phone            String?
+  location         String?
+  quantity         Int?
+  answers          Json
+  origin           String
+  status           CommercialRequestStatus  @default(NEW)
+  assignedToUserId String?
+  consentVersion   String
+  consentAt        DateTime
+  /// B2.2 · Última gestión comercial efectiva y justificada (no se usa updatedAt). Null: cuenta desde createdAt.
+  lastCommercialActivityAt DateTime?
+  /// B2.2 · Excepción de conservación justificada (obligación legal o controversia). Null: sin excepción.
+  retentionHoldReason      String?
+  retentionHoldAt          DateTime?
+  /// B2.2 · Fecha en que se anonimizaron los datos personales por vencimiento del plazo de conservación.
+  anonymizedAt             DateTime?
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+  events           CommercialRequestEvent[]
+
+  @@index([anonymizedAt, status])
+  @@index([status, createdAt])
+  @@index([line, createdAt])
+  @@index([fingerprint, createdAt])
+}
+
+/// Historial: creación, cambios de estado, asignaciones y observaciones internas (nunca se exponen públicamente).
+model CommercialRequestEvent {
+  id          String                   @id @default(cuid())
+  requestId   String
+  request     CommercialRequest        @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  kind        String
+  fromStatus  CommercialRequestStatus?
+  toStatus    CommercialRequestStatus?
+  actorUserId String?
+  note        String?
+  createdAt   DateTime                 @default(now())
+
+  @@index([requestId, createdAt])
+}

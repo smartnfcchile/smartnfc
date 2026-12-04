@@ -10,13 +10,16 @@ import {
 const offers = PUBLIC_OFFERS as readonly PublicOffer[];
 
 // Tabla aprobada (IVA incluido). Si cambia el catálogo o una constante, esta prueba lo detecta.
+// Tabla del tarifario:2026-12-02 (B1.3). CARD_ADDITIONAL, PACK_3/5_MINI y EMPRESAS_PRO no figuran en ese tarifario:
+// se conservan con sus condiciones vigentes (discrepancias informadas, no eliminadas).
 test("precios públicos = tabla aprobada", () => {
   const table: Record<string, Record<string, number | null>> = {
     CARD: { one_time: 29990 }, CARD_REPLACEMENT: { one_time: 14990 }, CARD_ADDITIONAL: { one_time: 14990 },
     LOCAL_MINI: { one_time: 19990 }, LOCAL_STANDARD: { one_time: 29990 }, LOCAL_XL: { one_time: 39990 },
     PACK_3_MINI: { one_time: 49990 }, PACK_5_MINI: { one_time: 74990 },
     EMPRESAS_PRO: { monthly: 7990, annual: 79900 },
-    EMPRESAS_TEAM_5: { monthly: 19990 }, EMPRESAS_TEAM_10: { monthly: 34990 }, EMPRESAS_TEAM_25: { monthly: 69990 },
+    PET_TAG: { one_time: 12990 }, PET_TAG_CUSTOM: { one_time: 14990 }, PET_TAG_REPLACEMENT: { one_time: 8990 },
+    EMPRESAS_TEAM_5: { monthly: 24990, annual: 249900 }, EMPRESAS_TEAM_10: { monthly: 44990, annual: 449900 }, EMPRESAS_TEAM_25: { monthly: 89990, annual: 899900 },
     EMPRESAS_TEAM_26_PLUS: { quote: null },
     LOCAL_PRO: { monthly: 14990, annual: 149900 },
     INSTALLATION: { quote: null }, SHIPPING: { quote: null },
@@ -65,15 +68,19 @@ test("D1: el precio del tramo se aplica a todas las unidades", () => {
   const cases: [number, number, number, number, number][] = [
     [1, 29990, 29990, 1, 4], [4, 29990, 119960, 1, 4], [5, 24990, 124950, 5, 19],
     [19, 24990, 474810, 5, 19], [20, 21990, 439800, 20, 49], [49, 21990, 1077510, 20, 49],
+    [50, 18990, 949500, 50, 99], [99, 18990, 1880010, 50, 99],
   ];
-  for (const [q, unit, total, min, max] of cases) {
+  for (const [q, unit, total, min, max] of cases as [number, number, number, number, number | null][]) {
     assert.deepEqual(cardOrderPrice(q), { kind: "priced", quantity: q, unitClp: unit, totalClp: total, tier: { min, max } }, `cantidad ${q}`);
   }
-  assert.deepEqual(cardOrderPrice(50), { kind: "quote", quantity: 50 });
-  assert.deepEqual(cardOrderPrice(500), { kind: "quote", quantity: 500 });
+  // Último tramo (100 o más) sin tope: siempre tiene precio.
+  assert.deepEqual(cardOrderPrice(100), { kind: "priced", quantity: 100, unitClp: 15990, totalClp: 1599000, tier: { min: 100, max: null } });
+  assert.deepEqual(cardOrderPrice(500), { kind: "priced", quantity: 500, unitClp: 15990, totalClp: 7995000, tier: { min: 100, max: null } });
   for (const bad of [0, -1, 2.5, Number.NaN]) assert.throws(() => cardOrderPrice(bad), RangeError);
   // Los tramos son contiguos y sin huecos desde 1.
   CARD_VOLUME_TIERS.forEach((t, i) => i === 0 ? assert.equal(t.min, 1) : assert.equal(t.min, CARD_VOLUME_TIERS[i - 1].max! + 1));
+  assert.equal(CARD_VOLUME_TIERS.at(-1)!.max, null, "el último tramo no tiene tope");
+  assert.deepEqual(CARD_VOLUME_TIERS.map(t => t.unitClp), [29990, 24990, 21990, 18990, 15990]);
 });
 
 test("Equipo: plan más pequeño que cubre las identidades; sobre 25, cotización", () => {
@@ -81,12 +88,12 @@ test("Equipo: plan más pequeño que cubre las identidades; sobre 25, cotizació
   assert.equal((teamPlanFor(5) as { id: string }).id, "EMPRESAS_TEAM_5");
   assert.equal((teamPlanFor(6) as { id: string }).id, "EMPRESAS_TEAM_10");
   assert.equal((teamPlanFor(11) as { id: string }).id, "EMPRESAS_TEAM_25");
-  assert.deepEqual(teamPlanFor(25), { kind: "plan", id: "EMPRESAS_TEAM_25", identities: 25, monthlyClp: 69990 });
+  assert.deepEqual(teamPlanFor(25), { kind: "plan", id: "EMPRESAS_TEAM_25", identities: 25, monthlyClp: 89990 });
   assert.deepEqual(teamPlanFor(26), { kind: "quote", id: "EMPRESAS_TEAM_26_PLUS" });
   for (const bad of [0, 3.5]) assert.throws(() => teamPlanFor(bad), RangeError);
-  for (const id of ["EMPRESAS_TEAM_5", "EMPRESAS_TEAM_10", "EMPRESAS_TEAM_25", "EMPRESAS_TEAM_26_PLUS"] as const) {
-    assert.equal(getPublicOffer(id).prices.some(p => p.billing === "annual"), false, `${id}: sin plan anual`);
-  }
+  // tarifario:2026-12-02: Equipo 5/10/25 con plan anual; sobre 25, cotización sin monto.
+  assert.deepEqual((["EMPRESAS_TEAM_5", "EMPRESAS_TEAM_10", "EMPRESAS_TEAM_25"] as const).map(id => priceOf(id, "annual")), [249900, 449900, 899900]);
+  assert.equal(getPublicOffer("EMPRESAS_TEAM_26_PLUS").prices.some(p => p.billing === "annual"), false);
 });
 
 test("D15/D16 y restricciones vigentes: nada suspendido queda como disponible", () => {
@@ -96,7 +103,8 @@ test("D15/D16 y restricciones vigentes: nada suspendido queda como disponible", 
     assert.ok(decisions(id).includes("D16"), id);
   }
   assert.ok(decisions("EMPRESAS_TEAM_26_PLUS").includes("D16"));
-  assert.ok(decisions("CARD").includes("D15") && decisions("CARD").includes("D2"));
+  // B1.4: D15 retirada (tarjeta personal sin exigir Pro); D2 sigue vigente.
+  assert.ok(!decisions("CARD").includes("D15") && decisions("CARD").includes("D2"));
   assert.notEqual(getPublicOffer("CARD").availability, "available");
   assert.ok(decisions("EMPRESAS_PRO").includes("D6"));
   for (const o of offers) if (o.prices.some(p => p.billing === "annual")) assert.ok(o.restrictions.some(r => r.decision === "D5"), `${o.id}: anual manual (D5)`);

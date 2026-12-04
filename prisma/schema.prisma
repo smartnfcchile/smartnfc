@@ -1189,6 +1189,12 @@ model CampaignUvProviderState {
   paused          Boolean  @default(false)
 }
 
+model DmcUvSnapshot {
+  id          Int      @id
+  stations    Json
+  attemptedAt DateTime
+}
+
 // ─── SmartNFC Pet (V1) ───────────────────────────────────────────────
 // Aislamiento por relaciones compuestas (id, companyId). Restricciones adicionales
 // (CHECK, índice parcial, FK triple y triggers) viven en la migración 20261129200000_pet_v1.

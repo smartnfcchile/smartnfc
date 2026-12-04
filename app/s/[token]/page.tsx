@@ -1,5 +1,8 @@
-import { forecastForCenter } from "../../../lib/soluciones/met-uv-server";
-import type { MetUvSeries } from "../../../lib/soluciones/met-uv";
+import { readDmcUv } from "../../../lib/soluciones/dmc-uv-store";
+import { cermaqEnabled, isCermaqCampaign, isCermaqPreview } from "../../../lib/soluciones/uv-cermaq-config";
+import { getCermaqSession } from "../../../lib/soluciones/uv-cermaq-session";
+import { openCermaqSession } from "./cermaq-session";
+import { historicalCompanyId, historicalLabel, historicalPreviewEnabled, isUvPreview, livePilotEnabled, livePilotLabel } from "../../../lib/soluciones/uv-preview-history";
 import CampaignLandingContent from "../../../components/soluciones/CampaignLandingContent";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
@@ -11,22 +14,29 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false, noarchive: true, nosnippet: true }
 };
 
-export default async function PublicSolutionPage({ params }: {
-  params: Promise<{ token: string }>
+export default async function PublicSolutionPage({ params, searchParams }: {
+  params: Promise<{ token: string }>;
+  searchParams: Promise<{ access?: string }>
 }) {
   const { token } = await params;
   const record = await resolvePublicSolutionTag(token);
   if (!record) notFound();
   if (record.kind === "campaign") redirect(record.destination);
   if (record.kind === "campaignLanding") {
-    const forecasts: Record<string, MetUvSeries> = {};
-    for (const block of record.blocks) {
-      if (block.type !== "uv-forecast" || block.latitude === undefined || block.longitude === undefined) continue;
-      const forecast = await forecastForCenter(block.latitude, block.longitude);
-      if (forecast) forecasts[block.id] = forecast;
-    }
+    const historical = historicalPreviewEnabled() && record.companyId === historicalCompanyId;
+    const livePilot = livePilotEnabled() && record.companyId === historicalCompanyId;
+    const commercial = cermaqEnabled() && isCermaqCampaign(record);
+    const session = commercial ? await getCermaqSession() : null;
+    const denied = commercial && !session && (await searchParams).access === "denied";
+    const uvEnabled = isCermaqPreview() ? commercial && !!session : isUvPreview() ? historical || livePilot : process.env.SMARTNFC_MET_UV_ENABLED === "1";
+    const dmcStations = record.blocks.some(block => block.type === "uv-dmc" && !block.hidden) ? await readDmcUv() : [];
     return <main className="min-h-screen bg-slate-50 p-4 sm:p-8">
-    <div className="mx-auto max-w-xl"><CampaignLandingContent design={record.design} blocks={record.blocks} forecasts={forecasts} forecastAt={new Date().toISOString()} /></div>
+    <div className="mx-auto max-w-xl">{(historical || livePilot || commercial) && <p className="mb-3 rounded bg-amber-100 p-3 font-semibold text-amber-950">{livePilot || commercial ? livePilotLabel : historicalLabel}</p>}{commercial && !session && <form action={openCermaqSession.bind(null, token)} className="mb-3 rounded p-3">
+      <label htmlFor="cermaq-code">Código de acceso al pronóstico Cermaq</label>
+      <input id="cermaq-code" name="code" type="password" maxLength={128} required className="mx-2 rounded border px-2 py-1" />
+      <button type="submit">Activar pronóstico</button>
+      {denied && <p role="status">Acceso no disponible. Verifica el código o inténtalo más tarde.</p>}
+    </form>}<CampaignLandingContent design={record.design} blocks={record.blocks} dmcStations={dmcStations} uvToken={uvEnabled ? token : undefined} /></div>
   </main>;
   }
   return <main className="min-h-screen bg-slate-50 dark:bg-slate-950 p-4 sm:p-8">

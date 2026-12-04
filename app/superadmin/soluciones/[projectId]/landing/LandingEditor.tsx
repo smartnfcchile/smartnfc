@@ -1,8 +1,10 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { dmcTimezones } from "../../../../../lib/soluciones/campaign-content";
 import type { CampaignBlock, CampaignContent, CampaignDesign } from "../../../../../lib/soluciones/campaign-content";
 import { blockNames, campaignForSite, newCampaignBlock, removeBlockOverrides, updateSiteVariant } from "../../../../../lib/soluciones/campaign-editor";
+import type { LocationMode } from "../../../../../lib/soluciones/smartnfc-geo";
 import { addLandingSite, saveLanding } from "./actions";
 import CampaignRichFields from "./CampaignRichFields";
 import CampaignPreview from "./CampaignPreview";
@@ -35,11 +37,51 @@ function BlockFields({ scope, block, change }: { scope: { companyId: string; pro
         <CampaignImageInput scope={scope} kind="image" value={block.src} label="URL HTTPS de la imagen" onChange={src => change({ ...block, src })} />
         <label className={labelClass}>Texto alternativo<input className={inputClass} maxLength={240} value={block.alt} onChange={e => change({ ...block, alt: e.target.value })} /></label>
       </>;
+    case "uv-dmc":
+      return <>
+        <label className={labelClass}>Selección de estación<select className={inputClass} value={block.mode} onChange={e => {
+          const mode = e.target.value as typeof block.mode;
+          const next = { ...block, mode };
+          if (mode !== "fixed") delete next.stationCode;
+          change(next);
+        }}><option value="fixed">Fija</option><option value="suggested">Sugerida por ubicación</option><option value="manual">Manual</option></select></label>
+        {block.mode === "fixed" && <label className={labelClass}>Código nacional de estación DMC<input className={inputClass} inputMode="numeric" maxLength={12} value={block.stationCode ?? ""} onChange={e => change({ ...block, stationCode: e.target.value })} /></label>}
+        <label className={labelClass}>Zona horaria<select className={inputClass} value={block.timezone} onChange={e => change({ ...block, timezone: e.target.value as typeof block.timezone })}>
+          {dmcTimezones.map(zone => <option key={zone}>{zone}</option>)}
+        </select></label>
+        <label className={labelClass}>Fecha del índice estimado<input type="date" className={inputClass} value={block.dailyDate ?? ""} onChange={e => {
+          const next: typeof block = { ...block, dailyDate: e.target.value };
+          if (!e.target.value) { delete next.dailyDate; delete next.dailyIndex; }
+          change(next);
+        }} /></label>
+        <label className={labelClass}>Índice UV estimado publicado por la DMC<input type="number" min="0" step="any" className={inputClass} value={block.dailyIndex ?? ""} onChange={e => {
+          const next = { ...block };
+          if (e.target.value === "") delete next.dailyIndex;
+          else next.dailyIndex = e.target.valueAsNumber;
+          change(next);
+        }} /></label>
+        <p className="text-xs text-slate-500 dark:text-slate-400">Opcional. La landing muestra el índice solo el día indicado; sin índice vigente, muestra únicamente el acceso al pronóstico oficial de la DMC.
+          {block.dailyDate && block.dailyIndex === undefined && " Falta el índice para la fecha indicada."}</p>
+      </>;
     case "uv-forecast":
       return <>
         <label className={labelClass}>Nombre del centro<input className={inputClass} maxLength={120} value={block.title} onChange={e => change({ ...block, title: e.target.value })} /></label>
-        <p className="text-sm">Configura las coordenadas del centro. Puedes usar coordenadas distintas en cada variante de sede.</p>
-        {(["latitude", "longitude"] as const).map(key => <label key={key} className={labelClass}>{key === "latitude" ? "Latitud" : "Longitud"}
+        <label className={labelClass}>Modo de ubicación<select className={inputClass} value={block.locationMode ?? "fixed"} onChange={e => {
+          const next = { ...block, locationMode: e.target.value as LocationMode };
+          if (next.locationMode === "mobile") {
+            delete next.latitude;
+            delete next.longitude;
+          }
+          change(next);
+        }}>
+          <option value="fixed">Fijo · ubicación del centro</option>
+          <option value="mobile">Móvil · ubicación del teléfono</option>
+          <option value="hybrid">Híbrido · teléfono con respaldo del centro</option>
+        </select></label>
+        <p className="text-sm">{block.locationMode === "mobile"
+          ? "Se solicita permiso cuando el visitante pulsa el botón."
+          : "Puedes configurar coordenadas por sede. El modo híbrido requiere ambas coordenadas."}</p>
+        {block.locationMode !== "mobile" && (["latitude", "longitude"] as const).map(key => <label key={key} className={labelClass}>{key === "latitude" ? "Latitud" : "Longitud"}
           <input className={inputClass} type="number" step="any" min={key === "latitude" ? -90 : -180} max={key === "latitude" ? 90 : 180} value={block[key] ?? ""} onChange={e => {
             const next = { ...block };
             if (e.target.value === "") delete next[key];

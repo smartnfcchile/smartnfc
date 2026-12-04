@@ -1,8 +1,9 @@
 {
-  "crons": [
-    {
+  "schedules": {
+    "dmc-uv-refresh": {
+      "schedule": "*/15 * * * *",
       "path": "/api/cron/dmc-uv",
-      "schedule": "*/15 * * * *"
+      "requestMethod": "GET"
     }
-  ]
+  }
 }

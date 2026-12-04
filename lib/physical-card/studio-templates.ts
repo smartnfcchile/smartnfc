@@ -58,5 +58,7 @@ export const STUDIO_TEMPLATES: readonly StudioTemplate[] = [
   t("retrato", "Retrato", "personal", "portrait", ["#0F172A", "#38BDF8", "#38BDF8", "#F8FAFC", "#94A3B8"]),
 ];
 
+/** C2b.2 · Valor de `plantilla` para «Subir mi propio diseño» (gráfica del cliente en frente y reverso). */
+export const STUDIO_CUSTOM_OPTION = "propio";
 export const STUDIO_TEMPLATE_IDS = STUDIO_TEMPLATES.map(x => x.id);
 export const getStudioTemplate = (id: unknown) => STUDIO_TEMPLATES.find(x => x.id === id);

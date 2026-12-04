@@ -2,7 +2,7 @@
 // previa y el SVG. Usa pdf-lib (ya instalado) y sus fuentes estándar (Helvetica, Times, Courier): sin fuentes externas.
 // Página = lienzo CR80 con 3 mm de sangrado; TrimBox y BleedBox declaran el corte. No certifica aptitud industrial:
 // dimensiones, sangrado y especificaciones se confirman con el proveedor de impresión.
-import { LineCapStyle, PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { LineCapStyle, PDFDocument, StandardFonts, appendBezierCurve, clip, closePath, endPath, lineTo, moveTo, popGraphicsState, pushGraphicsState, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
 import { qrSvg } from "../qr/svg";
 import { CANVAS, CARD, layoutCard, type FontFamily, type RenderOptions, type Shape } from "./render";
 import type { CardSideDesign } from "./templates";
@@ -16,10 +16,13 @@ const roundRect = (x: number, y: number, w: number, h: number, r = 0) => r
   ? `M${x + r} ${y}H${x + w - r}A${r} ${r} 0 0 1 ${x + w} ${y + r}V${y + h - r}A${r} ${r} 0 0 1 ${x + w - r} ${y + h}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`
   : `M${x} ${y}H${x + w}V${y + h}H${x}Z`;
 
+/** Originales de producción por referencia (`ref` de la forma) o, en diseños anteriores, por `src`. Solo PNG y JPG. */
 export type PdfImages = Record<string, { bytes: Uint8Array; type: "png" | "jpeg" }>;
+const KAPPA = 0.5522847498;
 
-async function drawShapes(pdf: PDFDocument, page: PDFPage, shapes: Shape[], images: PdfImages, font: (f: FontFamily, bold: boolean) => Promise<PDFFont>) {
+async function drawShapes(pdf: PDFDocument, page: PDFPage, shapes: Shape[], images: PdfImages, font: (f: FontFamily, bold: boolean) => Promise<PDFFont>, embedded: Map<Uint8Array, PDFImage>) {
   const pageH = CANVAS.h * K;
+  const embed = async (i: PdfImages[string]) => { if (!embedded.has(i.bytes)) embedded.set(i.bytes, i.type === "png" ? await pdf.embedPng(i.bytes) : await pdf.embedJpg(i.bytes)); return embedded.get(i.bytes)!; };
   const path = (d: string, o: { fill?: string; stroke?: string; sw?: number; op?: number }) => page.drawSvgPath(d, {
     x: 0, y: pageH, scale: K, ...(o.fill ? { color: color(o.fill), opacity: o.op ?? 1 } : {}),
     ...(o.stroke ? { borderColor: color(o.stroke), borderWidth: o.sw ?? 0.3, /* trazado ya escalado (scale: K): grosor en mm */ borderOpacity: o.op ?? 1, borderLineCap: LineCapStyle.Round } : {}),
@@ -43,9 +46,27 @@ async function drawShapes(pdf: PDFDocument, page: PDFPage, shapes: Shape[], imag
         const f = await font("sans", true), size = 1.7 * K, label = "QR DE MUESTRA";
         page.drawText(label, { x: (s.x + s.size / 2) * K - f.widthOfTextAtSize(label, size) / 2, y: pageH - (s.y + s.size + 1.9) * K, size, font: f, color: color("#DC2626") });
       }
+    } else if (s.t === "image" && s.place && images[s.ref ?? s.src]) {
+      // C2b.2 · Original de producción en el MISMO rectángulo que la vista previa, recortado a su zona (rectángulo o
+      // círculo) con un trazado de recorte nativo del PDF. El original no se re-codifica (PNG/JPG se incrustan tal cual).
+      const img = await embed(images[s.ref ?? s.src]);
+      const X = (v: number) => v * K, Y = (v: number) => pageH - v * K;
+      const ops = [pushGraphicsState()];
+      if (s.clip === "circle") {
+        const cx = s.x + s.w / 2, cy = s.y + s.h / 2, r = s.w / 2, k = r * KAPPA;
+        ops.push(moveTo(X(cx + r), Y(cy)),
+          appendBezierCurve(X(cx + r), Y(cy + k), X(cx + k), Y(cy + r), X(cx), Y(cy + r)),
+          appendBezierCurve(X(cx - k), Y(cy + r), X(cx - r), Y(cy + k), X(cx - r), Y(cy)),
+          appendBezierCurve(X(cx - r), Y(cy - k), X(cx - k), Y(cy - r), X(cx), Y(cy - r)),
+          appendBezierCurve(X(cx + k), Y(cy - r), X(cx + r), Y(cy - k), X(cx + r), Y(cy)));
+      } else ops.push(moveTo(X(s.x), Y(s.y)), lineTo(X(s.x + s.w), Y(s.y)), lineTo(X(s.x + s.w), Y(s.y + s.h)), lineTo(X(s.x), Y(s.y + s.h)));
+      ops.push(closePath(), clip(), endPath());
+      page.pushOperators(...ops);
+      page.drawImage(img, { x: X(s.place.x), y: Y(s.place.y + s.place.h), width: s.place.w * K, height: s.place.h * K });
+      page.pushOperators(popGraphicsState());
     } else if (s.t === "image" && images[s.src]) {
-      // Preparado para logos y fotografías: el PDF usa la imagen ORIGINAL de producción entregada por el servidor.
-      const img = images[s.src].type === "png" ? await pdf.embedPng(images[s.src].bytes) : await pdf.embedJpg(images[s.src].bytes);
+      // Diseños anteriores (sin encuadre): encaje automático.
+      const img = await embed(images[s.src]);
       const d = s.fit === "contain" ? img.scaleToFit(s.w * K, s.h * K) : { width: s.w * K, height: s.h * K };
       page.drawImage(img, { x: s.x * K, y: pageH - s.y * K - (s.h * K + d.height) / 2, width: d.width, height: d.height });
     }
@@ -56,12 +77,13 @@ async function drawShapes(pdf: PDFDocument, page: PDFPage, shapes: Shape[], imag
 export async function renderCardPdf(sides: CardSideDesign[], opts: RenderOptions & { title?: string; images?: PdfImages }): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   const cache = new Map<string, PDFFont>();
+  const embedded = new Map<Uint8Array, PDFImage>(); // una imagen compartida por varias caras se incrusta una sola vez
   const font = async (f: FontFamily, bold: boolean) => { const name = FONTS[f][bold ? 1 : 0]; if (!cache.has(name)) cache.set(name, await pdf.embedFont(name)); return cache.get(name)!; };
   for (const side of sides) {
     const page = pdf.addPage([CANVAS.w * K, CANVAS.h * K]);
     page.setBleedBox(0, 0, CANVAS.w * K, CANVAS.h * K);
     page.setTrimBox(CARD.bleed * K, CARD.bleed * K, CARD.trimW * K, CARD.trimH * K);
-    await drawShapes(pdf, page, layoutCard(side, opts).shapes, opts.images ?? {}, font);
+    await drawShapes(pdf, page, layoutCard(side, opts).shapes, opts.images ?? {}, font, embedded);
   }
   if (opts.title) pdf.setTitle(opts.title);
   pdf.setSubject("Tarjeta SmartNFC CR80 (85,6 × 53,98 mm) con 3 mm de sangrado");

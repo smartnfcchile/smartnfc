@@ -10,16 +10,16 @@ import { ONLINE_CHECKOUT_ENABLED, getCatalogEntry, isReserved, taxBreakdown, typ
 import { formatCLP, getPublicOffer, TAX_NOTE } from "../commercial/public-offers";
 import { CANTIDAD_COTIZACION_TEXT } from "../../content/flows/personas";
 import { DELIVERY_OPTIONS, DELIVERY_PENDING_TEXT, type DeliveryMode, type DeliveryOption } from "../../content/commerce/delivery";
-import { CART_ENABLED_BY_LINE, CART_MAX_QTY, CART_PRODUCT_IDS, REPLACEMENT_KIND, isCartProductId, type CartProductId } from "./products";
+import { CART_ENABLED_BY_LINE, CART_MAX_LINES, CART_MAX_QTY, CART_PRODUCT_IDS, REPLACEMENT_KIND, isCartProductId, isMultiLineProduct, lineKeyFor, type CartProductId } from "./products";
 import { PERSONALIZATION, cleanPersonalization, personalizationLabels, type PersonalizationValues } from "./personalization";
 
-export { CART_ENABLED_BY_LINE, CART_MAX_QTY, CART_PRODUCT_IDS, isCartProductId, type CartProductId };
+export { CART_ENABLED_BY_LINE, CART_MAX_LINES, CART_MAX_QTY, CART_PRODUCT_IDS, isCartProductId, type CartProductId };
 export type CartLine = "personas" | "mascotas";
-export type CartItemInput = { id: CartProductId; quantity: number; options?: PersonalizationValues };
+/** C2b.2 · `key`: identificador de línea (varias líneas de tarjeta con diseños distintos). Opcional: carritos anteriores. */
+export type CartItemInput = { id: CartProductId; quantity: number; options?: PersonalizationValues; key?: string };
 
 /** Interruptor del carrito de demostración (interfaz y API). Apagado por defecto. No habilita compras. */
 export const cartEnabled = () => process.env.NEXT_PUBLIC_CART_ENABLED === "1";
-export const CART_MAX_LINES = CART_PRODUCT_IDS.length;
 export const CART_QUOTE_TEXT = `Para ${CANTIDAD_COTIZACION_TEXT} unidades, solicita una cotización.`;
 export const CART_DEMO_NOTICE = "Carrito de cotización: no es una compra ni un pedido. Envíanos tu cotización por WhatsApp y te confirmamos disponibilidad, despacho y plazos.";
 
@@ -95,21 +95,33 @@ export function validateCartInput(raw: unknown): CartValidation {
   const r = (raw && typeof raw === "object" ? raw : {}) as { items?: unknown; delivery?: unknown };
   const list = r.items;
   if (!Array.isArray(list)) return { ok: false, errors: ["Carrito no válido."] };
-  if (list.length > CART_MAX_LINES * 2) return { ok: false, errors: ["Demasiados productos."] };
+  if (list.length > CART_MAX_LINES) return { ok: false, errors: [`Demasiadas líneas: máximo ${CART_MAX_LINES}.`] };
   if (r.delivery !== undefined && r.delivery !== null && r.delivery !== "pickup" && r.delivery !== "shipping") return { ok: false, errors: ["Modalidad de entrega no válida."] };
-  const merged = new Map<CartProductId, { quantity: number; options: PersonalizationValues }>();
+  // C2b.2 · La tarjeta admite varias líneas (diseños distintos), cada una con su identificador. El resto de los productos
+  // se fusiona por producto, como antes. El tope de unidades se aplica al TOTAL de cada producto.
+  const lines: Required<CartItemInput>[] = [];
+  const used = new Set<string>();
   const errors: string[] = [];
   for (const it of list) {
-    const x = (it && typeof it === "object" ? it : {}) as { id?: unknown; quantity?: unknown; options?: unknown };
+    const x = (it && typeof it === "object" ? it : {}) as { id?: unknown; quantity?: unknown; options?: unknown; key?: unknown };
     if (!isCartProductId(x.id)) { errors.push("Producto no disponible en el carrito."); continue; }
     if (typeof x.quantity !== "number" || !Number.isInteger(x.quantity) || x.quantity < 1) { errors.push(`Cantidad no válida para ${cartLabel(x.id)}.`); continue; }
-    const prev = merged.get(x.id);
     const options = cleanPersonalization(x.id, x.options).values;
-    merged.set(x.id, { quantity: (prev?.quantity ?? 0) + x.quantity, options: prev ? { ...options, ...prev.options } : options });
+    const prev = isMultiLineProduct(x.id) ? undefined : lines.find(l => l.id === x.id);
+    if (prev) { prev.quantity += x.quantity; prev.options = { ...options, ...prev.options }; }
+    else lines.push({ id: x.id, quantity: x.quantity, options, key: lineKeyFor(x.id, x.key, used) });
   }
-  for (const [id, v] of merged) if (v.quantity > CART_MAX_QTY) errors.push(`${cartLabel(id)}: máximo ${CART_MAX_QTY} unidades. ${CART_QUOTE_TEXT}`);
+  for (const [id, total] of totalsById(lines)) if (total > CART_MAX_QTY) errors.push(`${cartLabel(id)}: máximo ${CART_MAX_QTY} unidades en total. ${CART_QUOTE_TEXT}`);
   if (errors.length) return { ok: false, errors };
-  return { ok: true, delivery: (r.delivery as DeliveryMode | undefined) ?? null, items: CART_PRODUCT_IDS.filter(id => merged.has(id)).map(id => ({ id, quantity: merged.get(id)!.quantity, options: merged.get(id)!.options })) };
+  const order = (id: CartProductId) => CART_PRODUCT_IDS.indexOf(id);
+  return { ok: true, delivery: (r.delivery as DeliveryMode | undefined) ?? null, items: lines.map((l, i) => [l, i] as const).sort((a, b) => order(a[0].id) - order(b[0].id) || a[1] - b[1]).map(([l]) => l) };
+}
+
+/** Unidades totales por producto: base del tramo por volumen (todas las líneas de tarjeta suman; las reposiciones son otro producto). */
+export function totalsById(items: readonly { id: CartProductId; quantity: number }[]): Map<CartProductId, number> {
+  const m = new Map<CartProductId, number>();
+  for (const i of items) m.set(i.id, (m.get(i.id) ?? 0) + i.quantity);
+  return m;
 }
 
 // ---------- Cálculo ----------
@@ -126,7 +138,7 @@ export function unitPriceFor(e: CatalogEntry, quantity: number): { unitClp: numb
 }
 
 export type PricedLine = {
-  id: CartProductId; name: string; line: CartLine; quantity: number; charge: ChargeInfo;
+  id: CartProductId; key: string; name: string; line: CartLine; quantity: number; charge: ChargeInfo;
   unitClp: number; subtotalClp: number; discountClp: number; unitText: string; subtotalText: string; discountText: string | null;
   tier?: { min: number; max: number | null; next: { min: number; unitClp: number; unitText: string } | null };
   personalization: { options: PersonalizationValues; labels: string[]; missing: string[]; pending: readonly string[] } | null;
@@ -147,15 +159,18 @@ export type PricedCart = {
 
 export function priceCart(items: readonly CartItemInput[], opts: { delivery?: DeliveryMode | null; ctx?: RequirementContext; deliveryOptions?: Readonly<Record<DeliveryMode, DeliveryOption>> } = {}): PricedCart {
   const deliveryOptions = opts.deliveryOptions ?? DELIVERY_OPTIONS;
-  const lines: PricedLine[] = items.map(({ id, quantity, options }) => {
+  const totals = totalsById(items);
+  const used = new Set<string>();
+  const lines: PricedLine[] = items.map(({ id, quantity, options, key }) => {
     const e = getCatalogEntry(id);
-    const u = unitPriceFor(e, quantity);
+    // C2b.2 · El tramo se elige con el total del producto y se aplica a cada línea.
+    const u = unitPriceFor(e, totals.get(id) ?? quantity);
     const subtotalClp = u.unitClp * quantity;
     const discountClp = (u.baseClp - u.unitClp) * quantity;
     const spec = PERSONALIZATION[id];
     const perso = spec ? cleanPersonalization(id, options ?? {}) : null;
     return {
-      id, name: cartLabel(id), line: e.line as CartLine, quantity, charge: chargeOf(e),
+      id, key: lineKeyFor(id, key, used), name: cartLabel(id), line: e.line as CartLine, quantity, charge: chargeOf(e),
       unitClp: u.unitClp, subtotalClp, discountClp, unitText: formatCLP(u.unitClp), subtotalText: formatCLP(subtotalClp), discountText: discountClp > 0 ? formatCLP(discountClp) : null,
       ...(u.tier ? { tier: { ...u.tier, next: u.next ? { ...u.next, unitText: formatCLP(u.next.unitClp) } : null } } : {}),
       personalization: spec && perso ? { options: perso.values, labels: personalizationLabels(id, perso.values), missing: perso.missing, pending: spec.pending } : null,

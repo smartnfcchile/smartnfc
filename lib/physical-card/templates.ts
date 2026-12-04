@@ -26,6 +26,11 @@ export type CardSideDesign = {
   alignment: "left" | "center" | "right";
   /** C2b (opcionales; los diseños guardados sin ellos usan sans y 1). Familias reproducibles en PDF sin fuentes externas. */
   fontFamily?: "sans" | "serif" | "mono";
+  /** C2b.2 (opcionales) · Encuadre de logo y foto, y gráfica propia de fondo (Studio). Ausentes en diseños anteriores. */
+  logoFit?: import("./render").ImageFit;
+  photoFit?: import("./render").ImageFit;
+  artUrl?: string;
+  artFit?: import("./render").ImageFit;
   nameScale?: number;
 };
 

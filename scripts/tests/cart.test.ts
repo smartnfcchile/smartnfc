@@ -109,7 +109,8 @@ test("validación en servidor: ids, cantidades, opciones, entrega y precios del 
   assert.equal(validateCartInput({ items: [], delivery: "drone" }).ok, false);
   const v = validateCartInput({ items: [{ id: "PET_TAG", quantity: 2, unitClp: 1 }, { id: "PET_TAG", quantity: 3 }, { id: "CARD", quantity: 1, options: { color: "rojo", hack: "x" } }], totalClp: 5, delivery: "pickup" });
   assert.ok(v.ok);
-  assert.deepEqual(v.items, [{ id: "CARD", quantity: 1, options: { color: "rojo" } }, { id: "PET_TAG", quantity: 5, options: {} }]);
+  // C2b.2 (aprobado): cada línea lleva su identificador `key`; productos sin varias líneas se siguen fusionando.
+  assert.deepEqual(v.items, [{ key: "CARD", id: "CARD", quantity: 1, options: { color: "rojo" } }, { key: "PET_TAG", id: "PET_TAG", quantity: 5, options: {} }]);
   assert.equal(v.delivery, "pickup");
   assert.equal(validateCartInput({ items: [{ id: "CARD", quantity: 600 }, { id: "CARD", quantity: 600 }] }).ok, false);
 });

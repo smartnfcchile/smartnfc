@@ -86,3 +86,20 @@
   .flip button[aria-pressed="true"]{background:#08183a;border-color:#08183a;color:#fff}
   .preview .cards{display:none}
 }
+
+/* ---------- C2b.2 · Imágenes, líneas del carrito y diseño propio ---------- */
+.editing{margin:10px 0 0;padding:8px 12px;border-radius:10px;background:#e6f7fb;color:#08415c;font-size:14px;font-weight:600;display:inline-block}
+.editing a{color:#0a6fb3;text-decoration:underline}
+.panel > .seg{margin:0}
+.imageSlot{display:grid;gap:8px;padding:10px 0;border-top:1px solid #eef2f7;clear:both}
+.imageSlot:first-of-type{border-top:0}
+.imageHead{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.imageHead small{color:#5b6676;font-size:12px}
+.imageHead .reset{margin-top:0}
+.reset:disabled{opacity:.5;cursor:default}
+.sliders{display:grid;gap:2px}
+.sliders .range{margin:4px 0}
+.alert{margin:0;padding:8px 10px;border-radius:10px;background:#fdecec;color:#9b1c1c;font-size:13px;line-height:1.4;grid-column:1/-1}
+.ctas{display:grid;gap:8px}
+.ctaAlt{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:0 16px;border:1px solid #4b6a9b;border-radius:12px;background:transparent;color:#e6eefb;font-size:14px;font-weight:650;cursor:pointer}
+.ctaAlt:focus-visible,.imageHead button:focus-visible{outline:3px solid #0a84d6;outline-offset:2px}

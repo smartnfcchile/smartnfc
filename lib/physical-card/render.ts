@@ -8,7 +8,7 @@ import type { CardSideDesign } from "./templates";
 /** Formato CR80 (mm) con 3 mm de sangrado por lado y 3 mm de margen de seguridad dentro del corte. */
 export const CARD = { trimW: 85.6, trimH: 53.98, bleed: 3, safe: 3 } as const;
 export const CANVAS = { w: CARD.trimW + CARD.bleed * 2, h: CARD.trimH + CARD.bleed * 2 } as const;
-const SAFE = { x0: CARD.bleed + CARD.safe, y0: CARD.bleed + CARD.safe, x1: CANVAS.w - CARD.bleed - CARD.safe, y1: CANVAS.h - CARD.bleed - CARD.safe };
+export const SAFE = { x0: CARD.bleed + CARD.safe, y0: CARD.bleed + CARD.safe, x1: CANVAS.w - CARD.bleed - CARD.safe, y1: CANVAS.h - CARD.bleed - CARD.safe };
 const W = CANVAS.w, H = CANVAS.h;
 
 export type FontFamily = "sans" | "serif" | "mono";
@@ -21,8 +21,33 @@ export type Shape =
   | { t: "circle"; cx: number; cy: number; r: number; fill: string; op?: number }
   | { t: "text"; x: number; y: number; text: string; size: number; bold: boolean; family: FontFamily; fill: string; anchor: "start" | "middle" | "end"; op?: number }
   | { t: "qr"; x: number; y: number; size: number; value: string; sample: boolean }
-  | { t: "image"; x: number; y: number; w: number; h: number; src: string; clip: "rect" | "circle"; fit?: "cover" | "contain" };
+  // x/y/w/h: zona de recorte. `place` (C2b.2): rectángulo exacto donde se dibuja la imagen (sin deformar); `ref`: id del
+  // original para el PDF/PNG de producción. Sin `place` (diseños anteriores): encaje automático como antes.
+  | { t: "image"; x: number; y: number; w: number; h: number; src: string; clip: "rect" | "circle"; fit?: "cover" | "contain"; place?: Rect; ref?: string };
+export type Rect = { x: number; y: number; w: number; h: number };
 export type RenderIssue = { code: "overflow"; field: string };
+/** C2b.2 · Encuadre de una imagen: tamaño natural (px), escala y posición (−1…1) dentro de su zona. */
+export type ImageFit = { w: number; h: number; scale: number; x: number; y: number; ref?: string };
+
+// ---------- Encuadre de imágenes (común a vista previa, SVG, PDF y PNG) ----------
+const clamp1 = (v: number) => Math.max(-1, Math.min(1, Number.isFinite(v) ? v : 0));
+/** Cubre la zona (recorta lo que sobra, nunca deforma). `zoom` ≥ 1 acerca; x/y eligen qué parte se ve. */
+export function coverPlace(zone: Rect, f: ImageFit): Rect {
+  const s = Math.max(zone.w / f.w, zone.h / f.h) * Math.max(1, f.scale || 1);
+  const w = f.w * s, h = f.h * s;
+  return { x: zone.x + (zone.w - w) * (1 + clamp1(f.x)) / 2, y: zone.y + (zone.h - h) * (1 + clamp1(f.y)) / 2, w, h };
+}
+/** Cabe completa dentro de la zona (logos con transparencia). `scale` ≤ 1 la achica; x/y la mueven sin salir de la zona. */
+export function containPlace(zone: Rect, f: ImageFit): Rect {
+  const s = Math.min(zone.w / f.w, zone.h / f.h) * Math.max(0.2, Math.min(1, f.scale || 1));
+  const w = f.w * s, h = f.h * s;
+  return { x: zone.x + (zone.w - w) * (1 + clamp1(f.x)) / 2, y: zone.y + (zone.h - h) * (1 + clamp1(f.y)) / 2, w, h };
+}
+/** Resolución efectiva (ppp) de una imagen de `px` de ancho dibujada en `place` (mm). Referencia de impresión: 300. */
+export const effectiveDpi = (pxW: number, place: Rect) => Math.round(pxW / (place.w / 25.4));
+/** Zona del logo dentro del bloque de texto (C2b.2) y del fondo en «diseño propio» (lienzo completo con sangrado). */
+export const LOGO_ZONE = { w: 30, h: 10 } as const;
+export const ART_ZONE: Rect = { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h };
 export type RenderOptions = { qrValue: string; sample?: boolean };
 
 // ---------- Medición de texto (estimación común a navegador y PDF, conservadora) ----------
@@ -51,7 +76,7 @@ function fit(text: string, maxW: number, size: number, min: number, family: Font
 
 // ---------- Plantillas (composición) ----------
 type Box = { x: number; y: number; w: number };
-type Composition = { decor: Shape[]; box: Box; align?: CardSideDesign["alignment"]; bar?: boolean; nfcFill?: string; nfcLabel?: boolean; inset?: number; badge?: { cx: number; cy: number; r: number }; nameBoost?: number };
+type Composition = { decor: Shape[]; box: Box; align?: CardSideDesign["alignment"]; bar?: boolean; nfcFill?: string; nfcLabel?: boolean; nfcPlate?: boolean; inset?: number; badge?: { cx: number; cy: number; r: number }; nameBoost?: number };
 const R = (x: number, y: number, w: number, h: number, fill: string, op?: number): Shape => ({ t: "rect", x, y, w, h, fill, op });
 const C = (cx: number, cy: number, r: number, fill: string, op?: number): Shape => ({ t: "circle", cx, cy, r, fill, op });
 const P = (d: string, fill: string, op?: number): Shape => ({ t: "path", d, fill, op });
@@ -89,7 +114,11 @@ const LAYOUTS: Record<string, (s: CardSideDesign, back: boolean) => Composition>
   badge: () => ({ decor: [], box: { x: 32, y: SAFE.y0 + 5, w: 52 }, badge: { cx: 18.5, cy: 23, r: 9 } }),
   signature: s => ({ decor: [R(W / 2 - 18, 35.5, 36, 0.4, s.primary)], box: { x: SAFE.x0, y: 15, w: SAFE.x1 - SAFE.x0 }, align: "center", bar: false, nameBoost: 1.12 }),
   portrait: () => ({ decor: [], box: { x: SAFE.x0, y: SAFE.y0 + 4, w: 50 }, badge: { cx: 73, cy: 24, r: 11.5 } }),
+  // C2b.2 · Diseño propio: la gráfica del cliente cubre el lienzo; QR y NFC los dibuja SmartNFC sobre una base blanca.
+  custom: s => ({ decor: s.artUrl ? [{ t: "image", ...ART_ZONE, src: s.artUrl, clip: "rect", ...(s.artFit ? { place: coverPlace(ART_ZONE, s.artFit), ref: s.artFit.ref } : {}) }] : [], box: FRONT, bar: false, nfcFill: "#0f172a", nfcLabel: false, nfcPlate: true }),
 };
+/** Plantillas con zona de fotografía (insignia o retrato). */
+export const PHOTO_LAYOUTS = ["badge", "portrait", "photo-split"];
 /** Plantillas de las que el dibujador conoce una composición propia (el resto se dibuja sin decoración). */
 export const KNOWN_LAYOUTS = Object.keys(LAYOUTS);
 
@@ -104,7 +133,8 @@ export function initials(text: string): string {
 const baseLayout = (layout: string) => layout.replace(/-back$/, "");
 
 /** Formas de una cara. Lee el diseño tal como está guardado (los campos nuevos son opcionales). */
-export function layoutCard(side: CardSideDesign, opts: RenderOptions): { shapes: Shape[]; issues: RenderIssue[] } {
+export function layoutCard(side: CardSideDesign, opts: RenderOptions): { shapes: Shape[]; issues: RenderIssue[]; zones: { qr?: Rect; nfc?: Rect; logo?: Rect; photo?: Rect } } {
+  const zones: { qr?: Rect; nfc?: Rect; logo?: Rect; photo?: Rect } = {};
   const issues: RenderIssue[] = [];
   const back = side.layout.endsWith("-back");
   const comp = (LAYOUTS[baseLayout(side.layout)] ?? (() => ({ decor: [], box: FRONT })))(side, back);
@@ -115,10 +145,14 @@ export function layoutCard(side: CardSideDesign, opts: RenderOptions): { shapes:
   const qrBox = qr ? { x: SAFE.x1 - inset - qr, y: SAFE.y1 - inset - qr - (opts.sample ? 2.6 : 0), size: qr } : null;
 
   // Insignia o retrato: foto (cuando exista) o iniciales.
-  if (comp.badge) {
+  // Si el QR del reverso chocaría con la insignia/retrato, esa cara se dibuja sin ella (el QR manda).
+  const badgeHitsQr = !!comp.badge && !!qrBox && comp.badge.cx + comp.badge.r > qrBox.x - 1 && comp.badge.cy + comp.badge.r > qrBox.y - 1;
+  if (comp.badge && !badgeHitsQr) {
     const { cx, cy, r } = comp.badge;
     shapes.push(C(cx, cy, r, side.primary));
-    if (side.photoUrl) shapes.push({ t: "image", x: cx - r, y: cy - r, w: r * 2, h: r * 2, src: side.photoUrl, clip: "circle" });
+    const zone = { x: cx - r, y: cy - r, w: r * 2, h: r * 2 };
+    zones.photo = zone;
+    if (side.photoUrl) shapes.push({ t: "image", ...zone, src: side.photoUrl, clip: "circle", ...(side.photoFit ? { place: coverPlace(zone, side.photoFit), ref: side.photoFit.ref } : {}) });
     else shapes.push({ t: "text", x: cx, y: cy + r * 0.26, text: initials(side.name || side.company) || "S", size: r * 0.78, bold: true, family, fill: side.background, anchor: "middle" });
   }
 
@@ -129,7 +163,12 @@ export function layoutCard(side: CardSideDesign, opts: RenderOptions): { shapes:
   const ax = align === "center" ? box.x + maxW / 2 : align === "right" ? box.x + maxW : box.x;
   const anchor = align === "center" ? "middle" : align === "right" ? "end" : "start";
   let y = box.y;
-  if (side.logoUrl) { shapes.push({ t: "image", x: align === "center" ? ax - 14 : align === "right" ? ax - 28 : ax, y, w: 28, h: 8, src: side.logoUrl, clip: "rect", fit: "contain" }); y += 10; }
+  if (side.logoUrl && side.logoFit) {
+    // C2b.2 · Logo con encuadre: zona fija por plantilla (dentro del bloque de texto y del margen de seguridad).
+    const zw = Math.min(LOGO_ZONE.w, maxW), zone = { x: align === "center" ? ax - zw / 2 : align === "right" ? ax - zw : ax, y, w: zw, h: LOGO_ZONE.h };
+    zones.logo = zone;
+    shapes.push({ t: "image", ...zone, src: side.logoUrl, clip: "rect", fit: "contain", place: containPlace(zone, side.logoFit), ref: side.logoFit.ref }); y += LOGO_ZONE.h + 1.5;
+  } else if (side.logoUrl) { shapes.push({ t: "image", x: align === "center" ? ax - 14 : align === "right" ? ax - 28 : ax, y, w: 28, h: 8, src: side.logoUrl, clip: "rect", fit: "contain" }); y += 10; }
   else if (comp.bar !== false) { shapes.push(R(align === "center" ? ax - 4.5 : align === "right" ? ax - 9 : ax, y, 9, 0.8, side.secondary)); y += 4.2; }
   const nameText = side.name || side.company;
   if (nameText) {
@@ -143,14 +182,17 @@ export function layoutCard(side: CardSideDesign, opts: RenderOptions): { shapes:
   const contacts = [side.phone, side.email, side.website, side.instagram, side.address].filter(Boolean).slice(0, 3);
   contacts.forEach((c, i) => { const s = fit(c, qrBox ? qrBox.x - box.x - 2 : maxW, 2, 1.7, family, false, "contact", issues); shapes.push({ t: "text", x: box.x, y: SAFE.y1 - 1 - (contacts.length - 1 - i) * 2.9, text: s.text, size: s.size, bold: false, family, fill: side.muted, anchor: "start" }); });
 
+  if (qrBox) zones.qr = { x: qrBox.x - 1, y: qrBox.y - 1, w: qrBox.size + 2, h: qrBox.size + 2 + (opts.sample ? 2.6 : 0) };
   if (qrBox) shapes.push({ t: "qr", x: qrBox.x, y: qrBox.y, size: qrBox.size, value: opts.qrValue, sample: !!opts.sample });
   if (side.nfcVisible) {
     // Símbolo NFC (tres arcos) completamente dentro del margen de seguridad; el rótulo a su izquierda.
-    const fill = comp.nfcFill ?? side.text, cx = SAFE.x1 - 4 - inset, cy = SAFE.y0 + 2.6 + inset;
+    const fill = comp.nfcFill ?? side.text, cx = SAFE.x1 - 4 - inset - (comp.nfcPlate ? 1.5 : 0), cy = SAFE.y0 + 2.6 + inset + (comp.nfcPlate ? 1 : 0);
+    zones.nfc = { x: cx - 2, y: cy - 4.6, w: 7, h: 9.2 };
+    if (comp.nfcPlate) shapes.push({ t: "rect", ...zones.nfc, r: 1.6, fill: "#ffffff" });
     shapes.push(L([1.3, 2.4, 3.5].map(r => `M${num(cx)} ${num(cy - r)}a${r} ${r} 0 0 1 0 ${2 * r}`).join(""), fill, 0.42));
     if (side.nfcText && comp.nfcLabel !== false) { const s = fit(side.nfcText, 26, 1.9, 1.6, family, true, "nfc", issues); shapes.push({ t: "text", x: cx - 1.6, y: cy + 0.7, text: s.text, size: s.size, bold: true, family, fill, anchor: "end" }); }
   }
-  return { shapes, issues };
+  return { shapes, issues, zones };
 }
 
 // ---------- SVG ----------
@@ -173,6 +215,11 @@ export function shapesToSvg(shapes: Shape[], idPrefix = "c", remoteImages = fals
       const q = qrSvg(s.value, 2), k = s.size / q.size;
       body += `<rect x="${num(s.x - 1)}" y="${num(s.y - 1)}" width="${num(s.size + 2)}" height="${num(s.size + 2 + (s.sample ? 2.6 : 0))}" rx="1.2" fill="#ffffff"/><path transform="translate(${num(s.x)} ${num(s.y)}) scale(${num(k)})" d="${q.path}" fill="#0F172A"/>`;
       if (s.sample) body += `<text x="${num(s.x + s.size / 2)}" y="${num(s.y + s.size + 1.9)}" font-size="1.7" font-family="${FONT_STACK.sans}" font-weight="700" text-anchor="middle" fill="#DC2626">QR DE MUESTRA</text>`;
+    } else if (s.t === "image" && s.place && safeSrc(s.src, remoteImages)) {
+      // Encuadre exacto (mismo rectángulo que el PDF y el PNG): sin deformar, recortado a su zona.
+      const id = `${idPrefix}${n++}`, p = s.place;
+      defs += `<clipPath id="${id}">${s.clip === "circle" ? `<circle cx="${num(s.x + s.w / 2)}" cy="${num(s.y + s.h / 2)}" r="${num(s.w / 2)}"/>` : `<rect x="${num(s.x)}" y="${num(s.y)}" width="${num(s.w)}" height="${num(s.h)}"/>`}</clipPath>`;
+      body += `<image href="${esc(s.src)}" x="${num(p.x)}" y="${num(p.y)}" width="${num(p.w)}" height="${num(p.h)}" preserveAspectRatio="none" clip-path="url(#${id})"/>`;
     } else if (s.t === "image" && safeSrc(s.src, remoteImages)) {
       const id = `${idPrefix}${n++}`;
       defs += `<clipPath id="${id}">${s.clip === "circle" ? `<circle cx="${num(s.x + s.w / 2)}" cy="${num(s.y + s.h / 2)}" r="${num(s.w / 2)}"/>` : `<rect x="${num(s.x)}" y="${num(s.y)}" width="${num(s.w)}" height="${num(s.h)}"/>`}</clipPath>`;
@@ -188,10 +235,12 @@ export function shapesToSvg(shapes: Shape[], idPrefix = "c", remoteImages = fals
  */
 /** `remoteImages`: solo el editor privado (imágenes ya subidas por la empresa); Studio público no las admite. */
 export function renderCardSvg(side: CardSideDesign, opts: RenderOptions & { view?: "bleed" | "trim"; guides?: boolean; title?: string; idPrefix?: string; remoteImages?: boolean }): string {
-  const { shapes } = layoutCard(side, opts);
+  const { shapes, zones } = layoutCard(side, opts);
   const trim = opts.view === "trim";
   const vb = trim ? `${CARD.bleed} ${CARD.bleed} ${CARD.trimW} ${CARD.trimH}` : `0 0 ${W} ${H}`;
   const size = trim ? "" : ` width="${W}mm" height="${num(H)}mm"`;
-  const guides = opts.guides ? `<rect x="${CARD.bleed}" y="${CARD.bleed}" width="${CARD.trimW}" height="${CARD.trimH}" fill="none" stroke="#ef4444" stroke-width="0.25" stroke-dasharray="1 1"/><rect x="${SAFE.x0}" y="${SAFE.y0}" width="${num(SAFE.x1 - SAFE.x0)}" height="${num(SAFE.y1 - SAFE.y0)}" fill="none" stroke="#10b981" stroke-width="0.25" stroke-dasharray="1 1"/>` : "";
+  const guides = opts.guides ? `<rect x="${CARD.bleed}" y="${CARD.bleed}" width="${CARD.trimW}" height="${CARD.trimH}" fill="none" stroke="#ef4444" stroke-width="0.25" stroke-dasharray="1 1"/><rect x="${SAFE.x0}" y="${SAFE.y0}" width="${num(SAFE.x1 - SAFE.x0)}" height="${num(SAFE.y1 - SAFE.y0)}" fill="none" stroke="#10b981" stroke-width="0.25" stroke-dasharray="1 1"/>`
+    // C2b.2 · Zonas reservadas por SmartNFC (QR y NFC) en el diseño propio.
+    + (side.layout.startsWith("custom") ? [zones.qr, zones.nfc].filter(Boolean).map(z => `<rect x="${num(z!.x)}" y="${num(z!.y)}" width="${num(z!.w)}" height="${num(z!.h)}" fill="#f59e0b" fill-opacity="0.12" stroke="#f59e0b" stroke-width="0.3" stroke-dasharray="1.2 0.8"/>`).join("") : "") : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}"${size} role="img"${opts.title ? ` aria-label="${esc(opts.title)}"` : ""}>${shapesToSvg(shapes, opts.idPrefix, opts.remoteImages)}${guides}</svg>`;
 }

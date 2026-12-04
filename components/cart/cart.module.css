@@ -125,3 +125,7 @@
 .trust svg{flex:none;color:#0a84d6}
 @media(min-width:720px){.trust{grid-template-columns:repeat(3,1fr)}}
 .cartPage .empty{background:#fff;border-style:solid;border-color:#e1e6ee}
+/* C2b.2 · Miniatura real del diseño y «Agregar otra tarjeta». */
+.thumbArt{display:block;flex:none;width:112px;align-self:flex-start}
+.addLine{display:inline-flex;align-items:center;gap:8px;margin:12px 0 4px;padding:10px 14px;border:1.5px dashed #9fb3cc;border-radius:12px;color:#0a6fb3;font-weight:650;font-size:14.5px;text-decoration:none}
+.addLine:hover{background:#f3f8fd}

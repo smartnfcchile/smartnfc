@@ -1,15 +1,19 @@
 // B3.1/B3.2 · Carrito: cantidades, personalización confirmada y resumen calculado por el servidor (/api/public/cart).
 // El navegador no calcula precios. No hay compra, pedido, pago ni datos personales.
+// C2b.2 · Líneas independientes (`key`): varias tarjetas con diseños distintos, duplicar, editar y quitar por línea.
+//   El tramo por volumen lo calcula el servidor con el total de tarjetas. Las imágenes se leen del navegador (IndexedDB).
 // C1.2 · Presentación comercial de cotización mientras la pasarela está apagada: tarjetas de producto, resumen azul marino
 // y «Cotizar por WhatsApp» (el cliente decide si envía el mensaje). Con la pasarela encendida se usa el resumen de compra.
 "use client";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Headset, PencilLine, ShieldCheck, Trash2, Truck } from "lucide-react";
-import { clearCart, removeFromCart, setCartOption, setCartQuantity, useCartItems, type StoredItem } from "./cart-store";
+import { CopyPlus, Headset, PencilLine, Plus, ShieldCheck, Trash2, Truck } from "lucide-react";
+import { STORAGE_ERROR, clearCart, duplicateLine, remainingFor, removeFromCart, setCartOption, setCartQuantity, useCartItems, useCartStorageFailed, type StoredItem } from "./cart-store";
+import { designImageIds, previewUrls, pruneUnusedImages } from "../studio/image-store";
+import CardArt from "../physical-card/CardArt";
 import { CART_MAX_QTY } from "../../lib/cart/products";
 import { PERSONALIZATION } from "../../lib/cart/personalization";
-import { STUDIO_TEXT_FIELDS, isStudioProduct, studioStyleSummary } from "../../lib/physical-card/public-design";
+import { STUDIO_TEXT_FIELDS, choiceFromOptions, isStudioProduct, studioImagesSummary, studioSides, studioStyleSummary } from "../../lib/physical-card/public-design";
 import type { CartDesigns } from "../../lib/cart/quote-message";
 import type { PricedCart } from "../../lib/cart/rules";
 import { usePricedCart } from "./usePricedCart";
@@ -32,11 +36,22 @@ const firstSentence = (t: string) => t.split(". ")[0].replace(/\.$/, "") + ".";
 
 export default function CartView({ notice, quoteText }: { notice: string; quoteText: string }) {
   const items = useCartItems();
+  const storageFailed = useCartStorageFailed();
   const state = usePricedCart(items);
   const [editing, setEditing] = useState<string | null>(null);
-  const item = (id: StoredItem["id"]) => items.find(i => i.id === id);
-  const qty = (id: StoredItem["id"]) => item(id)?.quantity ?? 0;
-  const set = (id: StoredItem["id"], q: number) => setCartQuantity(id, Math.max(1, Math.min(CART_MAX_QTY, q)));
+  const [lineError, setLineError] = useState("");
+  const item = (key: string) => items.find(i => i.key === key);
+  const qty = (key: string) => item(key)?.quantity ?? 0;
+  const maxFor = (key: string) => { const it = item(key); return it ? Math.min(CART_MAX_QTY, remainingFor(items, it.id, key)) : CART_MAX_QTY; };
+  const set = (key: string, q: number) => setCartQuantity(key, Math.max(1, Math.min(maxFor(key), q)));
+  const remove = (key: string) => { removeFromCart(key); setTimeout(() => pruneUnusedImages(), 0); };
+  const duplicate = (key: string) => { const r = duplicateLine(key); setLineError(r.ok ? "" : r.error); };
+  // Miniatura real de cada tarjeta diseñada (copias optimizadas guardadas en este navegador).
+  const ids = useMemo(() => [...new Set(items.flatMap(i => designImageIds(i.design)))].sort().join(","), [items]);
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  useEffect(() => { if (!ids) return; let alive = true; previewUrls(ids.split(",")).then(r => { if (alive) setUrls(r.urls); }).catch(() => {}); return () => { alive = false; }; }, [ids]);
+  const cardFront = (it?: StoredItem) => (it && isStudioProduct(it.id) && (it.design || it.options?.plantilla) ? studioSides(choiceFromOptions(it.options).plantilla, it.design ?? { name: "", position: "", company: "" }, urls).front : null);
+  const hasCards = items.some(i => isStudioProduct(i.id));
   const quote = state.kind === "ok" ? !state.cart.checkoutEnabled : true;
 
   return (
@@ -54,16 +69,20 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
           <div className={styles.layout}>
             <section aria-label="Productos">
               {state.kind === "error" && <p className={styles.error} role="alert">{state.message}</p>}
+              {storageFailed && <p className={styles.error} role="alert">{STORAGE_ERROR}</p>}
+              {lineError && <p className={styles.error} role="alert">{lineError}</p>}
               <ul className={styles.lines}>
                 {(state.kind === "ok" ? state.cart.lines : []).map(l => {
                   const spec = PERSONALIZATION[l.id];
-                  const open = editing === l.id;
+                  const it = item(l.key), front = cardFront(it);
+                  const open = editing === l.key;
                   const chosen = l.personalization?.labels ?? [];
                   const missing = l.personalization?.missing ?? [];
                   return (
-                    <li key={l.id} className={styles.card}>
+                    <li key={l.key} className={styles.card}>
+                      {front ? <span className={styles.thumbArt} inert><CardArt side={front} qrValue="https://www.smartnfc.cl" /></span> : <>
                       {/* eslint-disable-next-line @next/next/no-img-element -- miniatura decorativa de un recurso local existente */}
-                      <img src={THUMBS[l.id]} alt="" width={112} height={84} className={styles.thumbLg} loading="lazy" />
+                      <img src={THUMBS[l.id]} alt="" width={112} height={84} className={styles.thumbLg} loading="lazy" /></>}
                       <div className={styles.cardBody}>
                         <div className={styles.cardTop}>
                           <div>
@@ -85,8 +104,8 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
                             <p className={styles.designLine}>
                               {spec.fields.length > 0 && <span>{chosen.length ? chosen.join(" · ") : "Diseño por elegir"}</span>}
                               {missing.length > 0 && <span className={styles.chipWarn}>Elige {missing.join(" y ").toLowerCase()}</span>}
-                              {spec.fields.length > 0 && !item(l.id)?.design && !item(l.id)?.options?.plantilla && (
-                                <button type="button" className={styles.editBtn} aria-expanded={open} onClick={() => setEditing(open ? null : l.id)}>
+                              {spec.fields.length > 0 && !it?.design && !it?.options?.plantilla && (
+                                <button type="button" className={styles.editBtn} aria-expanded={open} onClick={() => setEditing(open ? null : l.key)}>
                                   <PencilLine size={15} aria-hidden="true" />Editar diseño
                                 </button>
                               )}
@@ -95,36 +114,39 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
                               <div className={styles.fields} role="group" aria-label={`Diseño de ${l.name}`}>
                                 {spec.fields.filter(f => f.key !== "plantilla").map(f => (
                                   <label key={f.key} className={styles.field}>{f.label}
-                                    <select value={item(l.id)?.options?.[f.key] ?? ""} onChange={e => setCartOption(l.id, f.key, e.target.value)}>
+                                    <select value={it?.options?.[f.key] ?? ""} onChange={e => setCartOption(l.key, f.key, e.target.value)}>
                                       <option value="" disabled>Elegir</option>
                                       {f.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                                     </select>
                                   </label>))}
                               </div>
                             )}
-                            {isStudioProduct(l.id) && (() => { const d = item(l.id)?.design; const texts = d ? STUDIO_TEXT_FIELDS.map(f => d[f.key]).filter(Boolean).join(" · ") : ""; const look = studioStyleSummary(d); return (
-                              <p className={styles.designLine}>{texts && <span>Textos: {texts}</span>}{look && <span className={styles.cardNote}>{look}</span>}<Link href="/studio/tarjeta" className={styles.editBtn}>{d ? "Editar en Studio" : "Diseñar en Studio"}</Link></p>); })()}
+                            {isStudioProduct(l.id) && (() => { const d = it?.design; const texts = d ? STUDIO_TEXT_FIELDS.map(f => d[f.key]).filter(Boolean).join(" · ") : ""; const look = studioStyleSummary(d); const pics = studioImagesSummary(d, choiceFromOptions(it?.options).plantilla); return (
+                              <p className={styles.designLine}>{texts && <span>Textos: {texts}</span>}{look && <span className={styles.cardNote}>{look}</span>}{pics && <span className={styles.cardNote}>Imágenes: {pics} (guardadas en este navegador)</span>}
+                                <Link href={`/studio/tarjeta?linea=${encodeURIComponent(l.key)}`} className={styles.editBtn}>{d ? "Editar en Studio" : "Diseñar en Studio"}</Link>
+                                {(d || it?.options?.plantilla) && <button type="button" className={styles.editBtn} onClick={() => duplicate(l.key)} aria-label={`Duplicar ${l.name}${d?.name ? ` de ${d.name}` : ""}`}><CopyPlus size={15} aria-hidden="true" />Duplicar</button>}</p>); })()}
                             {COORDINATED[l.id] && <p className={styles.cardNote}>{COORDINATED[l.id]}</p>}
                           </div>
                         )}
                         <div className={styles.cardControls}>
                           <span className={styles.stepper}>
-                            <button type="button" aria-label={`Quitar una unidad de ${l.name}`} disabled={qty(l.id) <= 1} onClick={() => set(l.id, qty(l.id) - 1)}>−</button>
-                            <input type="number" inputMode="numeric" min={1} max={CART_MAX_QTY} aria-label={`Cantidad de ${l.name}`} value={qty(l.id)} onChange={e => set(l.id, Number.parseInt(e.target.value, 10) || 1)} />
-                            <button type="button" aria-label={`Agregar una unidad de ${l.name}`} disabled={qty(l.id) >= CART_MAX_QTY} onClick={() => set(l.id, qty(l.id) + 1)}>+</button>
+                            <button type="button" aria-label={`Quitar una unidad de ${l.name}`} disabled={qty(l.key) <= 1} onClick={() => set(l.key, qty(l.key) - 1)}>−</button>
+                            <input type="number" inputMode="numeric" min={1} max={maxFor(l.key)} aria-label={`Cantidad de ${l.name}`} value={qty(l.key)} onChange={e => set(l.key, Number.parseInt(e.target.value, 10) || 1)} />
+                            <button type="button" aria-label={`Agregar una unidad de ${l.name}`} disabled={qty(l.key) >= maxFor(l.key)} onClick={() => set(l.key, qty(l.key) + 1)}>+</button>
                           </span>
-                          <button type="button" className={styles.trash} aria-label={`Eliminar ${l.name} del carrito`} onClick={() => removeFromCart(l.id)}><Trash2 size={19} aria-hidden="true" /></button>
+                          <button type="button" className={styles.trash} aria-label={`Eliminar ${l.name} del carrito`} onClick={() => remove(l.key)}><Trash2 size={19} aria-hidden="true" /></button>
                         </div>
-                        {qty(l.id) >= CART_MAX_QTY && <p className={styles.cardNote}>{quoteText}</p>}
+                        {qty(l.key) >= maxFor(l.key) && <p className={styles.cardNote}>{quoteText}</p>}
                       </div>
                     </li>
                   );
                 })}
               </ul>
+              {hasCards && <Link href="/studio/tarjeta?nueva=1" className={styles.addLine}><Plus size={17} aria-hidden="true" />Agregar otra tarjeta con un diseño distinto</Link>}
               {state.kind === "loading" && <p className={styles.muted} role="status">Calculando…</p>}
             </section>
 
-            {state.kind === "ok" ? (quote ? <QuoteSummary cart={state.cart} designs={Object.fromEntries(items.filter(i => i.design).map(i => [i.id, i.design!]))} /> : (
+            {state.kind === "ok" ? (quote ? <QuoteSummary cart={state.cart} designs={Object.fromEntries(items.filter(i => i.design).map(i => [i.key, i.design!]))} /> : (
               <OrderSummary cart={state.cart} deliveryHint="Se elige en el paso siguiente">
                 <Link href="/carrito/compra" className={styles.next}>Continuar con los datos de compra</Link>
                 <button type="button" className={styles.remove} onClick={clearCart}>Vaciar carrito</button>
@@ -158,7 +180,7 @@ function QuoteSummary({ cart, designs }: { cart: PricedCart; designs: CartDesign
         <summary>Ver detalle de precios</summary>
         <div className={styles.qRow}><span>Neto</span><span>{cart.tax.netText}</span></div>
         <div className={styles.qRow}><span>IVA</span><span>{cart.tax.ivaText}</span></div>
-        {cart.lines.map(l => <div key={l.id} className={styles.qRow}><span>{l.quantity} × {l.name}</span><span>{l.subtotalText}</span></div>)}
+        {cart.lines.map(l => <div key={l.key} className={styles.qRow}><span>{l.quantity} × {l.name}</span><span>{l.subtotalText}</span></div>)}
       </details>
       <a href={cartQuoteUrl(cart, designs)} target="_blank" rel="noopener noreferrer" className={styles.qCta}><WhatsAppIcon width={22} height={22} aria-hidden="true" />Cotizar por WhatsApp</a>
       <p className={styles.qNoCommit}>Sin compromiso de compra</p>

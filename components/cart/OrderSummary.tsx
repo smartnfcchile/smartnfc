@@ -11,7 +11,7 @@ export default function OrderSummary({ cart, deliveryHint, children }: { cart: P
     <aside className={styles.summary} aria-label={quote ? "Resumen de tu cotización" : "Resumen del pedido"}>
       <h2 className={styles.name}>{quote ? "Resumen de tu cotización" : "Resumen del pedido"}</h2>
       <ul className={styles.sumLines}>{cart.lines.map(l => (
-        <li key={l.id}>
+        <li key={l.key}>
           <div className={styles.row}><span>{l.quantity} × {l.name}</span><span>{l.subtotalText}</span></div>
           {l.personalization?.labels.length ? <p className={styles.note}>{l.personalization.labels.join(" · ")}</p> : null}
           {l.discountText && <p className={styles.note}>Descuento por volumen: −{l.discountText}</p>}

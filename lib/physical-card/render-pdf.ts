@@ -4,7 +4,7 @@
 // dimensiones, sangrado y especificaciones se confirman con el proveedor de impresión.
 import { LineCapStyle, PDFDocument, StandardFonts, appendBezierCurve, clip, closePath, endPath, lineTo, moveTo, popGraphicsState, pushGraphicsState, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
 import { qrSvg } from "../qr/svg";
-import { CANVAS, CARD, layoutCard, type FontFamily, type RenderOptions, type Shape } from "./render";
+import { CR80_FORMAT, canvasOf, layoutCard, type FontFamily, type PhysicalFormat, type RenderOptions, type Shape } from "./render";
 import type { CardSideDesign } from "./templates";
 
 const K = 72 / 25.4; // puntos por milímetro
@@ -21,7 +21,7 @@ export type PdfImages = Record<string, { bytes: Uint8Array; type: "png" | "jpeg"
 const KAPPA = 0.5522847498;
 
 async function drawShapes(pdf: PDFDocument, page: PDFPage, shapes: Shape[], images: PdfImages, font: (f: FontFamily, bold: boolean) => Promise<PDFFont>, embedded: Map<Uint8Array, PDFImage>) {
-  const pageH = CANVAS.h * K;
+  const pageH = page.getHeight();
   const embed = async (i: PdfImages[string]) => { if (!embedded.has(i.bytes)) embedded.set(i.bytes, i.type === "png" ? await pdf.embedPng(i.bytes) : await pdf.embedJpg(i.bytes)); return embedded.get(i.bytes)!; };
   const path = (d: string, o: { fill?: string; stroke?: string; sw?: number; op?: number }) => page.drawSvgPath(d, {
     x: 0, y: pageH, scale: K, ...(o.fill ? { color: color(o.fill), opacity: o.op ?? 1 } : {}),
@@ -73,20 +73,26 @@ async function drawShapes(pdf: PDFDocument, page: PDFPage, shapes: Shape[], imag
   }
 }
 
-/** PDF de dos páginas (frente y reverso) con el dibujador común. */
-export async function renderCardPdf(sides: CardSideDesign[], opts: RenderOptions & { title?: string; images?: PdfImages }): Promise<Uint8Array> {
+/** PDF de cualquier formato físico: una página por cara, con caja de sangrado y de corte. */
+export async function renderShapesPdf(pages: Shape[][], format: PhysicalFormat, opts: { title?: string; subject: string; images?: PdfImages }): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   const cache = new Map<string, PDFFont>();
   const embedded = new Map<Uint8Array, PDFImage>(); // una imagen compartida por varias caras se incrusta una sola vez
   const font = async (f: FontFamily, bold: boolean) => { const name = FONTS[f][bold ? 1 : 0]; if (!cache.has(name)) cache.set(name, await pdf.embedFont(name)); return cache.get(name)!; };
-  for (const side of sides) {
-    const page = pdf.addPage([CANVAS.w * K, CANVAS.h * K]);
-    page.setBleedBox(0, 0, CANVAS.w * K, CANVAS.h * K);
-    page.setTrimBox(CARD.bleed * K, CARD.bleed * K, CARD.trimW * K, CARD.trimH * K);
-    await drawShapes(pdf, page, layoutCard(side, opts).shapes, opts.images ?? {}, font, embedded);
+  const c = canvasOf(format);
+  for (const shapes of pages) {
+    const page = pdf.addPage([c.w * K, c.h * K]);
+    page.setBleedBox(0, 0, c.w * K, c.h * K);
+    page.setTrimBox(format.bleed * K, format.bleed * K, format.trimW * K, format.trimH * K);
+    await drawShapes(pdf, page, shapes, opts.images ?? {}, font, embedded);
   }
   if (opts.title) pdf.setTitle(opts.title);
-  pdf.setSubject("Tarjeta SmartNFC CR80 (85,6 × 53,98 mm) con 3 mm de sangrado");
+  pdf.setSubject(opts.subject);
   pdf.setProducer("SmartNFC");
   return pdf.save();
+}
+
+/** PDF de dos páginas (frente y reverso) con el dibujador común. */
+export function renderCardPdf(sides: CardSideDesign[], opts: RenderOptions & { title?: string; images?: PdfImages }): Promise<Uint8Array> {
+  return renderShapesPdf(sides.map(side => layoutCard(side, opts).shapes), CR80_FORMAT, { title: opts.title, images: opts.images, subject: "Tarjeta SmartNFC CR80 (85,6 × 53,98 mm) con 3 mm de sangrado" });
 }

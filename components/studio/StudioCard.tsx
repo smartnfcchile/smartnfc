@@ -304,7 +304,7 @@ export default function StudioCard({ demoUrl, tiers }: { demoUrl: string; tiers:
 }
 
 /** Código HEX editable: acepta «#abc», «aabbcc» o «#aabbcc» y solo aplica valores válidos. */
-function HexInput({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+export function HexInput({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   const [text, setText] = useState(value);
   const [editing, setEditing] = useState(false);
   const shown = editing ? text : value;
@@ -316,12 +316,14 @@ function HexInput({ label, value, onChange }: { label: string; value: string; on
 }
 
 /** Carga, encuadre, reemplazo y eliminación de una imagen. El archivo se valida y guarda en el navegador. */
-function ImageControls({ slot, img, state, onFile, onChange, onRemove }: {
+export function ImageControls({ slot, img, state, onFile, onChange, onRemove, label: labelOverride, range }: {
   slot: StudioImageSlot; img?: StudioPlacedImage; state?: { busy?: boolean; error?: string };
   onFile: (f: File) => void; onChange: (v: StudioPlacedImage) => void; onRemove: () => void;
+  /** L2 · Studio Local reutiliza estos controles con su propio rótulo y rango de escala. */
+  label?: string; range?: { min: number; max: number };
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const r = IMAGE_SCALE[slot], label = IMAGE_SLOT_LABELS[slot];
+  const r = range ?? IMAGE_SCALE[slot], label = labelOverride ?? IMAGE_SLOT_LABELS[slot];
   const set = (patch: Partial<StudioPlacedImage>) => img && onChange({ ...img, ...patch });
   return (
     <div className={styles.imageSlot}>
@@ -344,7 +346,7 @@ function ImageControls({ slot, img, state, onFile, onChange, onRemove }: {
 }
 
 /** ¿La gráfica tiene contenido (no un fondo liso) dentro de una zona reservada? Analiza la copia optimizada. */
-async function zoneBusy(url: string, place: Rect, zone: Rect): Promise<boolean> {
+export async function zoneBusy(url: string, place: Rect, zone: Rect): Promise<boolean> {
   const img = new Image();
   await new Promise<void>((ok, ko) => { img.onload = () => ok(); img.onerror = () => ko(new Error("imagen")); img.src = url; });
   const kx = img.naturalWidth / place.w, ky = img.naturalHeight / place.h;

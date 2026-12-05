@@ -10,6 +10,7 @@ import { PhoneFrame } from "../../components/locales/LocalesPreview";
 import { buildProposal } from "../../lib/locales/proposal";
 import { PACK_3_MINI_CLP, PACK_5_MINI_CLP, TAX_NOTE, formatCLP, getPublicOffer, priceOf } from "../../lib/commercial/public-offers";
 import { MAX_POINT_ACTIONS } from "../../lib/local/public-actions";
+import { cartEnabled } from "../../lib/cart/rules";
 import { SALES_WHATSAPP_DIGITS } from "../../content/locales/contact";
 import { LOCALES_LANDING_ASSETS as L, SUPPORT_ASSETS } from "../../content/locales/assets";
 import JsonLd from "../../components/seo/JsonLd";
@@ -193,6 +194,7 @@ export default function LocalPage() {
               <li><span>Pack 5 Mini</span><b>{formatCLP(PACK_5_MINI_CLP)}</b></li>
             </ul>
             <p className={styles.small}>Los packs son solo soportes: no incluyen meses de licencia.</p>
+            {cartEnabled() && <CtaButton href="/studio/local" variant="ghost"><Palette size={18} aria-hidden="true" />Diseña tu acrílico en Studio</CtaButton>}
           </article>
         </div>
         <ul className={styles.terms}>

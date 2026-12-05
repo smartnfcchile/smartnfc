@@ -11,6 +11,15 @@ export const CANVAS = { w: CARD.trimW + CARD.bleed * 2, h: CARD.trimH + CARD.ble
 export const SAFE = { x0: CARD.bleed + CARD.safe, y0: CARD.bleed + CARD.safe, x1: CANVAS.w - CARD.bleed - CARD.safe, y1: CANVAS.h - CARD.bleed - CARD.safe };
 const W = CANVAS.w, H = CANVAS.h;
 
+/**
+ * L1 · Formato físico de impresión (mm). La tarjeta CR80 es el formato predeterminado: sus salidas no cambian.
+ * `provisional` enumera las medidas aún no confirmadas por el fabricante (se muestran como tales en Studio).
+ */
+export type PhysicalFormat = { id: string; name: string; trimW: number; trimH: number; bleed: number; safe: number; provisional?: readonly string[] };
+export const CR80_FORMAT: PhysicalFormat = { id: "CR80", name: "Tarjeta CR80", trimW: CARD.trimW, trimH: CARD.trimH, bleed: CARD.bleed, safe: CARD.safe };
+export const canvasOf = (f: PhysicalFormat) => ({ w: f.trimW + f.bleed * 2, h: f.trimH + f.bleed * 2 });
+export const safeOf = (f: PhysicalFormat) => { const c = canvasOf(f), m = f.bleed + f.safe; return { x0: m, y0: m, x1: c.w - m, y1: c.h - m }; };
+
 export type FontFamily = "sans" | "serif" | "mono";
 export const FONT_STACK: Record<FontFamily, string> = {
   sans: "Helvetica, Arial, sans-serif", serif: "'Times New Roman', Times, serif", mono: "'Courier New', Courier, monospace",
@@ -62,7 +71,7 @@ export const textWidth = (text: string, size: number, family: FontFamily, bold: 
   [...text].reduce((a, c) => a + charEm(c, family), 0) * size * (bold ? 1.08 : 1) * 1.03;
 
 /** Ajusta el tamaño hasta caber en `maxW`; si aun así no cabe, recorta con «…» y lo informa. */
-function fit(text: string, maxW: number, size: number, min: number, family: FontFamily, bold: boolean, field: string, issues: RenderIssue[]) {
+export function fitText(text: string, maxW: number, size: number, min: number, family: FontFamily, bold: boolean, field: string, issues: RenderIssue[]) {
   let s = size;
   while (s > min && textWidth(text, s, family, bold) > maxW) s *= 0.95;
   let out = text;
@@ -172,15 +181,15 @@ export function layoutCard(side: CardSideDesign, opts: RenderOptions): { shapes:
   else if (comp.bar !== false) { shapes.push(R(align === "center" ? ax - 4.5 : align === "right" ? ax - 9 : ax, y, 9, 0.8, side.secondary)); y += 4.2; }
   const nameText = side.name || side.company;
   if (nameText) {
-    const n = fit(nameText, maxW, 5.4 * (side.nameScale ?? 1) * (comp.nameBoost ?? 1), 3.2, family, true, "name", issues);
+    const n = fitText(nameText, maxW, 5.4 * (side.nameScale ?? 1) * (comp.nameBoost ?? 1), 3.2, family, true, "name", issues);
     y += n.size * 0.78; shapes.push({ t: "text", x: ax, y, text: n.text, size: n.size, bold: true, family, fill: side.text, anchor }); y += n.size * 0.32;
   }
   const sub = [side.position, side.name ? side.company : ""].filter(Boolean).join(" · ");
-  if (sub) { const s = fit(sub, maxW, 2.5, 2, family, false, "position", issues); y += 3.4; shapes.push({ t: "text", x: ax, y, text: s.text, size: s.size, bold: false, family, fill: side.muted, anchor }); }
-  if (side.tagline && !back) { const s = fit(side.tagline, maxW, 2.3, 1.9, family, false, "tagline", issues); y += 4.4; shapes.push({ t: "text", x: ax, y, text: s.text, size: s.size, bold: false, family, fill: side.text, anchor }); }
+  if (sub) { const s = fitText(sub, maxW, 2.5, 2, family, false, "position", issues); y += 3.4; shapes.push({ t: "text", x: ax, y, text: s.text, size: s.size, bold: false, family, fill: side.muted, anchor }); }
+  if (side.tagline && !back) { const s = fitText(side.tagline, maxW, 2.3, 1.9, family, false, "tagline", issues); y += 4.4; shapes.push({ t: "text", x: ax, y, text: s.text, size: s.size, bold: false, family, fill: side.text, anchor }); }
   // Datos de contacto (editor privado): hasta 3 líneas al pie del bloque.
   const contacts = [side.phone, side.email, side.website, side.instagram, side.address].filter(Boolean).slice(0, 3);
-  contacts.forEach((c, i) => { const s = fit(c, qrBox ? qrBox.x - box.x - 2 : maxW, 2, 1.7, family, false, "contact", issues); shapes.push({ t: "text", x: box.x, y: SAFE.y1 - 1 - (contacts.length - 1 - i) * 2.9, text: s.text, size: s.size, bold: false, family, fill: side.muted, anchor: "start" }); });
+  contacts.forEach((c, i) => { const s = fitText(c, qrBox ? qrBox.x - box.x - 2 : maxW, 2, 1.7, family, false, "contact", issues); shapes.push({ t: "text", x: box.x, y: SAFE.y1 - 1 - (contacts.length - 1 - i) * 2.9, text: s.text, size: s.size, bold: false, family, fill: side.muted, anchor: "start" }); });
 
   if (qrBox) zones.qr = { x: qrBox.x - 1, y: qrBox.y - 1, w: qrBox.size + 2, h: qrBox.size + 2 + (opts.sample ? 2.6 : 0) };
   if (qrBox) shapes.push({ t: "qr", x: qrBox.x, y: qrBox.y, size: qrBox.size, value: opts.qrValue, sample: !!opts.sample });
@@ -189,11 +198,15 @@ export function layoutCard(side: CardSideDesign, opts: RenderOptions): { shapes:
     const fill = comp.nfcFill ?? side.text, cx = SAFE.x1 - 4 - inset - (comp.nfcPlate ? 1.5 : 0), cy = SAFE.y0 + 2.6 + inset + (comp.nfcPlate ? 1 : 0);
     zones.nfc = { x: cx - 2, y: cy - 4.6, w: 7, h: 9.2 };
     if (comp.nfcPlate) shapes.push({ t: "rect", ...zones.nfc, r: 1.6, fill: "#ffffff" });
-    shapes.push(L([1.3, 2.4, 3.5].map(r => `M${num(cx)} ${num(cy - r)}a${r} ${r} 0 0 1 0 ${2 * r}`).join(""), fill, 0.42));
-    if (side.nfcText && comp.nfcLabel !== false) { const s = fit(side.nfcText, 26, 1.9, 1.6, family, true, "nfc", issues); shapes.push({ t: "text", x: cx - 1.6, y: cy + 0.7, text: s.text, size: s.size, bold: true, family, fill, anchor: "end" }); }
+    shapes.push(nfcSymbol(cx, cy, 1, fill));
+    if (side.nfcText && comp.nfcLabel !== false) { const s = fitText(side.nfcText, 26, 1.9, 1.6, family, true, "nfc", issues); shapes.push({ t: "text", x: cx - 1.6, y: cy + 0.7, text: s.text, size: s.size, bold: true, family, fill, anchor: "end" }); }
   }
   return { shapes, issues, zones };
 }
+
+/** Símbolo NFC (tres arcos) centrado en cx/cy; `k` escala (1 = tarjeta). */
+export const nfcSymbol = (cx: number, cy: number, k: number, fill: string): Shape =>
+  L([1.3, 2.4, 3.5].map(r => r * k).map(r => `M${num(cx)} ${num(cy - r)}a${num(r)} ${num(r)} 0 0 1 0 ${num(2 * r)}`).join(""), fill, 0.42 * k);
 
 // ---------- SVG ----------
 const esc = (v: string) => v.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
@@ -229,6 +242,20 @@ export function shapesToSvg(shapes: Shape[], idPrefix = "c", remoteImages = fals
   return (defs ? `<defs>${defs}</defs>` : "") + body;
 }
 
+/** Guías de diseño: corte (rojo), seguridad (verde) y zonas reservadas por SmartNFC (naranja). */
+export function svgGuides(format: PhysicalFormat, reserved: (Rect | undefined)[], sw = 0.25): string {
+  const sf = safeOf(format), dash = `${num(sw * 4)} ${num(sw * 4)}`;
+  return `<rect x="${format.bleed}" y="${format.bleed}" width="${format.trimW}" height="${format.trimH}" fill="none" stroke="#ef4444" stroke-width="${sw}" stroke-dasharray="${dash}"/><rect x="${sf.x0}" y="${sf.y0}" width="${num(sf.x1 - sf.x0)}" height="${num(sf.y1 - sf.y0)}" fill="none" stroke="#10b981" stroke-width="${sw}" stroke-dasharray="${dash}"/>`
+    + reserved.filter(Boolean).map(z => `<rect x="${num(z!.x)}" y="${num(z!.y)}" width="${num(z!.w)}" height="${num(z!.h)}" fill="#f59e0b" fill-opacity="0.12" stroke="#f59e0b" stroke-width="${num(sw * 1.2)}" stroke-dasharray="${num(sw * 4.8)} ${num(sw * 3.2)}"/>`).join("");
+}
+/** Documento SVG de cualquier formato: «bleed» (archivo, mm reales) o «trim» (vista previa del área de corte). */
+export function svgDocument(shapes: Shape[], format: PhysicalFormat, opts: { view?: "bleed" | "trim"; guides?: string; title?: string; idPrefix?: string; remoteImages?: boolean }): string {
+  const c = canvasOf(format), trim = opts.view === "trim";
+  const vb = trim ? `${format.bleed} ${format.bleed} ${format.trimW} ${format.trimH}` : `0 0 ${c.w} ${c.h}`;
+  const size = trim ? "" : ` width="${c.w}mm" height="${num(c.h)}mm"`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}"${size} role="img"${opts.title ? ` aria-label="${esc(opts.title)}"` : ""}>${shapesToSvg(shapes, opts.idPrefix, opts.remoteImages)}${opts.guides ?? ""}</svg>`;
+}
+
 /**
  * SVG de una cara. `view: "bleed"` (archivo): lienzo completo con sangrado, en milímetros reales.
  * `view: "trim"` (vista previa): solo el área de corte. `guides` dibuja corte y margen de seguridad.
@@ -236,11 +263,7 @@ export function shapesToSvg(shapes: Shape[], idPrefix = "c", remoteImages = fals
 /** `remoteImages`: solo el editor privado (imágenes ya subidas por la empresa); Studio público no las admite. */
 export function renderCardSvg(side: CardSideDesign, opts: RenderOptions & { view?: "bleed" | "trim"; guides?: boolean; title?: string; idPrefix?: string; remoteImages?: boolean }): string {
   const { shapes, zones } = layoutCard(side, opts);
-  const trim = opts.view === "trim";
-  const vb = trim ? `${CARD.bleed} ${CARD.bleed} ${CARD.trimW} ${CARD.trimH}` : `0 0 ${W} ${H}`;
-  const size = trim ? "" : ` width="${W}mm" height="${num(H)}mm"`;
-  const guides = opts.guides ? `<rect x="${CARD.bleed}" y="${CARD.bleed}" width="${CARD.trimW}" height="${CARD.trimH}" fill="none" stroke="#ef4444" stroke-width="0.25" stroke-dasharray="1 1"/><rect x="${SAFE.x0}" y="${SAFE.y0}" width="${num(SAFE.x1 - SAFE.x0)}" height="${num(SAFE.y1 - SAFE.y0)}" fill="none" stroke="#10b981" stroke-width="0.25" stroke-dasharray="1 1"/>`
-    // C2b.2 · Zonas reservadas por SmartNFC (QR y NFC) en el diseño propio.
-    + (side.layout.startsWith("custom") ? [zones.qr, zones.nfc].filter(Boolean).map(z => `<rect x="${num(z!.x)}" y="${num(z!.y)}" width="${num(z!.w)}" height="${num(z!.h)}" fill="#f59e0b" fill-opacity="0.12" stroke="#f59e0b" stroke-width="0.3" stroke-dasharray="1.2 0.8"/>`).join("") : "") : "";
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}"${size} role="img"${opts.title ? ` aria-label="${esc(opts.title)}"` : ""}>${shapesToSvg(shapes, opts.idPrefix, opts.remoteImages)}${guides}</svg>`;
+  // C2b.2 · Zonas reservadas por SmartNFC (QR y NFC) solo en el diseño propio.
+  const guides = opts.guides ? svgGuides(CR80_FORMAT, side.layout.startsWith("custom") ? [zones.qr, zones.nfc] : []) : "";
+  return svgDocument(shapes, CR80_FORMAT, { ...opts, guides });
 }

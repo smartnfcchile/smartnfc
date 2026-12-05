@@ -103,3 +103,21 @@
 .ctas{display:grid;gap:8px}
 .ctaAlt{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:0 16px;border:1px solid #4b6a9b;border-radius:12px;background:transparent;color:#e6eefb;font-size:14px;font-weight:650;cursor:pointer}
 .ctaAlt:focus-visible,.imageHead button:focus-visible{outline:3px solid #0a84d6;outline-offset:2px}
+/* L2.1 · Studio Local */
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px;clear:both}
+.chip{min-height:36px;padding:0 12px;border:1.5px solid #dbe2ec;border-radius:999px;background:#fff;color:#2c3746;font-size:14px;font-weight:600;cursor:pointer}
+.chip[aria-pressed="true"]{border-color:#19d3e8;background:#f3fdfe;color:#08183a;box-shadow:0 0 0 3px #19d3e833}
+.chip:focus-visible,.toggle input:focus-visible{outline:3px solid #0a84d6;outline-offset:2px}
+.priceHero{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:16px;background:#08183a;color:#fff}
+.priceHero span{display:block;color:#a9bad6;font-size:13px}
+.priceHero b{display:block;font-size:30px;line-height:1.15;letter-spacing:-.02em}
+.priceHero small{display:block;color:#c9d6ea;font-size:12.5px}
+.toggle{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600;cursor:pointer}
+.toggle input{width:18px;height:18px;accent-color:#19d3e8}
+.specs{border:1px solid #dbe4f3;border-radius:14px;background:#f6f9fe;padding:10px 14px;color:#1e3a8a;font-size:13.5px}
+.specs summary{display:flex;align-items:center;gap:8px;font-weight:700;cursor:pointer}
+.specs dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:10px 0 6px}
+.specs dt{font-weight:600}
+.specs dd{margin:0}
+.specs p{margin:8px 0 4px}
+.specs ul{margin:0;padding-left:20px}

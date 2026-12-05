@@ -5,6 +5,7 @@
 // - Nada se envía al servidor ni se publica en URLs: la vista previa usa URLs locales del navegador (blob:), revocables.
 // - Errores de almacenamiento (lleno, bloqueado, modo privado): se informan; nunca se pierde un diseño en silencio.
 "use client";
+import { LOCAL_DRAFT_KEY, localImageIds, type LocalDesign } from "../../lib/physical-local/design";
 import { readCartItems } from "../cart/cart-store";
 import type { StudioDesign } from "../../lib/physical-card/public-design";
 
@@ -17,6 +18,8 @@ export function referencedImageIds(extra?: StudioDesign | null): Set<string> {
   try { designImageIds((JSON.parse(window.localStorage.getItem(STUDIO_DRAFT_KEY) ?? "null") as { design?: StudioDesign } | null)?.design).forEach(id => ids.add(id)); } catch { /* sin borrador */ }
   designImageIds(extra).forEach(id => ids.add(id));
   keptOrderImages().forEach(id => ids.add(id));
+  // L2 · Borrador de Studio Local (soportes de acrílico): sus imágenes nunca se limpian mientras existan.
+  try { localImageIds((JSON.parse(window.localStorage.getItem(LOCAL_DRAFT_KEY) ?? "null") as { design?: LocalDesign } | null)?.design).forEach(id => ids.add(id)); } catch { /* sin borrador */ }
   return ids;
 }
 /** Limpieza segura: nunca borra una imagen que use otra tarjeta o el borrador. Errores: se ignoran (no hay pérdida). */

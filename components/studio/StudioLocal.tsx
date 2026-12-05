@@ -10,7 +10,7 @@ import { HexInput, ImageControls, zoneBusy } from "./StudioCard";
 import { ImageError, importImage, previewUrls, pruneUnusedImages } from "./image-store";
 import {
   LOCAL_DRAFT_KEY, LOCAL_EMPHASIS, LOCAL_EMPTY, LOCAL_FONTS, LOCAL_FORMATS, LOCAL_IMAGE_LABELS, LOCAL_IMAGE_SCALE, LOCAL_OBJECTIVES, LOCAL_PROVISIONAL, LOCAL_SLOT_KIND, LOCAL_STYLES, LOCAL_SUPPORT_IDS, LOCAL_TEXT_LIMITS, LOCAL_TITLE_SIZES,
-  artPixels, effectiveLocalColors, layoutLocal, localFormatOf, localImageDpi, localTemplateOf, renderLocalSvg, sanitizeLocalDraft,
+  LOGO_MIN_CONTRAST, artPixels, contrastRatio, effectiveLocalColors, luminance, layoutLocal, localFormatOf, localImageDpi, localTemplateOf, renderLocalSvg, sanitizeLocalDraft,
   type LocalColors, type LocalDesign, type LocalDraft, type LocalEmphasis, type LocalImageSlot, type LocalOrientation, type LocalPlacedImage, type LocalSupportId, type LocalTemplateId,
 } from "../../lib/physical-local/design";
 import { MIN_PRINT_DPI, PRINT_TARGET_DPI } from "../../lib/orders/image-plan";
@@ -85,6 +85,26 @@ export default function StudioLocal({ demoUrl, prices }: { demoUrl: string; pric
     return () => { alive = false; };
   }, [tpl.custom, layout, urls, draft.design.images]);
 
+  // Contraste del logo contra el fondo: luminancia media de sus píxeles visibles (copia de vista previa, 24 × 24).
+  const [logoLum, setLogoLum] = useState<number | null>(null);
+  const logoUrl = draft.design.images?.logo ? urls[draft.design.images.logo.id] : undefined;
+  useEffect(() => {
+    if (!logoUrl || tpl.custom) { setLogoLum(null); return; }
+    let alive = true;
+    const img = new Image();
+    img.onload = () => {
+      const cv = document.createElement("canvas"); cv.width = cv.height = 24;
+      const cx = cv.getContext("2d"); if (!cx || !alive) return;
+      cx.drawImage(img, 0, 0, 24, 24);
+      const px = cx.getImageData(0, 0, 24, 24).data; let sum = 0, n = 0;
+      for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 128) { sum += luminance(`#${[px[i], px[i + 1], px[i + 2]].map(v => v.toString(16).padStart(2, "0")).join("")}`); n++; }
+      setLogoLum(n ? sum / n : null);
+    };
+    img.src = logoUrl;
+    return () => { alive = false; };
+  }, [logoUrl, tpl.custom]);
+  const lowContrast = logoLum !== null && contrastRatio(logoLum, luminance(colors.background)) < LOGO_MIN_CONTRAST;
+
   const findings = useMemo(() => {
     const out: { level: "ERROR" | "WARNING"; message: string }[] = [];
     if (missing.length) out.push({ level: "ERROR", message: "Una imagen de este diseño ya no está guardada en este navegador. Vuelve a subirla (el resto del diseño se conserva)." });
@@ -94,9 +114,10 @@ export default function StudioLocal({ demoUrl, prices }: { demoUrl: string; pric
       if (d.dpi < MIN_PRINT_DPI) out.push({ level: "WARNING", message: `${LOCAL_IMAGE_LABELS[d.slot]}: ${d.dpi} ppp a este tamaño (${Math.round(d.printWidthMm)} mm de ancho en el soporte ${format.label}). Para imprimir nítido se recomiendan ${MIN_PRINT_DPI} ppp${target > MIN_PRINT_DPI ? ` (ideal ${target})` : ""}: ${d.slot === "logo" ? "sube un archivo más grande o achica el logo" : "sube un archivo con más resolución"}.` });
     }
     for (const z of busyZones) out.push({ level: "WARNING", message: `Tu gráfica tiene contenido bajo la zona reservada ${z === "qr" ? "del QR" : "del NFC"} (naranja). Esa parte quedará cubierta: muévela o deja esa zona libre.` });
+    if (lowContrast) out.push({ level: "WARNING", message: "Tu logo tiene poco contraste con el color de fondo y puede no verse bien: cambia el fondo o sube una versión del logo en otro color." });
     if (tpl.custom && !draft.design.images?.art) out.push({ level: "WARNING", message: "Sube tu gráfica completa para el soporte." });
     return out;
-  }, [missing, layout, dpis, busyZones, tpl.custom, draft.design.images, format.label]);
+  }, [missing, layout, dpis, busyZones, tpl.custom, draft.design.images, format.label, lowContrast]);
 
   const update = (fn: (d: LocalDraft) => LocalDraft) => setDraft(fn);
   const setDesign = (patch: Partial<LocalDesign>) => update(d => ({ ...d, design: { ...d.design, ...patch } }));

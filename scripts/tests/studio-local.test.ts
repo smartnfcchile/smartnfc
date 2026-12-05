@@ -8,7 +8,7 @@ import { CR80_FORMAT, canvasOf, layoutCard, renderCardSvg, safeOf, type Rect } f
 import { renderCardPdf, renderShapesPdf } from "../../lib/physical-card/render-pdf";
 import { studioSides } from "../../lib/physical-card/public-design";
 import {
-  LOCAL_EMPHASIS, LOCAL_FORMATS, LOCAL_NFC_HEADLINE, LOCAL_OBJECTIVES, LOCAL_QR_MIN_MM, LOCAL_PROVISIONAL, LOCAL_STYLES, LOCAL_SUPPORT_IDS, LOCAL_TEMPLATES, artPixels, localFormatOf, layoutLocal, localImageDpi, renderLocalSvg, sanitizeLocalDraft,
+  LOCAL_EMPHASIS, LOCAL_FORMATS, LOGO_MIN_CONTRAST, contrastRatio, luminance, LOCAL_NFC_HEADLINE, LOCAL_OBJECTIVES, LOCAL_QR_MIN_MM, LOCAL_PROVISIONAL, LOCAL_STYLES, LOCAL_SUPPORT_IDS, LOCAL_TEMPLATES, artPixels, localFormatOf, layoutLocal, localImageDpi, renderLocalSvg, sanitizeLocalDraft,
   type LocalDraft, type LocalOrientation, type LocalSupportId,
 } from "../../lib/physical-local/design";
 
@@ -82,12 +82,31 @@ test("NFC primero (L2.2): predeterminado, llamado «ACERCA TU CELULAR AQUÍ», z
   assert.equal(sanitizeLocalDraft({ design: { emphasis: "balanced" } }).design.emphasis, "balanced");
 });
 
+test("NFC principal L2.3: sin recuadro de zona, celular más grande si hay espacio, QR alternativo legible y sin promesas de velocidad", () => {
+  const size = (l: ReturnType<typeof layoutLocal>) => l.zones.nfc!.h;
+  const roomy = layoutLocal(draft("LOCAL_MINI", "carta-premium"), { qrValue: "q", sample: true });
+  const tight = layoutLocal(draft("LOCAL_MINI", "contacto-premium", { business: "Café Ficticio", lines: ["a", "b", "c"] }), { qrValue: "q", sample: true });
+  assert.ok(size(roomy) > size(tight), "con espacio el celular es más grande; con mucho texto pasa a fila compacta");
+  for (const id of LOCAL_SUPPORT_IDS) for (const o of ["vertical", "horizontal"] as const) for (const t of LOCAL_TEMPLATES) {
+    const l = layoutLocal(draft(id, t.id, { business: "Café Ficticio" }, o), { qrValue: "q", sample: true });
+    const n = l.zones.nfc!;
+    assert.ok(!l.shapes.some(s => s.t === "rect" && Math.abs(s.x - n.x) < 0.01 && Math.abs(s.w - n.w) < 0.01), `${id}/${o}/${t.id}: sin recuadro sobre la zona NFC`);
+    const txt = l.shapes.filter(s => s.t === "text") as { text: string; size: number }[];
+    assert.ok(!txt.some(s => /instante|segundo|rápid/i.test(s.text)), `${id}/${o}/${t.id}: sin promesas de velocidad`);
+    const label = txt.find(s => /^O escanea/.test(s.text))!;
+    assert.ok(label.size >= 3.4, `${id}/${o}/${t.id}: texto del QR legible (${label.size} mm)`);
+    const [a, b] = txt.filter(s => s.text === "ACERCA TU" || s.text === "CELULAR AQUÍ");
+    assert.ok(a && b && a.size === b.size, `${id}/${o}/${t.id}: llamado en dos líneas del mismo tamaño`);
+  }
+  assert.ok(contrastRatio(luminance("#0f172a"), luminance("#111827")) < LOGO_MIN_CONTRAST && contrastRatio(luminance("#ffffff"), luminance("#0f172a")) > LOGO_MIN_CONTRAST);
+});
+
 test("orientación horizontal: medidas intercambiadas y provisionales; tipografía y tamaño del título aplicados", () => {
   const h = localFormatOf("LOCAL_STANDARD", "horizontal");
   assert.deepEqual([h.trimW, h.trimH, h.sizeLabel], [200, 150, "20 × 15 cm"]);
   assert.ok(h.provisional === LOCAL_PROVISIONAL && LOCAL_PROVISIONAL.some(p => /horizontal/.test(p)));
   assert.match(renderLocalSvg(draft("LOCAL_MINI", "carta-minimal", {}, "horizontal"), { qrValue: "q", view: "bleed" }), /width="156mm" height="106mm"/);
-  const title = (titleSize: "s" | "l", font?: "mono") => layoutLocal(draft("LOCAL_MINI", "resenas-moderno", { titleSize, font }), { qrValue: "q" }).shapes.find(s => s.t === "text" && s.text === "¿Te gustó tu visita?") as Extract<import("../../lib/physical-card/render").Shape, { t: "text" }>;
+  const title = (titleSize: "s" | "l", font?: "mono") => layoutLocal(draft("LOCAL_MINI", "resenas-moderno", { titleSize, font, emphasis: "qr" }), { qrValue: "q" }).shapes.find(s => s.t === "text" && s.text === "¿Te gustó tu visita?") as Extract<import("../../lib/physical-card/render").Shape, { t: "text" }>;
   assert.ok(title("s").size < title("l").size);
   assert.equal(title("l", "mono").family, "mono");
   assert.equal(title("l").family, "sans");
@@ -96,8 +115,12 @@ test("orientación horizontal: medidas intercambiadas y provisionales; tipograf�
 test("el QR crece con el soporte; textos largos se informan en vez de cortarse en silencio", () => {
   const qr = (id: LocalSupportId) => layoutLocal(draft(id, "resenas-premium"), { qrValue: "q" }).zones.qr!.w;
   assert.ok(qr("LOCAL_MINI") < qr("LOCAL_STANDARD") && qr("LOCAL_STANDARD") < qr("LOCAL_XL"));
-  const long = layoutLocal(draft("LOCAL_MINI", "resenas-premium", { title: "Un título larguísimo que no cabe en el soporte" }), { qrValue: "q" });
-  assert.ok(long.issues.some(i => i.field === "title"));
+  const longTitle = "Un título larguísimo que no cabe en el soporte";
+  const long = layoutLocal(draft("LOCAL_MINI", "resenas-premium", { title: longTitle, emphasis: "qr" }), { qrValue: "q" });
+  assert.ok(long.issues.some(i => i.field === "title"), "QR principal: se informa el recorte");
+  // NFC principal (L2.3): el título largo se divide en dos líneas en vez de achicarse hasta recortarse.
+  const wrapped = layoutLocal(draft("LOCAL_MINI", "resenas-premium", { title: "Únete a nuestro club de clientes" }, "horizontal"), { qrValue: "q" });
+  assert.ok(wrapped.shapes.some(s => s.t === "text" && s.text === "Únete a nuestro") && wrapped.shapes.some(s => s.t === "text" && s.text === "club de clientes"));
 });
 
 test("resolución efectiva según el tamaño físico de cada soporte; imágenes sin deformar", () => {

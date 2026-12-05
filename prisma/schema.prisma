@@ -1511,3 +1511,138 @@ model CommercialRequestEvent {
 
   @@index([requestId, createdAt])
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// C3a · Pedidos públicos de compra como invitado, SIN PAGO, con confirmación manual de SmartNFC.
+// Aditivo: tablas y enums nuevos; no modifica modelos existentes. Tres estados independientes: confirmar un pedido
+// NO significa que esté pagado, y fabricar exige pago, archivos completos, QR definitivo y revisión humana del diseño.
+// Los originales de imágenes NO se guardan en la base: solo su huella y la clave del almacenamiento aislado.
+enum PublicOrderStatus {
+  RECEIVED
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+}
+
+enum PublicOrderPaymentStatus {
+  PENDING
+  PAID
+  REFUNDED
+}
+
+enum PublicOrderProductionStatus {
+  NOT_STARTED
+  IN_PRODUCTION
+  READY
+  SHIPPED
+  DELIVERED
+}
+
+enum PublicOrderDesignReview {
+  NOT_REQUIRED
+  PENDING
+  APPROVED
+  CHANGES_REQUESTED
+}
+
+enum PublicOrderAssetStatus {
+  PENDING
+  RECEIVED
+}
+
+model PublicOrderCounter {
+  year Int @id
+  last Int
+}
+
+model PublicOrder {
+  id                   String                      @id @default(cuid())
+  number               String                      @unique
+  idempotencyKey       String                      @unique
+  status               PublicOrderStatus           @default(RECEIVED)
+  paymentStatus        PublicOrderPaymentStatus    @default(PENDING)
+  productionStatus     PublicOrderProductionStatus @default(NOT_STARTED)
+  buyerName            String
+  buyerEmail           String
+  buyerPhone           String
+  deliveryMode         String
+  shippingAddress      Json?
+  documentType         String
+  invoice              Json?
+  productsSubtotalClp  Int
+  discountClp          Int
+  shippingCostClp      Int?
+  totalClp             Int?
+  pricing              Json
+  fictitious           Boolean                     @default(true)
+  consentVersion       String
+  consentAt            DateTime
+  retainUntil          DateTime
+  uploadTokenHash      String?
+  uploadTokenExpiresAt DateTime?
+  createdAt            DateTime                    @default(now())
+  updatedAt            DateTime                    @updatedAt
+  lines                PublicOrderLine[]
+  assets               PublicOrderAsset[]
+  events               PublicOrderEvent[]
+
+  @@index([status, createdAt])
+  @@index([retainUntil])
+}
+
+model PublicOrderLine {
+  id                 String                  @id @default(cuid())
+  orderId            String
+  order              PublicOrder             @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  position           Int
+  lineKey            String
+  productId          String
+  quantity           Int
+  unitClp            Int
+  subtotalClp        Int
+  discountClp        Int
+  options            Json
+  design             Json?
+  diagnostics        Json
+  designReview       PublicOrderDesignReview @default(NOT_REQUIRED)
+  designReviewedAt   DateTime?
+  designReviewedById String?
+  profileCardId      String?
+
+  @@unique([orderId, lineKey])
+  @@index([orderId, position])
+}
+
+model PublicOrderAsset {
+  id         String                 @id @default(cuid())
+  orderId    String
+  order      PublicOrder            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  ref        String
+  kind       String
+  status     PublicOrderAssetStatus @default(PENDING)
+  mimeType   String?
+  bytes      Int?
+  width      Int
+  height     Int
+  sha256     String?
+  storageKey String?
+  receivedAt DateTime?
+  createdAt  DateTime               @default(now())
+
+  @@unique([orderId, ref])
+}
+
+model PublicOrderEvent {
+  id          String      @id @default(cuid())
+  orderId     String
+  order       PublicOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  kind        String
+  field       String?
+  fromValue   String?
+  toValue     String?
+  actorUserId String?
+  note        String?
+  createdAt   DateTime    @default(now())
+
+  @@index([orderId, createdAt])
+}

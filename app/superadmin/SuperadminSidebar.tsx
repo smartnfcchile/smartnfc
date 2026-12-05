@@ -7,7 +7,7 @@ import { signOut } from "next-auth/react";
 import SmartNFCLogo from "../../components/brand/SmartNFCLogo";
 import { commercialRequestsEnabled } from "../../content/legal/commercial-requests";
 
-export default function SuperadminSidebar({ petEnabled = false }: { petEnabled?: boolean }) {
+export default function SuperadminSidebar({ petEnabled = false, ordersEnabled = false }: { petEnabled?: boolean; ordersEnabled?: boolean }) {
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
 
@@ -22,6 +22,12 @@ export default function SuperadminSidebar({ petEnabled = false }: { petEnabled?:
       title: "Comercial · Solicitudes",
       href: "/superadmin/comercial/solicitudes",
       icon: "💼",
+    }] : []),
+    // C3a: pedidos públicos sin pago, visibles solo con ORDERS_ENABLED.
+    ...(ordersEnabled ? [{
+      title: "Pedidos",
+      href: "/superadmin/pedidos",
+      icon: "🧾",
     }] : []),
     {
       title: "Empresas",

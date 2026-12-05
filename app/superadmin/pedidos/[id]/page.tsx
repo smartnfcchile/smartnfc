@@ -1,0 +1,140 @@
+// C3a · SUPERADMIN › Pedido: comprador, entrega, precios, diseños (mismo dibujador que Studio y el PDF), originales,
+// revisión humana del diseño, estados comercial / pago / fabricación, bloqueos de fabricación e historial.
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { requireSuperadminPage } from "../../access";
+import CardArt from "../../../../components/physical-card/CardArt";
+import { blockersOf, getOrder } from "../../../../lib/orders/service";
+import {
+  DESIGN_REVIEW_LABELS, ORDER_STATUS_LABELS, PAYMENT_STATUS_LABELS, PRODUCTION_STATUS_LABELS, canChangeOrderStatus, canChangeProduction, ordersEnabled,
+  type LineDiagnostics, type OrderStatus, type ProductionStatus,
+} from "../../../../lib/orders/rules";
+import { choiceFromOptions, isCustomDesign, sanitizeStudioDesign, studioSides, templateOf } from "../../../../lib/physical-card/public-design";
+import { formatCLP } from "../../../../lib/commercial/public-offers";
+import { cartLabel } from "../../../../lib/cart/rules";
+import type { CartProductId } from "../../../../lib/cart/products";
+import { designReviewAction, orderStatusAction, productionAction } from "../actions";
+import { Chip } from "../ui";
+
+export const dynamic = "force-dynamic";
+const fmt = new Intl.DateTimeFormat("es-CL", { dateStyle: "short", timeStyle: "short", timeZone: "America/Santiago" });
+const box = "rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3";
+const btn = "rounded-xl px-3 py-2 text-sm font-bold disabled:opacity-40";
+const KIND_LABEL: Record<string, string> = { logo: "Logo", photo: "Foto", art: "Gráfica (diseño propio)" };
+
+export default async function PedidoPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string }> }) {
+  await requireSuperadminPage();
+  if (!ordersEnabled()) notFound();
+  const [{ id }, sp] = await Promise.all([params, searchParams]);
+  const o = /^[a-z0-9]{10,40}$/i.test(id) ? await getOrder(id) : null;
+  if (!o) notFound();
+  const blockers = blockersOf(o);
+  const urls = Object.fromEntries(o.assets.filter(a => a.status === "RECEIVED").map(a => [a.ref, `/api/superadmin/orders/assets/${a.id}`]));
+  const addr = o.shippingAddress as Record<string, string> | null, inv = o.invoice as Record<string, string> | null;
+  const nextStatuses = (["CONFIRMED", "COMPLETED", "CANCELLED"] as OrderStatus[]).filter(s => canChangeOrderStatus(o.status, s));
+  const nextProd = (["IN_PRODUCTION", "READY", "SHIPPED", "DELIVERED"] as ProductionStatus[]).filter(s => canChangeProduction(o.productionStatus, s));
+  return (
+    <div className="space-y-6">
+      <div>
+        <Link href="/superadmin/pedidos" className="text-sm text-blue-600">← Pedidos</Link>
+        <h1 className="text-2xl font-black font-mono">{o.number}</h1>
+        <p className="text-sm text-slate-500">Recibido {fmt.format(o.createdAt)} · se conserva hasta {fmt.format(o.retainUntil)} · consentimiento {o.consentVersion}</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Chip tone={o.status === "CANCELLED" ? "red" : o.status === "RECEIVED" ? "amber" : "blue"}>Comercial: {ORDER_STATUS_LABELS[o.status]}</Chip>
+          <Chip tone={o.paymentStatus === "PAID" ? "green" : "slate"}>{PAYMENT_STATUS_LABELS[o.paymentStatus]}</Chip>
+          <Chip tone="slate">Fabricación: {PRODUCTION_STATUS_LABELS[o.productionStatus]}</Chip>
+          {o.fictitious && <Chip tone="amber">Dato ficticio</Chip>}
+        </div>
+      </div>
+      {sp.error && <p role="alert" className="rounded-xl border border-red-300 bg-red-50 dark:bg-red-500/10 p-3 text-sm text-red-800 dark:text-red-200">{sp.error}</p>}
+      {sp.ok && <p role="status" className="rounded-xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 p-3 text-sm text-emerald-800 dark:text-emerald-200">Cambio guardado.</p>}
+
+      <section className={box}>
+        <h2 className="font-black">Acciones</h2>
+        <div className="flex flex-wrap gap-2 items-end">
+          {nextStatuses.map(s => (
+            <form key={s} action={orderStatusAction}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="status" value={s} />
+              <button className={`${btn} ${s === "CANCELLED" ? "bg-red-50 text-red-700 border border-red-200" : "bg-blue-600 text-white"}`}>{s === "CONFIRMED" ? "Confirmar pedido (sin pago)" : s === "COMPLETED" ? "Marcar completado" : "Cancelar pedido"}</button>
+            </form>))}
+          {nextProd.map(s => (
+            <form key={s} action={productionAction}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="production" value={s} />
+              <button className={`${btn} bg-slate-900 text-white dark:bg-white dark:text-slate-900`} disabled={s === "IN_PRODUCTION" && blockers.length > 0} title={s === "IN_PRODUCTION" && blockers.length ? "Bloqueado: ver motivos" : undefined}>{s === "IN_PRODUCTION" ? "Iniciar fabricación" : `Fabricación: ${PRODUCTION_STATUS_LABELS[s]}`}</button>
+            </form>))}
+        </div>
+        <p className="text-xs text-slate-500">El pago se registra con la pasarela (C3b). Confirmar el pedido no lo marca como pagado.</p>
+        {o.productionStatus === "NOT_STARTED" && (blockers.length ? (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-500/10 p-3 text-sm">
+            <p className="font-bold text-amber-900 dark:text-amber-200">Fabricación bloqueada</p>
+            <ul className="list-disc pl-5 text-amber-900 dark:text-amber-100">{blockers.map(b => <li key={b}>{b}</li>)}</ul>
+          </div>) : <p className="text-sm text-emerald-700">Sin bloqueos: se puede iniciar la fabricación.</p>)}
+      </section>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <section className={box}>
+          <h2 className="font-black">Comprador</h2>
+          <p>{o.buyerName}<span className="block text-sm text-slate-500">{o.buyerEmail} · {o.buyerPhone}</span></p>
+          <p className="text-sm"><b>Entrega:</b> {o.deliveryMode === "shipping" ? "Despacho a domicilio" : "Retiro presencial"}{addr ? ` · ${addr.street} ${addr.number}${addr.unit ? `, ${addr.unit}` : ""}, ${addr.commune}, ${addr.region}` : ""}</p>
+          <p className="text-sm"><b>Documento:</b> {o.documentType === "factura" ? `Factura · ${inv?.rut} · ${inv?.businessName} · ${inv?.activity} · ${inv?.address}` : "Boleta"}</p>
+        </section>
+        <section className={box}>
+          <h2 className="font-black">Precios (calculados por el servidor al recibir)</h2>
+          <table className="w-full text-sm"><tbody>
+            {o.lines.map(l => <tr key={l.id}><td className="py-1">{cartLabel(l.productId as CartProductId)} × {l.quantity}</td><td className="py-1 text-right">{formatCLP(l.unitClp)} c/u</td><td className="py-1 text-right font-bold">{formatCLP(l.subtotalClp)}</td></tr>)}
+            <tr className="border-t"><td className="py-1">Subtotal productos</td><td /><td className="py-1 text-right font-bold">{formatCLP(o.productsSubtotalClp)}</td></tr>
+            {o.discountClp > 0 && <tr><td className="py-1">Descuentos por volumen</td><td /><td className="py-1 text-right text-emerald-700">−{formatCLP(o.discountClp)}</td></tr>}
+            <tr><td className="py-1">Despacho</td><td /><td className="py-1 text-right">{o.shippingCostClp === null ? "Por definir" : formatCLP(o.shippingCostClp)}</td></tr>
+            <tr className="border-t"><td className="py-1 font-bold">Total</td><td /><td className="py-1 text-right font-black">{o.totalClp === null ? "Pendiente (despacho por definir)" : formatCLP(o.totalClp)}</td></tr>
+          </tbody></table>
+          <p className="text-xs text-slate-500">IVA incluido.</p>
+        </section>
+      </div>
+
+      {o.lines.map((l, i) => {
+        const design = sanitizeStudioDesign(l.design);
+        const d = l.diagnostics as unknown as LineDiagnostics;
+        const plantilla = choiceFromOptions(l.options as Record<string, string>).plantilla;
+        const sides = design ? studioSides(plantilla, design, urls) : null;
+        const custom = design ? isCustomDesign(plantilla, design) : false;
+        return (
+          <section key={l.id} className={box}>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-black">{i + 1}. {cartLabel(l.productId as CartProductId)} × {l.quantity}</h2>
+              {design && <span className="text-sm text-slate-500">{custom ? "Diseño propio" : `Plantilla ${templateOf(plantilla).name}`}</span>}
+              <Chip tone={l.designReview === "APPROVED" ? "green" : l.designReview === "CHANGES_REQUESTED" ? "red" : l.designReview === "PENDING" ? "amber" : "slate"}>{DESIGN_REVIEW_LABELS[l.designReview]}</Chip>
+            </div>
+            {sides ? <div className="grid gap-3 md:grid-cols-2 max-w-3xl">
+              <CardArt side={sides.front} qrValue="https://smartnfc.cl" sample label="Frente" view={custom ? "bleed" : "trim"} guides={custom} />
+              <CardArt side={sides.back} qrValue="https://smartnfc.cl" sample label="Reverso · QR de muestra" view={custom ? "bleed" : "trim"} guides={custom} />
+            </div> : l.designReview !== "NOT_REQUIRED" && <p className="text-sm text-amber-700">Sin diseño de Studio: coordinar con el cliente.</p>}
+            {(d.overflow.length > 0 || d.findings.length > 0) && <ul className="text-sm list-disc pl-5 text-amber-800 dark:text-amber-200">
+              {d.overflow.length > 0 && <li>Textos recortados: {d.overflow.join(", ")}.</li>}
+              {d.findings.map(f => <li key={f}>{f}</li>)}
+            </ul>}
+            {l.designReview !== "NOT_REQUIRED" && o.productionStatus === "NOT_STARTED" && o.status !== "CANCELLED" && <form action={designReviewAction} className="flex flex-wrap gap-2 items-end">
+              <input type="hidden" name="id" value={o.id} /><input type="hidden" name="lineId" value={l.id} />
+              <label className="grid text-xs gap-1">Observación (opcional)<input name="note" maxLength={500} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-sm" /></label>
+              <button name="decision" value="APPROVED" className={`${btn} bg-emerald-600 text-white`}>Aprobar diseño (revisión humana)</button>
+              <button name="decision" value="CHANGES_REQUESTED" className={`${btn} border border-red-200 text-red-700`}>Solicitar cambios</button>
+            </form>}
+          </section>);
+      })}
+
+      <section className={box}>
+        <h2 className="font-black">Archivos originales</h2>
+        {o.assets.length === 0 ? <p className="text-sm text-slate-500">Este pedido no incluye imágenes.</p> : <ul className="text-sm space-y-2">
+          {o.assets.map(a => <li key={a.id} className="flex flex-wrap gap-2 items-center">
+            <Chip tone={a.status === "RECEIVED" ? "green" : "red"}>{a.status === "RECEIVED" ? "Recibido" : "Falta"}</Chip>
+            <span>{KIND_LABEL[a.kind] ?? a.kind} · {a.width} × {a.height} px{a.bytes ? ` · ${(a.bytes / 1024).toFixed(0)} KB · ${a.mimeType === "image/png" ? "PNG" : "JPG"}` : ""}</span>
+            {a.sha256 && <code className="text-xs text-slate-500">SHA-256 {a.sha256.slice(0, 16)}…</code>}
+            {a.status === "RECEIVED" && <a className="text-blue-600" href={`/api/superadmin/orders/assets/${a.id}?descargar=1`}>Descargar original</a>}
+          </li>)}
+        </ul>}
+      </section>
+
+      <section className={box}>
+        <h2 className="font-black">Historial</h2>
+        <ul className="text-sm space-y-1">{o.events.map(e => <li key={e.id}><span className="text-slate-500">{fmt.format(e.createdAt)}</span> · {e.kind}{e.toValue ? `: ${e.fromValue ? `${e.fromValue} → ` : ""}${e.toValue}` : ""}{e.note ? ` · «${e.note}»` : ""}</li>)}</ul>
+      </section>
+    </div>
+  );
+}

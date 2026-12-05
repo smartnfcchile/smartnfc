@@ -1,10 +1,14 @@
 // B3.2 · Datos de compra como invitado (DEMOSTRACIÓN). Una sola página: contacto, entrega, facturación y resumen.
 // Los datos del comprador solo viven en el estado de esta página: no se guardan (ni localStorage ni sessionStorage)
 // y NO se envían al servidor. Solo se aceptan datos ficticios. El botón de pago está deshabilitado.
+// C3a · Con ORDERS_ENABLED (servidor) se puede ENVIAR un pedido sin pago para confirmación manual: el servidor recalcula
+// todo, guarda el pedido y luego recibe los originales de las imágenes desde este navegador. Sigue sin cobro.
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useCartItems } from "./cart-store";
+import { clearCart, readCartItems, useCartItems } from "./cart-store";
+import { getImage } from "../studio/image-store";
+import { ORDER_CONSENT_LABEL, ORDER_CONSENT_VERSION } from "../../lib/orders/public";
 import { usePricedCart } from "./usePricedCart";
 import OrderSummary from "./OrderSummary";
 import { EMPTY_BUYER, FICTITIOUS_BUYER, validateBuyer, type BuyerDraft, type BuyerErrors } from "../../lib/checkout/buyer";
@@ -13,8 +17,23 @@ import styles from "./cart.module.css";
 
 type Units = { card: { id: string; label: string }[]; pet: { id: string; label: string }[] };
 type UnitsState = { kind: "idle" } | { kind: "loading" } | { kind: "login" } | { kind: "ok"; units: Units } | { kind: "error" };
+type Sent = { kind: "idle" } | { kind: "sending"; step: string } | { kind: "error"; message: string } | { kind: "done"; number: string; missing: number };
 
-export default function CheckoutView({ notice }: { notice: string }) {
+const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), b => (b % 36).toString(36)).join("");
+/** Sube los originales pendientes desde IndexedDB. Devuelve cuántos no se pudieron enviar. */
+async function uploadOriginals(number: string, token: string, refs: string[], onStep: (s: string) => void): Promise<number> {
+  let missing = 0;
+  for (const [i, ref] of refs.entries()) {
+    onStep(`Enviando imagen ${i + 1} de ${refs.length}…`);
+    const img = await getImage(ref).catch(() => null);
+    if (!img) { missing++; continue; }
+    const r = await fetch("/api/public/orders/assets", { method: "POST", headers: { "Content-Type": img.type, "X-Order-Number": number, "X-Asset-Ref": ref, Authorization: `Bearer ${token}` }, body: img.original }).catch(() => null);
+    if (!r || !r.ok) missing++;
+  }
+  return missing;
+}
+
+export default function CheckoutView({ notice, orders = false }: { notice: string; orders?: boolean }) {
   const items = useCartItems();
   const [buyer, setBuyer] = useState<BuyerDraft>(EMPTY_BUYER);
   const [errors, setErrors] = useState<BuyerErrors>({});
@@ -23,6 +42,23 @@ export default function CheckoutView({ notice }: { notice: string }) {
   const kinds = [...new Set(items.flatMap(i => (REPLACEMENT_KIND[i.id] ? [REPLACEMENT_KIND[i.id]!] : [])))];
   const [units, setUnits] = useState<UnitsState>({ kind: "idle" });
   const state = usePricedCart(items, { delivery: buyer.delivery, replacementUnits: selected });
+  const [consent, setConsent] = useState(false);
+  const [sent, setSent] = useState<Sent>({ kind: "idle" });
+  const idem = useRef<string | null>(null); // misma clave en los reintentos del mismo pedido (sin duplicados)
+
+  async function sendOrder() {
+    idem.current ??= newKey();
+    setSent({ kind: "sending", step: "Enviando pedido…" });
+    const body = { idempotencyKey: idem.current, consent, consentVersion: ORDER_CONSENT_VERSION, buyer, items: readCartItems().map(i => ({ key: i.key, id: i.id, quantity: i.quantity, options: i.options, design: i.design })) };
+    try {
+      const r = await fetch("/api/public/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { if (j.fields) setErrors(j.fields); setSent({ kind: "error", message: (j.errors ?? [j.error ?? "No pudimos enviar tu pedido."]).join(" ") }); return; }
+      const missing = j.uploadToken && j.pendingAssets?.length ? await uploadOriginals(j.number, j.uploadToken, j.pendingAssets, step => setSent({ kind: "sending", step })) : 0;
+      setSent({ kind: "done", number: j.number, missing });
+      if (!missing) { clearCart(); idem.current = null; }
+    } catch { setSent({ kind: "error", message: "No pudimos conectar. Tu pedido no se envió; intenta nuevamente." }); }
+  }
 
   useEffect(() => {
     if (!kinds.length || units.kind !== "idle") return;
@@ -32,12 +68,26 @@ export default function CheckoutView({ notice }: { notice: string }) {
       .catch(() => setUnits({ kind: "error" }));
   }, [kinds.length, units.kind]);
 
-  const upd = (patch: Partial<BuyerDraft>) => { setBuyer(b => ({ ...b, ...patch })); setChecked(false); };
+  const upd = (patch: Partial<BuyerDraft>) => { setBuyer(b => ({ ...b, ...patch })); setChecked(false); if (sent.kind === "error") setSent({ kind: "idle" }); };
   const err = (k: string) => (errors[k] ? <span className={styles.fieldError}>{errors[k]}</span> : null);
   const input = (label: string, k: string, value: string, onChange: (v: string) => void, type = "text", auto = "off") => (
     <label className={styles.field}>{label}<input type={type} autoComplete={auto} value={value} onChange={e => onChange(e.target.value)} aria-invalid={!!errors[k]} />{err(k)}</label>
   );
   const review = () => { const e = validateBuyer(buyer, { demo: true }); setErrors(e); setChecked(Object.keys(e).length === 0); };
+
+  if (sent.kind === "done") return (
+    <div className={styles.page}><h1 className={styles.title}>Pedido recibido</h1>
+      <div className={styles.empty} role="status">
+        <p className={styles.name}>Número de pedido: <strong>{sent.number}</strong></p>
+        <p>Estado: <strong>por confirmar</strong>. Pago: <strong>pendiente</strong>: no se ha cobrado nada.</p>
+        <p className={styles.muted}>SmartNFC revisará tu diseño y te contactará para confirmar despacho, plazos y pago antes de fabricar.</p>
+        {sent.missing > 0 && <>
+          <p className={styles.error}>No pudimos enviar {sent.missing} imagen{sent.missing === 1 ? "" : "es"}. Tu pedido quedó registrado; reintenta desde este navegador o te las pediremos.</p>
+          <button type="button" className={styles.next} onClick={sendOrder}>Reintentar envío de imágenes</button>
+        </>}
+        <div className={styles.links}><Link href="/">Volver al inicio</Link></div>
+      </div>
+    </div>);
 
   if (!items.length) return (
     <div className={styles.page}><h1 className={styles.title}>Datos de compra</h1>
@@ -48,7 +98,7 @@ export default function CheckoutView({ notice }: { notice: string }) {
     <div className={styles.page}>
       <Link href="/carrito" className={styles.muted}>← Volver al carrito</Link>
       <h1 className={styles.title}>Datos de compra</h1>
-      <p className={styles.demo} role="note">{notice} Usa solo datos ficticios: no se guardan ni se envían.</p>
+      <p className={styles.demo} role="note">{orders ? notice : <>{notice} Usa solo datos ficticios: no se guardan ni se envían.</>}</p>
       <div className={styles.layout}>
         <form className={styles.form} onSubmit={e => { e.preventDefault(); review(); }} noValidate>
           <button type="button" className={styles.ghost} onClick={() => { setBuyer(FICTITIOUS_BUYER); setErrors({}); setChecked(false); }}>Completar con datos ficticios</button>
@@ -100,7 +150,13 @@ export default function CheckoutView({ notice }: { notice: string }) {
               </label>))}
           </fieldset>}
           <button type="submit" className={styles.next}>Revisar datos</button>
-          {checked && <p className={styles.note} role="status">Datos completos (demostración). No se enviaron ni se guardaron.</p>}
+          {checked && !orders && <p className={styles.note} role="status">Datos completos (demostración). No se enviaron ni se guardaron.</p>}
+          {checked && orders && <div className={styles.fieldset}>
+            <label className={styles.choice}><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} /> <span>{ORDER_CONSENT_LABEL} <Link href="/privacidad">Aviso de privacidad</Link>.</span></label>
+            <button type="button" className={styles.next} disabled={!consent || sent.kind === "sending"} onClick={sendOrder}>{sent.kind === "sending" ? sent.step : "Enviar pedido para confirmación"}</button>
+            <p className={styles.muted}>Sin pago: SmartNFC confirma el pedido manualmente. El despacho se informa antes de confirmar.</p>
+            {sent.kind === "error" && <p className={styles.error} role="alert">{sent.message}</p>}
+          </div>}
         </form>
         {state.kind === "ok" ? <OrderSummary cart={state.cart} /> : <aside className={styles.summary}><p className={state.kind === "error" ? styles.error : styles.muted}>{state.kind === "error" ? state.message : "Calculando…"}</p></aside>}
       </div>

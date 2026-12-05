@@ -1,0 +1,159 @@
+// C3a · Reglas puras de los pedidos públicos (compra como invitado, SIN PAGO, confirmación manual de SmartNFC).
+// Reutiliza el carrito (validación y precios del servidor), el comprador de B3.2 y el dibujador común de Studio.
+// Tres estados independientes: comercial (status), pago (paymentStatus) y producción (productionStatus).
+// Confirmar un pedido NO lo marca como pagado. Fabricar exige, además, pago, archivos, QR definitivo y revisión humana.
+import { createHash } from "node:crypto";
+import { purchasability, priceCart, validateCartInput, type CartItemInput, type PricedCart } from "../cart/rules";
+import { REPLACEMENT_KIND, type CartProductId } from "../cart/products";
+import { validateBuyer, type BuyerDraft } from "../checkout/buyer";
+import { choiceFromOptions, isStudioProduct, sanitizeStudioDesign, studioImageFindings, studioSides, type StudioDesign, type StudioImageSlot } from "../physical-card/public-design";
+import { layoutCard } from "../physical-card/render";
+
+// ---------- Configuración ----------
+/** Servidor: única autorización para RECIBIR pedidos. Apagado por defecto. */
+export const ordersEnabled = () => process.env.ORDERS_ENABLED === "1";
+/**
+ * Datos reales de compradores: DESHABILITADO en C3a (falta aviso de privacidad aprobado y almacenamiento productivo).
+ * Mientras sea false, el servidor solo acepta datos ficticios (correos de dominios reservados) y marca el pedido ficticio.
+ */
+export const ORDERS_ACCEPT_REAL_DATA = false as boolean;
+import { ORDER_CONSENT_VERSION } from "./public";
+export { ORDER_CONSENT_VERSION, ORDER_CONSENT_LABEL } from "./public";
+/** Plazo de conservación (días), configurable con ORDER_RETENTION_DAYS (30–3650). Pedidos ficticios: 30 días. */
+export function orderRetentionDays(fictitious: boolean): number {
+  if (fictitious) return 30;
+  const n = Number(process.env.ORDER_RETENTION_DAYS);
+  return Number.isInteger(n) && n >= 30 && n <= 3650 ? n : 365;
+}
+export const UPLOAD_TOKEN_TTL_MS = 24 * 3600_000;
+export const ORDER_MAX_BODY = 64_000;
+
+// ---------- Numeración ----------
+/** SNFC-AÑO-CORRELATIVO (6 dígitos, crece si hiciera falta). El correlativo lo asigna la base de forma atómica. */
+export const formatOrderNumber = (year: number, seq: number) => `SNFC-${year}-${String(seq).padStart(6, "0")}`;
+export const ORDER_NUMBER = /^SNFC-\d{4}-\d{6,}$/;
+/** Año del pedido en la zona horaria de Chile. */
+export const orderYear = (now: Date) => Number(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago", year: "numeric" }).format(now));
+export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+
+// ---------- Estados ----------
+export const ORDER_STATUSES = ["RECEIVED", "CONFIRMED", "COMPLETED", "CANCELLED"] as const;
+export const PAYMENT_STATUSES = ["PENDING", "PAID", "REFUNDED"] as const;
+export const PRODUCTION_STATUSES = ["NOT_STARTED", "IN_PRODUCTION", "READY", "SHIPPED", "DELIVERED"] as const;
+export const DESIGN_REVIEWS = ["NOT_REQUIRED", "PENDING", "APPROVED", "CHANGES_REQUESTED"] as const;
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+export type ProductionStatus = (typeof PRODUCTION_STATUSES)[number];
+export type DesignReview = (typeof DESIGN_REVIEWS)[number];
+
+export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = { RECEIVED: "Recibido · por confirmar", CONFIRMED: "Confirmado", COMPLETED: "Completado", CANCELLED: "Cancelado" };
+export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = { PENDING: "Pago pendiente", PAID: "Pagado", REFUNDED: "Reembolsado" };
+export const PRODUCTION_STATUS_LABELS: Record<ProductionStatus, string> = { NOT_STARTED: "Sin iniciar", IN_PRODUCTION: "En fabricación", READY: "Listo", SHIPPED: "Despachado", DELIVERED: "Entregado" };
+export const DESIGN_REVIEW_LABELS: Record<DesignReview, string> = { NOT_REQUIRED: "No requiere diseño", PENDING: "Revisión pendiente", APPROVED: "Diseño aprobado", CHANGES_REQUESTED: "Cambios solicitados" };
+
+const ORDER_FLOW: Record<OrderStatus, readonly OrderStatus[]> = { RECEIVED: ["CONFIRMED", "CANCELLED"], CONFIRMED: ["COMPLETED", "CANCELLED"], COMPLETED: [], CANCELLED: [] };
+const PRODUCTION_FLOW: Record<ProductionStatus, readonly ProductionStatus[]> = { NOT_STARTED: ["IN_PRODUCTION"], IN_PRODUCTION: ["READY"], READY: ["SHIPPED", "DELIVERED"], SHIPPED: ["DELIVERED"], DELIVERED: [] };
+export const canChangeOrderStatus = (from: OrderStatus, to: OrderStatus) => ORDER_FLOW[from].includes(to);
+export const canChangeProduction = (from: ProductionStatus, to: ProductionStatus) => PRODUCTION_FLOW[from].includes(to);
+
+// ---------- Bloqueos de fabricación ----------
+export type LineDiagnostics = { overflow: string[]; findings: string[]; requiredRefs: string[]; hasDesign: boolean };
+export type ProductionCheck = {
+  status: OrderStatus; paymentStatus: PaymentStatus;
+  lines: { lineKey: string; productId: string; designReview: DesignReview; profileCardId: string | null; diagnostics: LineDiagnostics }[];
+  assets: { ref: string; status: "PENDING" | "RECEIVED" }[];
+};
+/** Motivos que impiden iniciar la fabricación. Vacío = se puede fabricar. */
+export function productionBlockers(o: ProductionCheck): string[] {
+  const out: string[] = [];
+  if (o.status !== "CONFIRMED") out.push("El pedido no está confirmado.");
+  if (o.paymentStatus !== "PAID") out.push("El pago no está confirmado.");
+  const missing = o.assets.filter(a => a.status !== "RECEIVED").length;
+  if (missing) out.push(`Faltan ${missing} archivo${missing === 1 ? "" : "s"} original${missing === 1 ? "" : "es"} de imagen.`);
+  o.lines.forEach((l, i) => {
+    if (!isStudioProduct(l.productId)) return;
+    const n = `Tarjeta ${i + 1}`;
+    if (!l.diagnostics.hasDesign) out.push(`${n}: sin diseño de Studio (coordinar con el cliente).`);
+    if (l.diagnostics.overflow.length) out.push(`${n}: textos recortados (${l.diagnostics.overflow.join(", ")}).`);
+    if (!l.profileCardId) out.push(`${n}: QR de muestra; falta vincular el perfil y su QR definitivo.`);
+    if (l.designReview !== "APPROVED") out.push(`${n}: falta la aprobación humana del diseño.`);
+  });
+  return out;
+}
+
+// ---------- Validación del pedido ----------
+export type OrderLineInput = CartItemInput & { design: StudioDesign | null };
+export type OrderInput = { idempotencyKey: string; items: OrderLineInput[]; buyer: BuyerDraft; consentVersion: string; fictitious: boolean };
+export type PreparedLine = OrderLineInput & { key: string; position: number; diagnostics: LineDiagnostics; designReview: DesignReview };
+export type PreparedOrder = { input: OrderInput; priced: PricedCart; lines: PreparedLine[]; assets: { ref: string; kind: "logo" | "photo" | "art"; width: number; height: number }[] };
+
+const str = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+function cleanBuyer(raw: unknown): BuyerDraft {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const a = (r.address && typeof r.address === "object" ? r.address : {}) as Record<string, unknown>;
+  const inv = (r.invoice && typeof r.invoice === "object" ? r.invoice : {}) as Record<string, unknown>;
+  return {
+    name: str(r.name, 80), email: str(r.email, 254).toLowerCase(), phone: str(r.phone, 24),
+    delivery: r.delivery === "pickup" ? "pickup" : r.delivery === "shipping" ? "shipping" : ("" as never),
+    address: { street: str(a.street, 120), number: str(a.number, 20), unit: str(a.unit, 40), commune: str(a.commune, 80), region: str(a.region, 80) },
+    document: r.document === "factura" ? "factura" : r.document === "boleta" ? "boleta" : ("" as never),
+    invoice: { rut: str(inv.rut, 14), businessName: str(inv.businessName, 120), activity: str(inv.activity, 120), address: str(inv.address, 160) },
+  };
+}
+
+const SLOT_KIND: Record<StudioImageSlot, "logo" | "photo" | "art"> = { logo: "logo", photo: "photo", front: "art", back: "art" };
+/** Diagnóstico del diseño con el MISMO dibujador de la vista previa y el PDF: textos recortados, resolución e imágenes impresas. */
+export function diagnoseLine(productId: string, options: Record<string, string> | undefined, design: StudioDesign | null): LineDiagnostics {
+  if (!isStudioProduct(productId) || !design) return { overflow: [], findings: [], requiredRefs: [], hasDesign: false };
+  const { plantilla } = choiceFromOptions(options);
+  const sides = studioSides(plantilla, design);
+  const overflow = new Set<string>();
+  for (const s of [sides.front, sides.back]) for (const i of layoutCard(s, { qrValue: "https://smartnfc.cl", sample: true }).issues) overflow.add(i.field);
+  const requiredRefs = new Set<string>();
+  for (const s of [sides.front, sides.back]) for (const f of [s.logoFit, s.photoFit, s.artFit]) if (f?.ref) requiredRefs.add(f.ref);
+  return { overflow: [...overflow], findings: studioImageFindings(sides.front, sides.back).map(f => f.message), requiredRefs: [...requiredRefs], hasDesign: true };
+}
+
+export type OrderValidation = { ok: true; order: PreparedOrder } | { ok: false; errors: string[]; fields?: Record<string, string> };
+
+export function validateOrderInput(raw: unknown): OrderValidation {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const idempotencyKey = typeof r.idempotencyKey === "string" && /^[A-Za-z0-9_-]{22,64}$/.test(r.idempotencyKey) ? r.idempotencyKey : "";
+  if (!idempotencyKey) return { ok: false, errors: ["Solicitud no válida."] };
+  if (r.consent !== true || r.consentVersion !== ORDER_CONSENT_VERSION) return { ok: false, errors: ["Debes aceptar el tratamiento de tus datos para enviar el pedido."] };
+  const buyer = cleanBuyer(r.buyer);
+  const fields = validateBuyer(buyer, { demo: !ORDERS_ACCEPT_REAL_DATA }) as Record<string, string>;
+  if (Object.keys(fields).length) return { ok: false, errors: ["Revisa tus datos."], fields };
+
+  const rawItems = Array.isArray(r.items) ? r.items : null;
+  const cart = validateCartInput({ items: rawItems, delivery: buyer.delivery });
+  if (!cart.ok) return { ok: false, errors: cart.errors };
+  if (cart.items.some(i => REPLACEMENT_KIND[i.id as CartProductId])) return { ok: false, errors: ["Las reposiciones requieren iniciar sesión con la cuenta titular; no se incluyen en pedidos como invitado."] };
+
+  // Diseño de cada línea (por su identificador). Solo productos de Studio lo admiten; se sanea igual que en el carrito.
+  const designByKey = new Map<string, unknown>();
+  for (const it of rawItems ?? []) if (it && typeof it === "object" && typeof (it as { key?: unknown }).key === "string") designByKey.set((it as { key: string }).key, (it as { design?: unknown }).design);
+  const priced = priceCart(cart.items, { delivery: buyer.delivery });
+  const errors: string[] = [];
+  for (const l of priced.lines) {
+    const p = purchasability(l.id);
+    if (!p.ok) errors.push(`${l.name}: ${p.reason}`);
+    errors.push(...l.requirements);
+    if (l.personalization?.missing.length) errors.push(`${l.name}: completa ${l.personalization.missing.join(" y ").toLowerCase()}.`);
+  }
+  if (!priced.lines.length) errors.push("El carrito está vacío.");
+  if (!priced.delivery) errors.push("Elige una modalidad de entrega disponible.");
+  if (errors.length) return { ok: false, errors };
+
+  const assets = new Map<string, PreparedOrder["assets"][number]>();
+  const lines: PreparedLine[] = priced.lines.map((pl, position) => {
+    const item = cart.items[position];
+    const design = isStudioProduct(pl.id) ? sanitizeStudioDesign(designByKey.get(item.key ?? pl.key) ?? designByKey.get(pl.key)) : null;
+    const diagnostics = diagnoseLine(pl.id, item.options, design);
+    for (const [slot, img] of Object.entries(design?.images ?? {}) as [StudioImageSlot, NonNullable<StudioDesign["images"]>[StudioImageSlot]][]) {
+      if (img && diagnostics.requiredRefs.includes(img.id) && !assets.has(img.id)) assets.set(img.id, { ref: img.id, kind: SLOT_KIND[slot], width: img.w, height: img.h });
+    }
+    return { ...item, key: pl.key, position, design, diagnostics, designReview: isStudioProduct(pl.id) ? "PENDING" : "NOT_REQUIRED" };
+  });
+  return { ok: true, order: { input: { idempotencyKey, items: lines, buyer, consentVersion: ORDER_CONSENT_VERSION, fictitious: !ORDERS_ACCEPT_REAL_DATA }, priced, lines, assets: [...assets.values()] } };
+}

@@ -42,3 +42,6 @@ next-env.d.ts
 
 /app/generated/prisma
 /public/uploads/
+
+# C3a: originales de imágenes de pedidos (adaptador local aislado; nunca se versionan)
+/.order-assets/

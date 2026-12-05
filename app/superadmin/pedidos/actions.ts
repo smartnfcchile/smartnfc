@@ -4,7 +4,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireSuperAdmin } from "../../../lib/permissions";
-import { changeOrderStatus, changeProduction, reviewLineDesign } from "../../../lib/orders/service";
+import { acceptLowResolution, changeOrderStatus, changeProduction, reviewLineDesign } from "../../../lib/orders/service";
 import { ORDER_STATUSES, PRODUCTION_STATUSES, ordersEnabled, type OrderStatus, type ProductionStatus } from "../../../lib/orders/rules";
 
 const str = (f: FormData, k: string) => { const v = f.get(k); return typeof v === "string" ? v : ""; };
@@ -40,5 +40,13 @@ export async function designReviewAction(form: FormData) {
   await run(id, async actor => {
     if (!ID.test(lineId) || (decision !== "APPROVED" && decision !== "CHANGES_REQUESTED")) throw new Error("Revisión no válida.");
     await reviewLineDesign(actor, lineId, decision, str(form, "note"));
+  });
+}
+
+export async function acceptResolutionAction(form: FormData) {
+  const id = str(form, "id"), assetId = str(form, "assetId");
+  await run(id, async actor => {
+    if (!ID.test(assetId)) throw new Error("Imagen no válida.");
+    await acceptLowResolution(actor, assetId);
   });
 }

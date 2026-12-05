@@ -8,6 +8,8 @@ import { REPLACEMENT_KIND, type CartProductId } from "../cart/products";
 import { validateBuyer, type BuyerDraft } from "../checkout/buyer";
 import { choiceFromOptions, isStudioProduct, sanitizeStudioDesign, studioImageFindings, studioSides, type StudioDesign, type StudioImageSlot } from "../physical-card/public-design";
 import { layoutCard } from "../physical-card/render";
+import { IMAGE_LIMITS } from "../images/image-header";
+import { effectivePrintDpi, planImages, sameAspect, type ImagePlan } from "./image-plan";
 
 // ---------- Configuración ----------
 /** Servidor: única autorización para RECIBIR pedidos. Apagado por defecto. */
@@ -61,7 +63,7 @@ export type LineDiagnostics = { overflow: string[]; findings: string[]; required
 export type ProductionCheck = {
   status: OrderStatus; paymentStatus: PaymentStatus;
   lines: { lineKey: string; productId: string; designReview: DesignReview; profileCardId: string | null; diagnostics: LineDiagnostics }[];
-  assets: { ref: string; status: "PENDING" | "RECEIVED" }[];
+  assets: { ref: string; status: "PENDING" | "RECEIVED"; lowResolution?: boolean; resolutionAccepted?: boolean }[];
 };
 /** Motivos que impiden iniciar la fabricación. Vacío = se puede fabricar. */
 export function productionBlockers(o: ProductionCheck): string[] {
@@ -69,7 +71,9 @@ export function productionBlockers(o: ProductionCheck): string[] {
   if (o.status !== "CONFIRMED") out.push("El pedido no está confirmado.");
   if (o.paymentStatus !== "PAID") out.push("El pago no está confirmado.");
   const missing = o.assets.filter(a => a.status !== "RECEIVED").length;
-  if (missing) out.push(`Faltan ${missing} archivo${missing === 1 ? "" : "s"} original${missing === 1 ? "" : "es"} de imagen.`);
+  if (missing) out.push(`Faltan ${missing} archivo${missing === 1 ? "" : "s"} de imagen.`);
+  const low = o.assets.filter(a => a.status === "RECEIVED" && a.lowResolution && !a.resolutionAccepted).length;
+  if (low) out.push(`${low} imagen${low === 1 ? "" : "es"} con resolución bajo 300 ppp: requiere${low === 1 ? "" : "n"} revisión humana.`);
   o.lines.forEach((l, i) => {
     if (!isStudioProduct(l.productId)) return;
     const n = `Tarjeta ${i + 1}`;
@@ -85,7 +89,24 @@ export function productionBlockers(o: ProductionCheck): string[] {
 export type OrderLineInput = CartItemInput & { design: StudioDesign | null };
 export type OrderInput = { idempotencyKey: string; items: OrderLineInput[]; buyer: BuyerDraft; consentVersion: string; fictitious: boolean };
 export type PreparedLine = OrderLineInput & { key: string; position: number; diagnostics: LineDiagnostics; designReview: DesignReview };
-export type PreparedOrder = { input: OrderInput; priced: PricedCart; lines: PreparedLine[]; assets: { ref: string; kind: "logo" | "photo" | "art"; width: number; height: number }[] };
+/** Archivo de producción declarado por el navegador (se verifica al recibirlo). */
+export type DeclaredImage = { sha256: string; type: "image/png" | "image/jpeg"; bytes: number; width: number; height: number; variant: "optimized" | "original"; originalBytes: number };
+export type PreparedAsset = { ref: string; kind: "logo" | "photo" | "art"; width: number; height: number; plan: ImagePlan; declared: DeclaredImage | null; lowResolution: boolean };
+export type PreparedOrder = { input: OrderInput; priced: PricedCart; lines: PreparedLine[]; assets: PreparedAsset[] };
+
+const int = (v: unknown, min: number, max: number) => (typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? v : null);
+/** Valida los metadatos que el navegador declara para la versión de producción de una imagen. */
+export function cleanDeclaredImage(raw: unknown, plan: ImagePlan): DeclaredImage | null {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const sha256 = typeof r.sha256 === "string" && /^[a-f0-9]{64}$/.test(r.sha256) ? r.sha256 : null;
+  const type = r.type === "image/png" || r.type === "image/jpeg" ? r.type : null;
+  const bytes = int(r.bytes, 1, IMAGE_LIMITS.maxBytes), originalBytes = int(r.originalBytes, 1, IMAGE_LIMITS.maxBytes);
+  const width = int(r.width, IMAGE_LIMITS.minSide, plan.originalWidth), height = int(r.height, IMAGE_LIMITS.minSide, IMAGE_LIMITS.maxSide);
+  const variant = r.variant === "optimized" || r.variant === "original" ? r.variant : null;
+  if (!sha256 || !type || !bytes || !originalBytes || !width || !height || !variant) return null;
+  if (!sameAspect(width, height, plan.originalWidth, plan.originalHeight)) return null; // nunca deformar
+  return { sha256, type, bytes, width, height, variant, originalBytes };
+}
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
 function cleanBuyer(raw: unknown): BuyerDraft {
@@ -102,6 +123,8 @@ function cleanBuyer(raw: unknown): BuyerDraft {
 }
 
 const SLOT_KIND: Record<StudioImageSlot, "logo" | "photo" | "art"> = { logo: "logo", photo: "photo", front: "art", back: "art" };
+const IMAGE_SLOT_KIND_LABEL = { logo: "Logo", photo: "Foto", art: "Gráfica" } as const;
+export { effectivePrintDpi };
 /** Diagnóstico del diseño con el MISMO dibujador de la vista previa y el PDF: textos recortados, resolución e imágenes impresas. */
 export function diagnoseLine(productId: string, options: Record<string, string> | undefined, design: StudioDesign | null): LineDiagnostics {
   if (!isStudioProduct(productId) || !design) return { overflow: [], findings: [], requiredRefs: [], hasDesign: false };
@@ -145,15 +168,24 @@ export function validateOrderInput(raw: unknown): OrderValidation {
   if (!priced.delivery) errors.push("Elige una modalidad de entrega disponible.");
   if (errors.length) return { ok: false, errors };
 
-  const assets = new Map<string, PreparedOrder["assets"][number]>();
+  const assets = new Map<string, PreparedAsset>();
+  const plans = planImages(cart.items.map((it, i) => ({ productId: priced.lines[i].id, options: it.options, design: isStudioProduct(priced.lines[i].id) ? sanitizeStudioDesign(designByKey.get(it.key ?? priced.lines[i].key) ?? designByKey.get(priced.lines[i].key)) : null })));
+  const declaredRaw = new Map<string, unknown>();
+  for (const d of Array.isArray(r.images) ? r.images.slice(0, 40) : []) if (d && typeof d === "object" && typeof (d as { ref?: unknown }).ref === "string") declaredRaw.set((d as { ref: string }).ref, d);
   const lines: PreparedLine[] = priced.lines.map((pl, position) => {
     const item = cart.items[position];
     const design = isStudioProduct(pl.id) ? sanitizeStudioDesign(designByKey.get(item.key ?? pl.key) ?? designByKey.get(pl.key)) : null;
     const diagnostics = diagnoseLine(pl.id, item.options, design);
     for (const [slot, img] of Object.entries(design?.images ?? {}) as [StudioImageSlot, NonNullable<StudioDesign["images"]>[StudioImageSlot]][]) {
-      if (img && diagnostics.requiredRefs.includes(img.id) && !assets.has(img.id)) assets.set(img.id, { ref: img.id, kind: SLOT_KIND[slot], width: img.w, height: img.h });
+      const plan = img ? plans.get(img.id) : undefined;
+      if (img && plan && diagnostics.requiredRefs.includes(img.id) && !assets.has(img.id)) {
+        const declared = cleanDeclaredImage(declaredRaw.get(img.id), plan);
+        if (declaredRaw.has(img.id) && !declared) errors.push(`${IMAGE_SLOT_KIND_LABEL[SLOT_KIND[slot]]}: archivo no válido.`);
+        assets.set(img.id, { ref: img.id, kind: SLOT_KIND[slot], width: img.w, height: img.h, plan, declared, lowResolution: !!declared && declared.width < plan.minWidth });
+      }
     }
     return { ...item, key: pl.key, position, design, diagnostics, designReview: isStudioProduct(pl.id) ? "PENDING" : "NOT_REQUIRED" };
   });
+  if (errors.length) return { ok: false, errors };
   return { ok: true, order: { input: { idempotencyKey, items: lines, buyer, consentVersion: ORDER_CONSENT_VERSION, fictitious: !ORDERS_ACCEPT_REAL_DATA }, priced, lines, assets: [...assets.values()] } };
 }

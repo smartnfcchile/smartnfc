@@ -7,12 +7,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import {
-  ORDERS_ACCEPT_REAL_DATA, ORDER_CONSENT_VERSION, ORDER_NUMBER, canChangeOrderStatus, canChangeProduction, formatOrderNumber, orderRetentionDays, orderYear,
+  ORDERS_ACCEPT_REAL_DATA, ORDER_NUMBER, canChangeOrderStatus, canChangeProduction, formatOrderNumber, orderRetentionDays, orderYear,
   productionBlockers, validateOrderInput, type ProductionCheck,
 } from "../../lib/orders/rules";
 import { inspectImage } from "../../lib/images/image-header";
 import { getOrderAssetStorage, localDiskStorage } from "../../lib/orders/asset-storage";
 import { FICTITIOUS_BUYER } from "../../lib/checkout/buyer";
+import { card, orderBody } from "./helpers/order-fixtures";
 
 export const png = (w: number, h: number, extra = 64) => {
   const b = new Uint8Array(33 + extra);
@@ -20,18 +21,6 @@ export const png = (w: number, h: number, extra = 64) => {
   new DataView(b.buffer).setUint32(16, w); new DataView(b.buffer).setUint32(20, h);
   return b;
 };
-const img = (id: string, w: number, h: number) => ({ id, w, h, scale: 1, x: 0, y: 0 });
-const card = (key: string, plantilla: string, name: string, images?: Record<string, unknown>, quantity = 1) =>
-  ({ key, id: "CARD", quantity, options: { plantilla }, design: { name, position: "Cargo ficticio", company: "Empresa Ficticia", ...(images ? { images } : {}) } });
-export const orderBody = (over: Record<string, unknown> = {}) => ({
-  idempotencyKey: "k".repeat(30), consent: true, consentVersion: ORDER_CONSENT_VERSION, buyer: FICTITIOUS_BUYER,
-  items: [
-    card("a1", "retrato", "Ana Ficticia", { logo: img("ilogo00001", 900, 300), photo: img("iphoto0001", 1000, 1250) }),
-    card("a2", "bandasuperior", "Bruno Ficticio", { logo: img("ilogo00001", 900, 300), photo: img("iphoto0001", 1000, 1250) }),
-    card("a3", "circuito", "Carla Ficticia"), card("a4", "marcodorado", "Diego Ficticio"), card("a5", "oscuro", "Eva Ficticia"),
-  ],
-  ...over,
-});
 
 test("número SNFC-AÑO-CORRELATIVO y año según Chile", () => {
   assert.equal(formatOrderNumber(2026, 7), "SNFC-2026-000007");
@@ -94,12 +83,15 @@ test("adaptador local aislado: escritura atómica, sin rutas fuera de su carpeta
   const dir = await mkdtemp(join(tmpdir(), "c3a-assets-"));
   try {
     const s = localDiskStorage(dir);
-    await s.put("order00001/asset00001", png(20, 20));
-    assert.deepEqual(new Uint8Array((await s.get("order00001/asset00001"))!), png(20, 20));
-    assert.deepEqual(await readFile(join(dir, "order00001", "asset00001")), Buffer.from(png(20, 20)));
-    await assert.rejects(s.put("../fuera/asset00001", png(20, 20)));
-    await s.remove("order00001/asset00001");
-    assert.equal(await s.get("order00001/asset00001"), null);
+    const k = `orders/order00001/${"a".repeat(64)}.png`;
+    await s.put(k, png(20, 20), "image/png");
+    assert.deepEqual(new Uint8Array((await s.get(k))!), png(20, 20));
+    assert.deepEqual(await readFile(join(dir, "orders", "order00001", `${"a".repeat(64)}.png`)), Buffer.from(png(20, 20)));
+    assert.deepEqual((await s.list("orders/")).map(o => o.key), [k]);
+    assert.deepEqual(s.uploadGrant(k), { mode: "server", url: "/api/public/orders/assets" });
+    await assert.rejects(s.put("../fuera/asset00001", png(20, 20), "image/png"));
+    await s.remove(k);
+    assert.equal(await s.get(k), null);
     assert.throws(() => getOrderAssetStorage({ VERCEL: "1" } as NodeJS.ProcessEnv));
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

@@ -1629,7 +1629,24 @@ model PublicOrderAsset {
   receivedAt DateTime?
   createdAt  DateTime               @default(now())
 
+  // C3b.1 · Versión de producción optimizada (o el original cuando optimizar comprometería la impresión).
+  expectedSha256         String?
+  variant                String?
+  originalBytes          Int?
+  originalWidth          Int?
+  originalHeight         Int?
+  storedWidth            Int?
+  storedHeight           Int?
+  printWidthMm           Float     @default(0)
+  targetWidth            Int       @default(0)
+  minWidth               Int       @default(0)
+  effectiveDpi           Int?
+  lowResolution          Boolean   @default(false)
+  resolutionAcceptedAt   DateTime?
+  resolutionAcceptedById String?
+
   @@unique([orderId, ref])
+  @@index([orderId, expectedSha256])
 }
 
 model PublicOrderEvent {

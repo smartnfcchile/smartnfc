@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireSuperadminPage } from "../access";
-import { listOrders } from "../../../lib/orders/service";
+import { listOrders, storageSummary } from "../../../lib/orders/service";
 import { ORDER_STATUSES, ORDER_STATUS_LABELS, PAYMENT_STATUS_LABELS, PRODUCTION_STATUS_LABELS, ordersEnabled, type OrderStatus } from "../../../lib/orders/rules";
 import { formatCLP } from "../../../lib/commercial/public-offers";
 import { Chip } from "./ui";
@@ -15,7 +15,8 @@ export default async function PedidosPage({ searchParams }: { searchParams: Prom
   if (!ordersEnabled()) notFound();
   const sp = await searchParams;
   const status = (ORDER_STATUSES as readonly string[]).includes(sp.status ?? "") ? (sp.status as OrderStatus) : undefined;
-  const rows = await listOrders({ q: sp.q, status });
+  const [rows, sum] = await Promise.all([listOrders({ q: sp.q, status }), storageSummary()]);
+  const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`);
   const input = "rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-sm";
   return (
     <div className="space-y-6">
@@ -24,6 +25,9 @@ export default async function PedidosPage({ searchParams }: { searchParams: Prom
         <h1 className="text-2xl font-black">Pedidos</h1>
         <p className="text-sm text-slate-500">Pedidos como invitado, sin pago. Confirmar un pedido no significa que esté pagado; fabricar exige pago, archivos completos, QR definitivo y diseño aprobado.</p>
       </div>
+      {sum.files > 0 && <ul className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {([["Archivos guardados", String(sum.files)], ["Peso original", kb(sum.originalBytes)], ["Peso guardado", kb(sum.storedBytes)], ["Ahorro", `${sum.savedPct} % (${kb(sum.savedBytes)})`]] as const).map(([t, v]) => <li key={t} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4"><p className="text-xs text-slate-500">{t}</p><p className="text-xl font-black">{v}</p></li>)}
+      </ul>}
       <form method="get" className="flex flex-wrap gap-2 items-end">
         <label className="grid text-xs gap-1">Buscar<input name="q" defaultValue={sp.q ?? ""} placeholder="Número o comprador" maxLength={40} className={input} /></label>
         <label className="grid text-xs gap-1">Estado<select name="status" defaultValue={status ?? ""} className={input}><option value="">Todos</option>{ORDER_STATUSES.map(s => <option key={s} value={s}>{ORDER_STATUS_LABELS[s]}</option>)}</select></label>

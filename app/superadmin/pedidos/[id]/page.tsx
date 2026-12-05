@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireSuperadminPage } from "../../access";
 import CardArt from "../../../../components/physical-card/CardArt";
-import { blockersOf, getOrder } from "../../../../lib/orders/service";
+import { blockersOf, getOrder, storageSummary } from "../../../../lib/orders/service";
 import {
   DESIGN_REVIEW_LABELS, ORDER_STATUS_LABELS, PAYMENT_STATUS_LABELS, PRODUCTION_STATUS_LABELS, canChangeOrderStatus, canChangeProduction, ordersEnabled,
   type LineDiagnostics, type OrderStatus, type ProductionStatus,
@@ -13,7 +13,7 @@ import { choiceFromOptions, isCustomDesign, sanitizeStudioDesign, studioSides, t
 import { formatCLP } from "../../../../lib/commercial/public-offers";
 import { cartLabel } from "../../../../lib/cart/rules";
 import type { CartProductId } from "../../../../lib/cart/products";
-import { designReviewAction, orderStatusAction, productionAction } from "../actions";
+import { acceptResolutionAction, designReviewAction, orderStatusAction, productionAction } from "../actions";
 import { Chip } from "../ui";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +21,7 @@ const fmt = new Intl.DateTimeFormat("es-CL", { dateStyle: "short", timeStyle: "s
 const box = "rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3";
 const btn = "rounded-xl px-3 py-2 text-sm font-bold disabled:opacity-40";
 const KIND_LABEL: Record<string, string> = { logo: "Logo", photo: "Foto", art: "Gráfica (diseño propio)" };
+const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`);
 
 export default async function PedidoPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string }> }) {
   await requireSuperadminPage();
@@ -29,6 +30,7 @@ export default async function PedidoPage({ params, searchParams }: { params: Pro
   const o = /^[a-z0-9]{10,40}$/i.test(id) ? await getOrder(id) : null;
   if (!o) notFound();
   const blockers = blockersOf(o);
+  const sum = await storageSummary(o.id);
   const urls = Object.fromEntries(o.assets.filter(a => a.status === "RECEIVED").map(a => [a.ref, `/api/superadmin/orders/assets/${a.id}`]));
   const addr = o.shippingAddress as Record<string, string> | null, inv = o.invoice as Record<string, string> | null;
   const nextStatuses = (["CONFIRMED", "COMPLETED", "CANCELLED"] as OrderStatus[]).filter(s => canChangeOrderStatus(o.status, s));
@@ -106,6 +108,7 @@ export default async function PedidoPage({ params, searchParams }: { params: Pro
               <CardArt side={sides.front} qrValue="https://smartnfc.cl" sample label="Frente" view={custom ? "bleed" : "trim"} guides={custom} />
               <CardArt side={sides.back} qrValue="https://smartnfc.cl" sample label="Reverso · QR de muestra" view={custom ? "bleed" : "trim"} guides={custom} />
             </div> : l.designReview !== "NOT_REQUIRED" && <p className="text-sm text-amber-700">Sin diseño de Studio: coordinar con el cliente.</p>}
+            {sides && <p className="text-xs text-slate-500">Generar bajo demanda (no se guardan): {(["front", "back"] as const).map(f => (["pdf", "svg", "png"] as const).map(fm => <a key={f + fm} className="text-blue-600 mr-2" href={`/api/superadmin/orders/lines/${l.id}/export?format=${fm}&side=${f}`}>{f === "front" ? "Frente" : "Reverso"} {fm.toUpperCase()}</a>))}{blockers.length > 0 && " · con QR de muestra mientras haya bloqueos"}</p>}
             {(d.overflow.length > 0 || d.findings.length > 0) && <ul className="text-sm list-disc pl-5 text-amber-800 dark:text-amber-200">
               {d.overflow.length > 0 && <li>Textos recortados: {d.overflow.join(", ")}.</li>}
               {d.findings.map(f => <li key={f}>{f}</li>)}
@@ -120,13 +123,18 @@ export default async function PedidoPage({ params, searchParams }: { params: Pro
       })}
 
       <section className={box}>
-        <h2 className="font-black">Archivos originales</h2>
-        {o.assets.length === 0 ? <p className="text-sm text-slate-500">Este pedido no incluye imágenes.</p> : <ul className="text-sm space-y-2">
+        <h2 className="font-black">Imágenes de producción</h2>
+        {sum.files > 0 && <p className="text-sm">{sum.files} archivo{sum.files === 1 ? "" : "s"} guardado{sum.files === 1 ? "" : "s"} para {sum.uses} uso{sum.uses === 1 ? "" : "s"}: <b>{kb(sum.originalBytes)} → {kb(sum.storedBytes)}</b> (ahorro {sum.savedPct} %). Un archivo compartido entre tarjetas se guarda una vez.</p>}
+        {o.assets.length === 0 ? <p className="text-sm text-slate-500">Este pedido no incluye imágenes.</p> : <ul className="text-sm space-y-3">
           {o.assets.map(a => <li key={a.id} className="flex flex-wrap gap-2 items-center">
             <Chip tone={a.status === "RECEIVED" ? "green" : "red"}>{a.status === "RECEIVED" ? "Recibido" : "Falta"}</Chip>
-            <span>{KIND_LABEL[a.kind] ?? a.kind} · {a.width} × {a.height} px{a.bytes ? ` · ${(a.bytes / 1024).toFixed(0)} KB · ${a.mimeType === "image/png" ? "PNG" : "JPG"}` : ""}</span>
-            {a.sha256 && <code className="text-xs text-slate-500">SHA-256 {a.sha256.slice(0, 16)}…</code>}
-            {a.status === "RECEIVED" && <a className="text-blue-600" href={`/api/superadmin/orders/assets/${a.id}?descargar=1`}>Descargar original</a>}
+            <span className="font-medium">{KIND_LABEL[a.kind] ?? a.kind}</span>
+            <span>Original {a.width} × {a.height} px{a.originalBytes ? ` · ${kb(a.originalBytes)}` : ""}</span>
+            {a.status === "RECEIVED" && <span>→ guardado {a.storedWidth ?? a.width} × {a.storedHeight ?? a.height} px · {kb(a.bytes ?? 0)} · {a.mimeType === "image/png" ? "PNG" : "JPG"} · {a.variant === "original" ? "original conservado" : "optimizado"}{a.originalBytes && a.bytes ? ` · ahorro ${Math.max(0, Math.round((1 - a.bytes / a.originalBytes) * 100))} %` : ""}</span>}
+            {a.effectiveDpi != null && <Chip tone={a.lowResolution && !a.resolutionAcceptedAt ? "red" : "slate"}>{a.effectiveDpi} ppp efectivos</Chip>}
+            {a.lowResolution && (a.resolutionAcceptedAt ? <Chip tone="amber">Resolución aceptada en revisión</Chip> : o.productionStatus === "NOT_STARTED" && o.status !== "CANCELLED" && <form action={acceptResolutionAction}><input type="hidden" name="id" value={o.id} /><input type="hidden" name="assetId" value={a.id} /><button className={`${btn} border border-amber-300 text-amber-800`}>Aceptar resolución (revisión humana)</button></form>)}
+            {a.sha256 && <code className="text-xs text-slate-500">SHA-256 {a.sha256.slice(0, 12)}…</code>}
+            {a.status === "RECEIVED" && <a className="text-blue-600" href={`/api/superadmin/orders/assets/${a.id}?descargar=1`}>Descargar</a>}
           </li>)}
         </ul>}
       </section>

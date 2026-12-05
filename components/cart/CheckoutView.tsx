@@ -7,7 +7,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { clearCart, readCartItems, useCartItems } from "./cart-store";
-import { getImage } from "../studio/image-store";
+import { keepImagesForOrder, productionVariant, type ProductionFile } from "../studio/image-store";
+import { planImages } from "../../lib/orders/image-plan";
 import { ORDER_CONSENT_LABEL, ORDER_CONSENT_VERSION } from "../../lib/orders/public";
 import { usePricedCart } from "./usePricedCart";
 import OrderSummary from "./OrderSummary";
@@ -17,18 +18,40 @@ import styles from "./cart.module.css";
 
 type Units = { card: { id: string; label: string }[]; pet: { id: string; label: string }[] };
 type UnitsState = { kind: "idle" } | { kind: "loading" } | { kind: "login" } | { kind: "ok"; units: Units } | { kind: "error" };
-type Sent = { kind: "idle" } | { kind: "sending"; step: string } | { kind: "error"; message: string } | { kind: "done"; number: string; missing: number };
+type Sent = { kind: "idle" } | { kind: "sending"; step: string } | { kind: "error"; message: string } | { kind: "done"; number: string; missing: number; original: number; stored: number };
+type Upload = { sha256: string; grant: { mode: "server"; url: string } | { mode: "direct"; pathname: string; handleUploadUrl: string } };
 
 const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), b => (b % 36).toString(36)).join("");
-/** Sube los originales pendientes desde IndexedDB. Devuelve cuántos no se pudieron enviar. */
-async function uploadOriginals(number: string, token: string, refs: string[], onStep: (s: string) => void): Promise<number> {
+const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`);
+/** C3b.1 · Versiones de producción (una por imagen, con la mayor exigencia entre líneas). Las que fallan quedan pendientes. */
+async function prepareImages(onStep: (s: string) => void): Promise<ProductionFile[]> {
+  const plans = [...planImages(readCartItems().map(i => ({ productId: i.id, options: i.options, design: i.design ?? null }))).values()];
+  const out: ProductionFile[] = [];
+  for (const [i, plan] of plans.entries()) {
+    onStep(`Optimizando imagen ${i + 1} de ${plans.length}…`);
+    try { out.push(await productionVariant(plan.ref, plan)); } catch { /* sin archivo local: queda pendiente y SmartNFC lo pedirá */ }
+  }
+  return out;
+}
+/** Sube cada archivo distinto una sola vez (SHA-256). Devuelve cuántos no se pudieron enviar. */
+async function uploadFiles(number: string, token: string, uploads: Upload[], files: ProductionFile[], onStep: (s: string) => void): Promise<number> {
   let missing = 0;
-  for (const [i, ref] of refs.entries()) {
-    onStep(`Enviando imagen ${i + 1} de ${refs.length}…`);
-    const img = await getImage(ref).catch(() => null);
-    if (!img) { missing++; continue; }
-    const r = await fetch("/api/public/orders/assets", { method: "POST", headers: { "Content-Type": img.type, "X-Order-Number": number, "X-Asset-Ref": ref, Authorization: `Bearer ${token}` }, body: img.original }).catch(() => null);
-    if (!r || !r.ok) missing++;
+  for (const [i, u] of uploads.entries()) {
+    onStep(`Enviando imagen ${i + 1} de ${uploads.length}…`);
+    const f = files.find(x => x.sha256 === u.sha256);
+    if (!f) { missing++; continue; }
+    try {
+      let ok: boolean;
+      if (u.grant.mode === "server") {
+        const r = await fetch(u.grant.url, { method: "POST", headers: { "Content-Type": f.type, "X-Order-Number": number, "X-Asset-Sha256": f.sha256, Authorization: `Bearer ${token}` }, body: f.blob });
+        ok = r.ok;
+      } else {
+        const { upload } = await import("@vercel/blob/client");
+        await upload(u.grant.pathname, f.blob, { access: "private", handleUploadUrl: u.grant.handleUploadUrl, contentType: f.type, clientPayload: JSON.stringify({ number, token }) });
+        ok = (await fetch("/api/public/orders/assets/complete", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ number, sha256: f.sha256 }) })).ok;
+      }
+      if (!ok) missing++;
+    } catch { missing++; }
   }
   return missing;
 }
@@ -45,18 +68,26 @@ export default function CheckoutView({ notice, orders = false }: { notice: strin
   const [consent, setConsent] = useState(false);
   const [sent, setSent] = useState<Sent>({ kind: "idle" });
   const idem = useRef<string | null>(null); // misma clave en los reintentos del mismo pedido (sin duplicados)
+  const prepared = useRef<ProductionFile[] | null>(null); // versiones de producción ya calculadas (reintentos)
 
   async function sendOrder() {
     idem.current ??= newKey();
-    setSent({ kind: "sending", step: "Enviando pedido…" });
-    const body = { idempotencyKey: idem.current, consent, consentVersion: ORDER_CONSENT_VERSION, buyer, items: readCartItems().map(i => ({ key: i.key, id: i.id, quantity: i.quantity, options: i.options, design: i.design })) };
+    const step = (s: string) => setSent({ kind: "sending", step: s });
+    step("Preparando imágenes…");
+    const files = (prepared.current ??= await prepareImages(step));
+    step("Enviando pedido…");
+    const images = files.map(f => ({ ref: f.ref, sha256: f.sha256, type: f.type, bytes: f.blob.size, width: f.width, height: f.height, variant: f.variant, originalBytes: f.originalBytes }));
+    const body = { idempotencyKey: idem.current, consent, consentVersion: ORDER_CONSENT_VERSION, buyer, images, items: readCartItems().map(i => ({ key: i.key, id: i.id, quantity: i.quantity, options: i.options, design: i.design })) };
     try {
       const r = await fetch("/api/public/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { if (j.fields) setErrors(j.fields); setSent({ kind: "error", message: (j.errors ?? [j.error ?? "No pudimos enviar tu pedido."]).join(" ") }); return; }
-      const missing = j.uploadToken && j.pendingAssets?.length ? await uploadOriginals(j.number, j.uploadToken, j.pendingAssets, step => setSent({ kind: "sending", step })) : 0;
-      setSent({ kind: "done", number: j.number, missing });
-      if (!missing) { clearCart(); idem.current = null; }
+      const missing = j.uploadToken && j.uploads?.length ? await uploadFiles(j.number, j.uploadToken, j.uploads, files, step) : 0;
+      // Los originales siguen en este navegador mientras el pedido sea editable (no se borran al vaciar el carrito).
+      keepImagesForOrder(j.number, files.map(f => f.ref));
+      const unique = [...new Map(files.map(f => [f.sha256, f])).values()];
+      setSent({ kind: "done", number: j.number, missing, original: unique.reduce((a, f) => a + f.originalBytes, 0), stored: unique.reduce((a, f) => a + f.blob.size, 0) });
+      if (!missing) { clearCart(); idem.current = null; prepared.current = null; }
     } catch { setSent({ kind: "error", message: "No pudimos conectar. Tu pedido no se envió; intenta nuevamente." }); }
   }
 
@@ -81,6 +112,7 @@ export default function CheckoutView({ notice, orders = false }: { notice: strin
         <p className={styles.name}>Número de pedido: <strong>{sent.number}</strong></p>
         <p>Estado: <strong>por confirmar</strong>. Pago: <strong>pendiente</strong>: no se ha cobrado nada.</p>
         <p className={styles.muted}>SmartNFC revisará tu diseño y te contactará para confirmar despacho, plazos y pago antes de fabricar.</p>
+        {sent.original > 0 && <p className={styles.muted}>Imágenes preparadas para impresión: {kb(sent.original)} → {kb(sent.stored)} enviados. Tus archivos originales siguen guardados en este navegador.</p>}
         {sent.missing > 0 && <>
           <p className={styles.error}>No pudimos enviar {sent.missing} imagen{sent.missing === 1 ? "" : "es"}. Tu pedido quedó registrado; reintenta desde este navegador o te las pediremos.</p>
           <button type="button" className={styles.next} onClick={sendOrder}>Reintentar envío de imágenes</button>

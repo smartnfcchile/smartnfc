@@ -1,6 +1,6 @@
 // C3a · Pedido como invitado SIN PAGO. Apagado por defecto (ORDERS_ENABLED). Recalcula todo en el servidor (precios,
 // tramos, entrega, diseños) y guarda el pedido para confirmación manual de SmartNFC. Responde solo el número, el
-// permiso temporal para subir los originales y los archivos pendientes. Sin datos personales en los logs.
+// permiso temporal para subir las imágenes de producción y los archivos pendientes (uno por SHA-256). Sin datos personales en los logs.
 import { NextResponse } from "next/server";
 import { cartEnabled } from "../../../../lib/cart/rules";
 import { ORDER_MAX_BODY, ordersEnabled, validateOrderInput } from "../../../../lib/orders/rules";
@@ -25,7 +25,8 @@ export async function POST(request: Request) {
   if (!v.ok) return NextResponse.json({ errors: v.errors, fields: v.fields }, { status: 400, headers: noStore });
   try {
     const { createOrder } = await import("../../../../lib/orders/service");
-    const r = await createOrder(v.order);
+    const { resolveOrderAssetStorage } = await import("../../../../lib/orders/asset-storage");
+    const r = await createOrder(v.order, await resolveOrderAssetStorage());
     return NextResponse.json(r, { status: r.duplicate ? 200 : 201, headers: noStore });
   } catch {
     console.error("public-order: registro fallido");

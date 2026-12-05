@@ -22,7 +22,8 @@ test("ofertas pendientes de aprobación no exponen ningún monto", () => {
 test("tres ejes separados y cinco líneas presentes", () => {
   for (const l of ["personas", "mascotas", "locales", "empresas", "soluciones"] as const) assert.ok(catalogByLine(l).length > 0, l);
   for (const e of CATALOG) { assert.ok(["online", "quote"].includes(e.channel)); assert.ok(["operational", "unverified"].includes(e.functional)); }
-  for (const e of [...catalogByLine("locales"), ...catalogByLine("empresas"), ...catalogByLine("soluciones")]) assert.equal(e.channel, "quote", e.id);
+  // L3: los soportes de acrílico pasan a venta online; packs, Local Pro, Empresas y Soluciones siguen por cotización.
+  for (const e of [...catalogByLine("locales"), ...catalogByLine("empresas"), ...catalogByLine("soluciones")]) assert.equal(e.channel, ["LOCAL_MINI", "LOCAL_STANDARD", "LOCAL_XL"].includes(e.id) ? "online" : "quote", e.id);
 });
 test("sin compra online: ninguna oferta devuelve checkout y las evaluables van a cotización", () => {
   assert.equal(ONLINE_CHECKOUT_ENABLED, false);
@@ -73,8 +74,8 @@ test("B1: categorías y canales", () => {
   }
   assert.equal(getCatalogEntry("SOL_UV").category, "project");
   // Carrito solo para Personas y Mascotas, y solo como elegibilidad futura.
-  for (const e of CATALOG.filter(e => e.purchaseFlow === "cart")) assert.ok(["personas", "mascotas"].includes(e.line), e.id);
-  for (const e of [...catalogByLine("locales"), ...catalogByLine("empresas"), ...catalogByLine("soluciones")]) assert.equal(e.purchaseFlow, "quote", e.id);
+  for (const e of CATALOG.filter(e => e.purchaseFlow === "cart")) assert.ok(["personas", "mascotas"].includes(e.line) || ["LOCAL_MINI", "LOCAL_STANDARD", "LOCAL_XL"].includes(e.id), e.id);
+  for (const e of [...catalogByLine("locales"), ...catalogByLine("empresas"), ...catalogByLine("soluciones")]) assert.equal(e.purchaseFlow, ["LOCAL_MINI", "LOCAL_STANDARD", "LOCAL_XL"].includes(e.id) ? "cart" : "quote", e.id);
   assert.equal(getCatalogEntry("LOCAL_MINI").requiresLicense, "LOCAL_PRO");
 });
 test("B1: desglose IVA consistente con el neto referencial", () => {

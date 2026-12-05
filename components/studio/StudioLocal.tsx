@@ -2,10 +2,14 @@
 // común (lib/physical-local/design.ts → mismo SVG que el archivo). Reutiliza los controles de imagen, el almacén local
 // (IndexedDB: original + copia optimizada) y los estilos de Studio. Sin sesión, servidor ni compra (L3): el borrador
 // queda en este navegador. Medidas industriales provisionales: se indican como tales.
+// L3 · «Agregar al carrito» con cantidad: cada diseño es una línea independiente (`?linea=` edita una línea; `?nueva=1`
+// empieza un soporte en blanco). Los precios los calcula el servidor; comprar no activa Local Pro.
 "use client";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Info, RotateCcw } from "lucide-react";
+import { AlertTriangle, CopyPlus, Info, RotateCcw, ShoppingCart } from "lucide-react";
+import { STORAGE_ERROR, readCartItems, saveLocalDesign, useCartItems } from "../cart/cart-store";
+import { isLocalProduct, localDraftOf } from "../../lib/physical-local/order";
 import { HexInput, ImageControls, zoneBusy } from "./StudioCard";
 import { ImageError, importImage, previewUrls, pruneUnusedImages } from "./image-store";
 import {
@@ -51,10 +55,27 @@ export default function StudioLocal({ demoUrl, prices }: { demoUrl: string; pric
   const [guides, setGuides] = useState(false);
   const [imgState, setImgState] = useState<Partial<Record<LocalImageSlot, { busy?: boolean; error?: string }>>>({});
 
+  const [lineKey, setLineKey] = useState<string | null>(null);
+  const [qty, setQty] = useState(1);
+  const [cartMsg, setCartMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const cartItems = useCartItems();
+  const inCart = lineKey ? cartItems.find(i => i.key === lineKey && isLocalProduct(i.id)) : undefined;
   useEffect(() => {
-    try { const raw = window.localStorage.getItem(LOCAL_DRAFT_KEY); if (raw) setDraft(sanitizeLocalDraft(JSON.parse(raw))); } catch { /* borrador dañado: se empieza de cero */ }
+    const q = new URLSearchParams(window.location.search);
+    const line = q.get("linea") ? readCartItems().find(i => i.key === q.get("linea") && isLocalProduct(i.id)) : undefined;
+    if (line && isLocalProduct(line.id)) { setDraft(localDraftOf(line.id, line.options, line.local ?? {})); setLineKey(line.key); setQty(line.quantity); }
+    else if (q.get("nueva")) setDraft(d => ({ ...LOCAL_EMPTY, support: d.support }));
+    else try { const raw = window.localStorage.getItem(LOCAL_DRAFT_KEY); if (raw) setDraft(sanitizeLocalDraft(JSON.parse(raw))); } catch { /* borrador dañado: se empieza de cero */ }
     setReady(true);
   }, []);
+  useEffect(() => { setCartMsg(null); }, [draft]);
+  const addToCart = (asNew = false) => {
+    const r = saveLocalDesign(draft, { key: asNew ? null : lineKey, quantity: qty });
+    if (!r.ok) { setCartMsg({ ok: false, text: r.error }); return; }
+    setLineKey(r.key);
+    window.history.replaceState(null, "", `?linea=${encodeURIComponent(r.key)}`);
+    setTimeout(() => setCartMsg({ ok: true, text: asNew || !lineKey ? "Soporte agregado al carrito." : "Cambios guardados en el carrito." }), 0);
+  };
   useEffect(() => {
     if (!ready) return;
     try { window.localStorage.setItem(LOCAL_DRAFT_KEY, JSON.stringify(draft)); setDraftFailed(false); } catch { setDraftFailed(true); }
@@ -168,6 +189,7 @@ export default function StudioLocal({ demoUrl, prices }: { demoUrl: string; pric
         <header className={styles.head}>
           <p className={styles.eyebrow}>SmartNFC Studio · Locales</p>
           <h1 className={styles.title}>Diseña tu soporte de acrílico</h1>
+          {inCart && <p className={styles.editing}>Editando un soporte de tu carrito ({inCart.quantity} {inCart.quantity === 1 ? "unidad" : "unidades"}). <Link href="/carrito">Volver al carrito</Link></p>}
           <p className={styles.lead}>Elige el tamaño, una plantilla para tu objetivo y personaliza textos, colores, logo y fotos. Cada soporte lleva su QR y su chip NFC, que SmartNFC vincula a tu Punto Inteligente.</p>
         </header>
 
@@ -311,7 +333,18 @@ export default function StudioLocal({ demoUrl, prices }: { demoUrl: string; pric
                   <li><span>Pack 5 Mini</span><b>{prices.pack5}</b></li>
                 </ul>
               </div>
-              <p className={styles.status} role="status">La compra online de soportes estará disponible pronto. Tu diseño queda guardado en este navegador. <Link href="/local#precios">Ver precios y cotizar</Link></p>
+              <div className={styles.ctas}>
+                <label className={styles.qtyRow}>Cantidad de este diseño
+                  <span className={styles.qtyStep}>
+                    <button type="button" aria-label="Quitar una unidad" disabled={qty <= 1} onClick={() => setQty(q => Math.max(1, q - 1))}>−</button>
+                    <input type="number" inputMode="numeric" min={1} max={999} value={qty} aria-label="Cantidad" onChange={e => setQty(Math.max(1, Math.min(999, Number.parseInt(e.target.value, 10) || 1)))} />
+                    <button type="button" aria-label="Agregar una unidad" disabled={qty >= 999} onClick={() => setQty(q => Math.min(999, q + 1))}>+</button>
+                  </span>
+                </label>
+                <button type="button" className={styles.cta} onClick={() => addToCart()} disabled={!ready}><ShoppingCart size={18} aria-hidden="true" />{inCart ? "Guardar cambios en el carrito" : "Agregar al carrito"}</button>
+                {inCart && <button type="button" className={styles.ctaAlt} onClick={() => addToCart(true)} disabled={!ready}><CopyPlus size={17} aria-hidden="true" />Guardar como soporte nuevo</button>}
+              </div>
+              <p className={styles.status} role="status">{cartMsg ? <>{cartMsg.ok ? cartMsg.text : <span role="alert">{cartMsg.text === STORAGE_ERROR ? STORAGE_ERROR : cartMsg.text}</span>} <Link href="/carrito">Ver carrito</Link></> : draft.support === "LOCAL_MINI" ? "Los packs de 3 y 5 Mini se aplican solos sobre el total de Mini del carrito, aunque tengan diseños distintos. El precio final lo calcula SmartNFC." : "El precio final lo calcula SmartNFC en el carrito."}</p>
               {draftFailed && <p className={styles.alert} role="alert">No pudimos guardar tu diseño en este navegador (almacenamiento lleno o bloqueado). Si cierras la página, se perderá.</p>}
             </div>
             <p className={styles.fine}>Funciona con una licencia SmartNFC Local Pro activa, que se contrata aparte: comprar el soporte no activa ni cobra una suscripción. La instalación presencial se cotiza por separado.</p>

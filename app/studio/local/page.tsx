@@ -1,5 +1,5 @@
 // L2 · SmartNFC Studio Local (/studio/local): diseño de soportes de acrílico Mini, Standard y XL sin cuenta.
-// Solo diseño (borrador en el navegador): la compra online se habilita en L3. Precios desde el catálogo vigente.
+// Diseño en el navegador y, desde L3, «Agregar al carrito» (pedido sin pago, confirmación manual). Precios desde el catálogo vigente.
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import SiteShell from "../../../components/site/SiteShell";

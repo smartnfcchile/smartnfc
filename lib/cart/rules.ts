@@ -7,14 +7,14 @@
 // - Entrega: modalidades configurables; un costo no definido impide informar un total definitivo (nunca «gratis»).
 // - Compra efectiva: imposible mientras ONLINE_CHECKOUT_ENABLED sea false. El carrito es de DEMOSTRACIÓN.
 import { ONLINE_CHECKOUT_ENABLED, getCatalogEntry, isReserved, taxBreakdown, type CatalogEntry, type CatalogId } from "../commercial/catalog";
-import { formatCLP, getPublicOffer, TAX_NOTE } from "../commercial/public-offers";
+import { formatCLP, getPublicOffer, supportOrderPrice, TAX_NOTE } from "../commercial/public-offers";
 import { CANTIDAD_COTIZACION_TEXT } from "../../content/flows/personas";
 import { DELIVERY_OPTIONS, DELIVERY_PENDING_TEXT, type DeliveryMode, type DeliveryOption } from "../../content/commerce/delivery";
 import { CART_ENABLED_BY_LINE, CART_MAX_LINES, CART_MAX_QTY, CART_PRODUCT_IDS, REPLACEMENT_KIND, isCartProductId, isMultiLineProduct, lineKeyFor, type CartProductId } from "./products";
 import { PERSONALIZATION, cleanPersonalization, personalizationLabels, type PersonalizationValues } from "./personalization";
 
 export { CART_ENABLED_BY_LINE, CART_MAX_LINES, CART_MAX_QTY, CART_PRODUCT_IDS, isCartProductId, type CartProductId };
-export type CartLine = "personas" | "mascotas";
+export type CartLine = "personas" | "mascotas" | "locales";
 /** C2b.2 · `key`: identificador de línea (varias líneas de tarjeta con diseños distintos). Opcional: carritos anteriores. */
 export type CartItemInput = { id: CartProductId; quantity: number; options?: PersonalizationValues; key?: string };
 
@@ -24,7 +24,9 @@ export const CART_QUOTE_TEXT = `Para ${CANTIDAD_COTIZACION_TEXT} unidades, solic
 export const CART_DEMO_NOTICE = "Carrito de cotización: no es una compra ni un pedido. Envíanos tu cotización por WhatsApp y te confirmamos disponibilidad, despacho y plazos.";
 
 /** Nombre visible en el carrito. La tarjeta del tarifario es la personalizada; el resto usa el nombre del catálogo. */
-const LABEL: Partial<Record<CartProductId, string>> = { CARD: "Tarjeta personalizada" };
+const LABEL: Partial<Record<CartProductId, string>> = { CARD: "Tarjeta personalizada", LOCAL_MINI: "Soporte Mini personalizado", LOCAL_STANDARD: "Soporte Standard personalizado", LOCAL_XL: "Soporte XL personalizado" };
+/** L3 · Aviso de los soportes: funcionan con Local Pro, que se contrata aparte; comprar el soporte no lo activa ni lo cobra. */
+export const LOCAL_PRO_NOTICE = "Funciona con una licencia SmartNFC Local Pro activa, que se contrata por separado. Comprar el soporte no activa ni cobra ninguna suscripción.";
 export const cartLabel = (id: CartProductId) => LABEL[id] ?? getCatalogEntry(id).name;
 
 export const ELIGIBILITY: Partial<Record<CartProductId, { requirement: "existing_card" | "existing_pet_tag"; text: string }>> = {
@@ -81,7 +83,8 @@ export type RequirementContext = { ownershipVerified?: Partial<Record<"card" | "
 export function evaluateRequirements(id: CatalogId, ctx: RequirementContext = {}): string[] {
   return requirementsFor(id).flatMap(r => {
     if (r.code === "ownership") return ctx.ownershipVerified?.[r.kind] ? [] : [`${cartLabelSafe(id)}: falta verificar la titularidad.`];
-    if (r.code === "license") return [`${cartLabelSafe(id)}: ${r.text} (verificación no implementada).`];
+    // L3 · En un producto físico (soporte) la licencia es para FUNCIONAR, no para comprar: se informa, no bloquea.
+    if (r.code === "license") return getCatalogEntry(id).kind === "physical" ? [] : [`${cartLabelSafe(id)}: ${r.text} (verificación no implementada).`];
     return [`${cartLabelSafe(id)}: ${r.text}`];
   });
 }
@@ -143,6 +146,8 @@ export type PricedLine = {
   tier?: { min: number; max: number | null; next: { min: number; unitClp: number; unitText: string } | null };
   personalization: { options: PersonalizationValues; labels: string[]; missing: string[]; pending: readonly string[] } | null;
   eligibility?: string; requirements: string[];
+  /** L3 · Packs Mini aplicados sobre el total de soportes Mini del carrito (aunque tengan diseños distintos). */
+  pack?: string; notice?: string;
 };
 export type PricedCart = {
   mode: "demo"; checkoutEnabled: boolean; checkoutReady: boolean; blockers: string[];
@@ -161,12 +166,21 @@ export function priceCart(items: readonly CartItemInput[], opts: { delivery?: De
   const deliveryOptions = opts.deliveryOptions ?? DELIVERY_OPTIONS;
   const totals = totalsById(items);
   const used = new Set<string>();
+  // L3 · Packs Mini: combinación de menor costo (Pack 5, Pack 3, unidades) para el TOTAL de Mini; el ahorro se reparte
+  // entre las líneas Mini en proporción a sus unidades (el resto, en la última), así cada línea muestra su parte.
+  const miniTotal = totals.get("LOCAL_MINI") ?? 0;
+  const miniOrder = miniTotal ? supportOrderPrice({ mini: miniTotal }) : null;
+  const miniBase = unitPriceFor(getCatalogEntry("LOCAL_MINI"), 1).baseClp;
+  let miniSaving = miniOrder ? miniTotal * miniBase - miniOrder.totalClp : 0, miniLeft = miniTotal;
+  const packText = miniOrder?.lines.filter(l => l.id !== "LOCAL_MINI").map(l => `${l.quantity} × ${getCatalogEntry(l.id).name}`).join(" + ") || undefined;
   const lines: PricedLine[] = items.map(({ id, quantity, options, key }) => {
     const e = getCatalogEntry(id);
     // C2b.2 · El tramo se elige con el total del producto y se aplica a cada línea.
     const u = unitPriceFor(e, totals.get(id) ?? quantity);
-    const subtotalClp = u.unitClp * quantity;
-    const discountClp = (u.baseClp - u.unitClp) * quantity;
+    let packDiscount = 0;
+    if (id === "LOCAL_MINI" && miniSaving > 0) { packDiscount = miniLeft === quantity ? miniSaving : Math.floor((miniSaving * quantity) / miniLeft); miniSaving -= packDiscount; miniLeft -= quantity; }
+    const subtotalClp = u.unitClp * quantity - packDiscount;
+    const discountClp = (u.baseClp - u.unitClp) * quantity + packDiscount;
     const spec = PERSONALIZATION[id];
     const perso = spec ? cleanPersonalization(id, options ?? {}) : null;
     return {
@@ -176,6 +190,8 @@ export function priceCart(items: readonly CartItemInput[], opts: { delivery?: De
       personalization: spec && perso ? { options: perso.values, labels: personalizationLabels(id, perso.values), missing: perso.missing, pending: spec.pending } : null,
       ...(ELIGIBILITY[id] ? { eligibility: ELIGIBILITY[id]!.text } : {}),
       requirements: evaluateRequirements(id, opts.ctx),
+      ...(id === "LOCAL_MINI" && packText ? { pack: `Pack aplicado al total de ${miniTotal} Mini: ${packText}` } : {}),
+      ...(e.requiresLicense && e.kind === "physical" ? { notice: LOCAL_PRO_NOTICE } : {}),
     };
   });
   const productsSubtotalClp = lines.reduce((a, l) => a + l.subtotalClp, 0);

@@ -14,8 +14,10 @@ export default function OrderSummary({ cart, deliveryHint, children }: { cart: P
         <li key={l.key}>
           <div className={styles.row}><span>{l.quantity} × {l.name}</span><span>{l.subtotalText}</span></div>
           {l.personalization?.labels.length ? <p className={styles.note}>{l.personalization.labels.join(" · ")}</p> : null}
-          {l.discountText && <p className={styles.note}>Descuento por volumen: −{l.discountText}</p>}
+          {l.discountText && <p className={styles.note}>{l.pack ? "Pack Mini" : "Descuento por volumen"}: −{l.discountText}</p>}
         </li>))}</ul>
+      {/* L3 · Soportes: Local Pro se contrata aparte; la compra no lo activa ni lo cobra. */}
+      {cart.lines.find(l => l.notice) && <p className={styles.note}>{cart.lines.find(l => l.notice)!.notice}</p>}
       {cart.discountText && <div className={styles.row}><span>Descuentos aplicados</span><span>−{cart.discountText}</span></div>}
       <div className={styles.row}><span>Subtotal de productos</span><span>{cart.productsSubtotalText}</span></div>
       <div className={styles.row}><span>Neto{cart.tax.base === "products" ? " (productos)" : ""}</span><span>{cart.tax.netText}</span></div>

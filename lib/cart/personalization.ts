@@ -5,6 +5,16 @@
 import { PERSONAS_LABELS } from "../../content/flows/personas";
 import type { CartProductId } from "./products";
 import { STUDIO_CUSTOM_OPTION, STUDIO_TEMPLATES } from "../physical-card/studio-templates";
+import { LOCAL_TEMPLATES } from "../physical-local/design";
+
+/** L3 · Soportes de acrílico: plantilla de Studio Local (el diseño completo viaja aparte, como en la tarjeta). */
+const LOCAL_SPEC = {
+  fields: [{ key: "plantilla", label: "Plantilla Studio Local", options: LOCAL_TEMPLATES.map(t => ({ value: t.id, label: t.name })), required: true },
+    { key: "orientacion", label: "Orientación", options: [{ value: "vertical", label: "Vertical" }, { value: "horizontal", label: "Horizontal (provisional)" }], required: false },
+  ],
+  pending: ["Especificaciones industriales del acrílico (medidas, sangrado, chip NFC, impresión) por confirmar con el fabricante"],
+  blocksPurchase: false,
+} as const;
 
 export type PersonalizationField = { key: string; label: string; options: readonly { value: string; label: string }[]; required: boolean };
 /** `satisfiedBy` (C2b): si esa opción tiene un valor válido, los campos obligatorios restantes no faltan. */
@@ -25,6 +35,7 @@ export const PERSONALIZATION: Partial<Record<CartProductId, PersonalizationSpec>
     pending: ["Texto o nombre impreso en la tarjeta", "Logotipo o imagen propia (requiere almacenamiento de archivos)", "Material, terminación y formato", "Diseños distintos dentro de un mismo pedido"],
     blocksPurchase: false,
   },
+  LOCAL_MINI: LOCAL_SPEC, LOCAL_STANDARD: LOCAL_SPEC, LOCAL_XL: LOCAL_SPEC,
   PET_TAG_CUSTOM: {
     fields: [],
     pending: ["Qué se personaliza en la chapita (texto, nombre, diseño)", "Formato, tamaño, material y colores disponibles"],

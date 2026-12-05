@@ -7,19 +7,19 @@ import { CANTIDAD_MAX } from "../../content/flows/personas";
 export const CART_ENABLED_BY_LINE = {
   personas: ["CARD", "CARD_REPLACEMENT"],
   mascotas: ["PET_TAG", "PET_TAG_CUSTOM", "PET_TAG_REPLACEMENT"],
-  locales: [],
+  locales: ["LOCAL_MINI", "LOCAL_STANDARD", "LOCAL_XL"], // L3: soportes de acrílico personalizados (Studio Local)
   empresas: [],
   soluciones: [],
 } as const satisfies Record<string, readonly string[]>;
 
-export const CART_PRODUCT_IDS = [...CART_ENABLED_BY_LINE.personas, ...CART_ENABLED_BY_LINE.mascotas] as const;
+export const CART_PRODUCT_IDS = [...CART_ENABLED_BY_LINE.personas, ...CART_ENABLED_BY_LINE.mascotas, ...CART_ENABLED_BY_LINE.locales] as const;
 export type CartProductId = (typeof CART_PRODUCT_IDS)[number];
 export const isCartProductId = (v: unknown): v is CartProductId => typeof v === "string" && (CART_PRODUCT_IDS as readonly string[]).includes(v);
 /** Límite por producto: el del configurador de Personas. Desde 1.000 unidades, cotización. */
 export const CART_MAX_QTY = CANTIDAD_MAX;
 /** Reposiciones: requieren verificar la titularidad de una unidad existente (sesión de la cuenta titular). */
 /** C2b.2 · Productos que admiten varias líneas con diseños distintos (cada línea con su identificador). */
-export const CART_MULTI_LINE: readonly CartProductId[] = ["CARD"];
+export const CART_MULTI_LINE: readonly CartProductId[] = ["CARD", "LOCAL_MINI", "LOCAL_STANDARD", "LOCAL_XL"];
 export const isMultiLineProduct = (id: CartProductId) => CART_MULTI_LINE.includes(id);
 /** C2b.2 · Máximo de líneas del carrito (aprobado: 20). */
 export const CART_MAX_LINES = 20;

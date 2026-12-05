@@ -25,7 +25,7 @@ const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), b =>
 const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`);
 /** C3b.1 · Versiones de producción (una por imagen, con la mayor exigencia entre líneas). Las que fallan quedan pendientes. */
 async function prepareImages(onStep: (s: string) => void): Promise<ProductionFile[]> {
-  const plans = [...planImages(readCartItems().map(i => ({ productId: i.id, options: i.options, design: i.design ?? null }))).values()];
+  const plans = [...planImages(readCartItems().map(i => ({ productId: i.id, options: i.options, design: i.design ?? i.local ?? null }))).values()];
   const out: ProductionFile[] = [];
   for (const [i, plan] of plans.entries()) {
     onStep(`Optimizando imagen ${i + 1} de ${plans.length}…`);
@@ -77,7 +77,7 @@ export default function CheckoutView({ notice, orders = false }: { notice: strin
     const files = (prepared.current ??= await prepareImages(step));
     step("Enviando pedido…");
     const images = files.map(f => ({ ref: f.ref, sha256: f.sha256, type: f.type, bytes: f.blob.size, width: f.width, height: f.height, variant: f.variant, originalBytes: f.originalBytes }));
-    const body = { idempotencyKey: idem.current, consent, consentVersion: ORDER_CONSENT_VERSION, buyer, images, items: readCartItems().map(i => ({ key: i.key, id: i.id, quantity: i.quantity, options: i.options, design: i.design })) };
+    const body = { idempotencyKey: idem.current, consent, consentVersion: ORDER_CONSENT_VERSION, buyer, images, items: readCartItems().map(i => ({ key: i.key, id: i.id, quantity: i.quantity, options: i.options, design: i.design ?? i.local })) };
     try {
       const r = await fetch("/api/public/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));

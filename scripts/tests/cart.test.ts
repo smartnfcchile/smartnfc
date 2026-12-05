@@ -22,11 +22,12 @@ const read = (p: string) => readFileSync(join(root, p), "utf8");
 const price = (items: CartItemInput[], o: Parameters<typeof priceCart>[1] = {}) => priceCart(items, o);
 
 test("lista única por línea: solo Personas y Mascotas; Locales, Empresas y Soluciones vacías; sin Premium", () => {
-  assert.deepEqual([...CART_PRODUCT_IDS], ["CARD", "CARD_REPLACEMENT", "PET_TAG", "PET_TAG_CUSTOM", "PET_TAG_REPLACEMENT"]);
-  assert.deepEqual([CART_ENABLED_BY_LINE.locales, CART_ENABLED_BY_LINE.empresas, CART_ENABLED_BY_LINE.soluciones].map(l => l.length), [0, 0, 0]);
+  // L3 (decisión comercial aprobada): los soportes de acrílico Mini, Standard y XL se venden por carrito.
+  assert.deepEqual([...CART_PRODUCT_IDS], ["CARD", "CARD_REPLACEMENT", "PET_TAG", "PET_TAG_CUSTOM", "PET_TAG_REPLACEMENT", "LOCAL_MINI", "LOCAL_STANDARD", "LOCAL_XL"]);
+  assert.deepEqual([CART_ENABLED_BY_LINE.locales, CART_ENABLED_BY_LINE.empresas, CART_ENABLED_BY_LINE.soluciones].map(l => l.length), [3, 0, 0]);
   for (const id of CART_PRODUCT_IDS) assert.deepEqual(purchasability(id), { ok: true }, id);
   for (const id of RESERVED_IDS) assert.equal(purchasability(id).ok, false, id);
-  for (const e of CATALOG.filter(e => ["empresas", "locales", "soluciones", "transversal"].includes(e.line))) assert.equal(purchasability(e.id).ok, false, e.id);
+  for (const e of CATALOG.filter(e => ["empresas", "locales", "soluciones", "transversal"].includes(e.line) && !["LOCAL_MINI", "LOCAL_STANDARD", "LOCAL_XL"].includes(e.id))) assert.equal(purchasability(e.id).ok, false, e.id);
   assert.ok(!CATALOG.some(e => /premium/i.test(`${e.id} ${e.name}`)));
   assert.equal(cartLabel("CARD"), "Tarjeta personalizada");
   assert.equal(ONLINE_CHECKOUT_ENABLED, false);
@@ -65,7 +66,10 @@ test("tipo de cobro y requisitos centralizados (Locales y membresías preparados
   assert.deepEqual(requirementsFor("CARD"), []);
   assert.equal(evaluateRequirements("CARD_REPLACEMENT", { ownershipVerified: { card: true } }).length, 0);
   assert.equal(evaluateRequirements("CARD_REPLACEMENT").length, 1);
-  assert.equal(evaluateRequirements("LOCAL_MINI").length, 1);
+  // L3 · En el soporte físico la licencia Local Pro es para FUNCIONAR: se informa (aviso), no bloquea la compra.
+  assert.equal(evaluateRequirements("LOCAL_MINI").length, 0);
+  assert.ok(requirementsFor("LOCAL_MINI").some(r => r.code === "license"));
+  assert.notEqual(evaluateRequirements("LOCAL_PRO").length, 0);
 });
 
 test("personalización: solo opciones confirmadas; chapita personalizada pendiente", () => {
@@ -103,7 +107,7 @@ test("entrega: costo por definir nunca es gratis; total definitivo solo con todo
 });
 
 test("validación en servidor: ids, cantidades, opciones, entrega y precios del navegador ignorados", () => {
-  for (const id of ["EMPRESAS_TEAM_5", "LOCAL_PRO", "LOCAL_MINI", "SOL_UV", "PET_PARTNER", "PET_TAG_PREMIUM", "CARD_ADDITIONAL", "EMPRESAS_PRO", 3, null])
+  for (const id of ["EMPRESAS_TEAM_5", "LOCAL_PRO", "PACK_3_MINI", "SOL_UV", "PET_PARTNER", "PET_TAG_PREMIUM", "CARD_ADDITIONAL", "EMPRESAS_PRO", 3, null])
     assert.equal(validateCartInput({ items: [{ id, quantity: 1 }] }).ok, false, String(id));
   for (const quantity of [0, -1, 1.5, "3", null, CART_MAX_QTY + 1]) assert.equal(validateCartInput({ items: [{ id: "PET_TAG", quantity }] }).ok, false, String(quantity));
   assert.equal(validateCartInput({ items: [], delivery: "drone" }).ok, false);

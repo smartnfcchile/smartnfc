@@ -31,6 +31,8 @@ export function buildCartQuoteMessage(cart: Pick<PricedCart, "lines" | "products
       if (pics) lines.push(`  Imágenes: ${pics}. ${STUDIO_FILES_NOTE}`);
       lines.push(`  ${STUDIO_QUOTE_NOTE}`);
     }
+    if (l.pack) lines.push(`  ${l.pack}`);
+    if (l.notice) lines.push(`  ${l.notice}`);
     if (l.personalization?.pending.length) lines.push("  Personalización adicional: a coordinar");
   }
   lines.push("");

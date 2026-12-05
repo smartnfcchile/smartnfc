@@ -20,12 +20,15 @@ import { usePricedCart } from "./usePricedCart";
 import OrderSummary from "./OrderSummary";
 import { cartQuoteUrl } from "../../lib/cart/quote-message";
 import { WhatsAppIcon } from "../local/public/brand-icons";
+import { LOCAL_FORMATS, localImageIds, localTemplateOf, renderLocalSvg } from "../../lib/physical-local/design";
+import { isLocalProduct, localDraftOf } from "../../lib/physical-local/order";
 import styles from "./cart.module.css";
 
 /** Miniaturas con imágenes existentes de cada línea. */
 const THUMBS: Record<StoredItem["id"], string> = {
   CARD: "/images/personas/persona-tarjeta.webp", CARD_REPLACEMENT: "/images/personas/persona-tarjeta.webp",
   PET_TAG: "/images/mascotas/mascotas-chapita.webp", PET_TAG_CUSTOM: "/images/mascotas/mascotas-chapita.webp", PET_TAG_REPLACEMENT: "/images/mascotas/mascotas-chapita.webp",
+  LOCAL_MINI: "/images/locales/soporte-mini.webp", LOCAL_STANDARD: "/images/locales/soporte-standard.webp", LOCAL_XL: "/images/locales/soporte-xl.webp",
 };
 /** Texto breve para lo que se coordina con el cliente (sin prometer opciones de fabricación no confirmadas). */
 const COORDINATED: Partial<Record<StoredItem["id"], string>> = {
@@ -47,11 +50,14 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
   const remove = (key: string) => { removeFromCart(key); setTimeout(() => pruneUnusedImages(), 0); };
   const duplicate = (key: string) => { const r = duplicateLine(key); setLineError(r.ok ? "" : r.error); };
   // Miniatura real de cada tarjeta diseñada (copias optimizadas guardadas en este navegador).
-  const ids = useMemo(() => [...new Set(items.flatMap(i => designImageIds(i.design)))].sort().join(","), [items]);
+  const ids = useMemo(() => [...new Set(items.flatMap(i => [...designImageIds(i.design), ...localImageIds(i.local)]))].sort().join(","), [items]);
   const [urls, setUrls] = useState<Record<string, string>>({});
   useEffect(() => { if (!ids) return; let alive = true; previewUrls(ids.split(",")).then(r => { if (alive) setUrls(r.urls); }).catch(() => {}); return () => { alive = false; }; }, [ids]);
   const cardFront = (it?: StoredItem) => (it && isStudioProduct(it.id) && (it.design || it.options?.plantilla) ? studioSides(choiceFromOptions(it.options).plantilla, it.design ?? { name: "", position: "", company: "" }, urls).front : null);
   const hasCards = items.some(i => isStudioProduct(i.id));
+  const hasLocal = items.some(i => isLocalProduct(i.id));
+  // L3 · Miniatura real del soporte de acrílico (mismo dibujador que Studio Local; QR de muestra).
+  const localArt = (it?: StoredItem) => (it && isLocalProduct(it.id) && it.local ? renderLocalSvg(localDraftOf(it.id, it.options, it.local), { qrValue: "https://www.smartnfc.cl", sample: true, urls, idPrefix: `c${it.key}` }).replace("<svg ", '<svg width="100%" height="100%" ') : null);
   const quote = state.kind === "ok" ? !state.cart.checkoutEnabled : true;
 
   return (
@@ -74,26 +80,27 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
               <ul className={styles.lines}>
                 {(state.kind === "ok" ? state.cart.lines : []).map(l => {
                   const spec = PERSONALIZATION[l.id];
-                  const it = item(l.key), front = cardFront(it);
+                  const it = item(l.key), front = cardFront(it), art = localArt(it);
                   const open = editing === l.key;
                   const chosen = l.personalization?.labels ?? [];
                   const missing = l.personalization?.missing ?? [];
                   return (
                     <li key={l.key} className={styles.card}>
-                      {front ? <span className={styles.thumbArt} inert><CardArt side={front} qrValue="https://www.smartnfc.cl" /></span> : <>
+                      {art ? <span className={styles.thumbArt} inert dangerouslySetInnerHTML={{ __html: art }} /> : front ? <span className={styles.thumbArt} inert><CardArt side={front} qrValue="https://www.smartnfc.cl" /></span> : <>
                       {/* eslint-disable-next-line @next/next/no-img-element -- miniatura decorativa de un recurso local existente */}
                       <img src={THUMBS[l.id]} alt="" width={112} height={84} className={styles.thumbLg} loading="lazy" /></>}
                       <div className={styles.cardBody}>
                         <div className={styles.cardTop}>
                           <div>
                             <p className={styles.cardName}>{l.name}</p>
-                            <p className={styles.cardUnit}>{l.unitText} c/u · {l.line === "mascotas" ? "Mascotas" : "Personas"}</p>
+                            <p className={styles.cardUnit}>{l.unitText} c/u · {l.line === "mascotas" ? "Mascotas" : l.line === "locales" ? "Locales" : "Personas"}</p>
                           </div>
                           <p className={styles.cardSubtotal}>{l.subtotalText}</p>
                         </div>
                         {(l.tier || l.discountText) && (
                           <p className={styles.chips}>
                             {l.tier && <span className={styles.chipOk}>Precio por volumen</span>}
+                            {l.pack && <span className={styles.chipOk}>{l.pack}</span>}
                             {l.discountText && <span className={styles.chipOk}>Ahorras {l.discountText}</span>}
                             {l.tier?.next && <span className={styles.chipInfo}>Desde {l.tier.next.min} u.: {l.tier.next.unitText} c/u</span>}
                           </p>
@@ -125,6 +132,11 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
                               <p className={styles.designLine}>{texts && <span>Textos: {texts}</span>}{look && <span className={styles.cardNote}>{look}</span>}{pics && <span className={styles.cardNote}>Imágenes: {pics} (guardadas en este navegador)</span>}
                                 <Link href={`/studio/tarjeta?linea=${encodeURIComponent(l.key)}`} className={styles.editBtn}>{d ? "Editar en Studio" : "Diseñar en Studio"}</Link>
                                 {(d || it?.options?.plantilla) && <button type="button" className={styles.editBtn} onClick={() => duplicate(l.key)} aria-label={`Duplicar ${l.name}${d?.name ? ` de ${d.name}` : ""}`}><CopyPlus size={15} aria-hidden="true" />Duplicar</button>}</p>); })()}
+                            {isLocalProduct(l.id) && (() => { const d = it?.local; const t = localTemplateOf(it?.options?.plantilla ?? ""); const texts = d ? [d.business, d.title].filter(Boolean).join(" · ") : ""; const pics = d ? localImageIds(d).length : 0; return (
+                              <p className={styles.designLine}><span>{LOCAL_FORMATS[l.id].sizeLabel} · {it?.options?.orientacion === "horizontal" ? "horizontal" : "vertical"}{texts ? ` · ${texts}` : ""}</span>{pics > 0 && <span className={styles.cardNote}>Imágenes: {pics} (guardadas en este navegador)</span>}{!d && <span className={styles.chipWarn}>Diseño por completar · {t.name}</span>}
+                                <Link href={`/studio/local?linea=${encodeURIComponent(l.key)}`} className={styles.editBtn}>{d ? "Editar en Studio Local" : "Diseñar en Studio Local"}</Link>
+                                {d && <button type="button" className={styles.editBtn} onClick={() => duplicate(l.key)} aria-label={`Duplicar ${l.name}${d.business ? ` de ${d.business}` : ""}`}><CopyPlus size={15} aria-hidden="true" />Duplicar</button>}</p>); })()}
+                            {l.notice && <p className={styles.cardNote}>{l.notice}</p>}
                             {COORDINATED[l.id] && <p className={styles.cardNote}>{COORDINATED[l.id]}</p>}
                           </div>
                         )}
@@ -143,6 +155,7 @@ export default function CartView({ notice, quoteText }: { notice: string; quoteT
                 })}
               </ul>
               {hasCards && <Link href="/studio/tarjeta?nueva=1" className={styles.addLine}><Plus size={17} aria-hidden="true" />Agregar otra tarjeta con un diseño distinto</Link>}
+              {hasLocal && <Link href="/studio/local?nueva=1" className={styles.addLine}><Plus size={17} aria-hidden="true" />Agregar otro soporte con un diseño distinto</Link>}
               {state.kind === "loading" && <p className={styles.muted} role="status">Calculando…</p>}
             </section>
 
@@ -172,7 +185,7 @@ function QuoteSummary({ cart, designs }: { cart: PricedCart; designs: CartDesign
     <aside className={styles.quoteSummary} aria-label="Resumen de tu cotización">
       <h2>Resumen de tu cotización</h2>
       <div className={styles.qRow}><span>Productos ({cart.itemCount})</span><span>{fmt(grossClp)}</span></div>
-      {cart.discountText && <div className={`${styles.qRow} ${styles.qDiscount}`}><span>Descuentos por volumen</span><span>−{cart.discountText}</span></div>}
+      {cart.discountText && <div className={`${styles.qRow} ${styles.qDiscount}`}><span>{cart.lines.some(l => l.pack) ? "Descuentos (volumen y packs Mini)" : "Descuentos por volumen"}</span><span>−{cart.discountText}</span></div>}
       <div className={styles.qRow}><span>Despacho</span><span>Por confirmar</span></div>
       <div className={styles.qTotal}><span>Subtotal</span><b>{cart.productsSubtotalText}</b></div>
       <p className={styles.qTax}>{cart.tax.note.replace(/^./, c => c.toUpperCase())}</p>

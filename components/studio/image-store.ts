@@ -14,7 +14,8 @@ export const STUDIO_DRAFT_KEY = "smartnfc:studio:draft:v2";
 export const designImageIds = (d: StudioDesign | null | undefined) => Object.values(d?.images ?? {}).map(i => i!.id);
 /** Referencias en uso: todas las líneas del carrito y el borrador (`extra`: diseño en pantalla aún no guardado). */
 export function referencedImageIds(extra?: StudioDesign | null): Set<string> {
-  const ids = new Set<string>(readCartItems().flatMap(i => designImageIds(i.design)));
+  // L3 · Incluye los soportes de acrílico del carrito (`local`).
+  const ids = new Set<string>(readCartItems().flatMap(i => [...designImageIds(i.design), ...localImageIds(i.local)]));
   try { designImageIds((JSON.parse(window.localStorage.getItem(STUDIO_DRAFT_KEY) ?? "null") as { design?: StudioDesign } | null)?.design).forEach(id => ids.add(id)); } catch { /* sin borrador */ }
   designImageIds(extra).forEach(id => ids.add(id));
   keptOrderImages().forEach(id => ids.add(id));

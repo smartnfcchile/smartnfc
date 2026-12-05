@@ -43,7 +43,9 @@ const META: Record<PublicOfferId, Meta> = {
   CARD: M("personas", "online"), CARD_REPLACEMENT: M("personas", "online"), CARD_ADDITIONAL: M("personas", "online"),
   EMPRESAS_PRO: M("personas", "online"),
   PET_TAG: M("mascotas", "online"), PET_TAG_CUSTOM: M("mascotas", "online"), PET_TAG_REPLACEMENT: M("mascotas", "online"),
-  LOCAL_MINI: M("locales", "quote"), LOCAL_STANDARD: M("locales", "quote"), LOCAL_XL: M("locales", "quote"),
+  // L3 (decisión comercial): los soportes de acrílico se venden en línea (pedido sin pago, confirmación manual).
+  // Los packs son precios del carrito sobre el total de Mini; Local Pro sigue por cotización y nunca se activa con la compra.
+  LOCAL_MINI: M("locales", "online"), LOCAL_STANDARD: M("locales", "online"), LOCAL_XL: M("locales", "online"),
   PACK_3_MINI: M("locales", "quote"), PACK_5_MINI: M("locales", "quote"), LOCAL_PRO: M("locales", "quote"),
   EMPRESAS_TEAM_5: M("empresas", "quote"), EMPRESAS_TEAM_10: M("empresas", "quote"), EMPRESAS_TEAM_25: M("empresas", "quote"),
   EMPRESAS_TEAM_26_PLUS: M("empresas", "quote", "commercial_review"),

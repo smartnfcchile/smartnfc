@@ -9,6 +9,8 @@ import { validateBuyer, type BuyerDraft } from "../checkout/buyer";
 import { choiceFromOptions, isStudioProduct, sanitizeStudioDesign, studioImageFindings, studioSides, type StudioDesign, type StudioImageSlot } from "../physical-card/public-design";
 import { layoutCard } from "../physical-card/render";
 import { IMAGE_LIMITS } from "../images/image-header";
+import type { LocalDesign } from "../physical-local/design";
+import { LOCAL_SPECS_CONFIRMED, diagnoseLocalLine, isLocalProduct, localImageSlots, sanitizeLocalLineDesign } from "../physical-local/order";
 import { effectivePrintDpi, planImages, sameAspect, type ImagePlan } from "./image-plan";
 
 // ---------- Configuración ----------
@@ -74,7 +76,18 @@ export function productionBlockers(o: ProductionCheck): string[] {
   if (missing) out.push(`Faltan ${missing} archivo${missing === 1 ? "" : "s"} de imagen.`);
   const low = o.assets.filter(a => a.status === "RECEIVED" && a.lowResolution && !a.resolutionAccepted).length;
   if (low) out.push(`${low} imagen${low === 1 ? "" : "es"} con resolución bajo 300 ppp: requiere${low === 1 ? "" : "n"} revisión humana.`);
+  if (o.lines.some(l => isLocalProduct(l.productId)) && !LOCAL_SPECS_CONFIRMED) out.push("Soportes de acrílico: especificaciones industriales sin confirmar con el fabricante.");
   o.lines.forEach((l, i) => {
+    // L3 · Soporte de acrílico: el punto NFC/QR definitivo se crea o vincula después del pago confirmado (L4), inactivo
+    // mientras no exista Local Pro vigente. Hasta entonces solo existe el QR de muestra.
+    if (isLocalProduct(l.productId)) {
+      const n = `Soporte ${i + 1}`;
+      if (!l.diagnostics.hasDesign) out.push(`${n}: sin diseño de Studio Local (coordinar con el cliente).`);
+      if (l.diagnostics.overflow.length) out.push(`${n}: textos recortados (${l.diagnostics.overflow.join(", ")}).`);
+      out.push(`${n}: QR de muestra; falta crear o vincular el Punto Inteligente NFC/QR definitivo (después del pago).`);
+      if (l.designReview !== "APPROVED") out.push(`${n}: falta la aprobación humana del diseño.`);
+      return;
+    }
     if (!isStudioProduct(l.productId)) return;
     const n = `Tarjeta ${i + 1}`;
     if (!l.diagnostics.hasDesign) out.push(`${n}: sin diseño de Studio (coordinar con el cliente).`);
@@ -86,7 +99,8 @@ export function productionBlockers(o: ProductionCheck): string[] {
 }
 
 // ---------- Validación del pedido ----------
-export type OrderLineInput = CartItemInput & { design: StudioDesign | null };
+/** `design`: StudioDesign (tarjeta) o LocalDesign (soporte de acrílico, L3). */
+export type OrderLineInput = CartItemInput & { design: StudioDesign | LocalDesign | null };
 export type OrderInput = { idempotencyKey: string; items: OrderLineInput[]; buyer: BuyerDraft; consentVersion: string; fictitious: boolean };
 export type PreparedLine = OrderLineInput & { key: string; position: number; diagnostics: LineDiagnostics; designReview: DesignReview };
 /** Archivo de producción declarado por el navegador (se verifica al recibirlo). */
@@ -126,10 +140,11 @@ const SLOT_KIND: Record<StudioImageSlot, "logo" | "photo" | "art"> = { logo: "lo
 const IMAGE_SLOT_KIND_LABEL = { logo: "Logo", photo: "Foto", art: "Gráfica" } as const;
 export { effectivePrintDpi };
 /** Diagnóstico del diseño con el MISMO dibujador de la vista previa y el PDF: textos recortados, resolución e imágenes impresas. */
-export function diagnoseLine(productId: string, options: Record<string, string> | undefined, design: StudioDesign | null): LineDiagnostics {
+export function diagnoseLine(productId: string, options: Record<string, string> | undefined, design: StudioDesign | LocalDesign | null): LineDiagnostics {
+  if (isLocalProduct(productId)) return diagnoseLocalLine(productId, options, design as LocalDesign | null);
   if (!isStudioProduct(productId) || !design) return { overflow: [], findings: [], requiredRefs: [], hasDesign: false };
   const { plantilla } = choiceFromOptions(options);
-  const sides = studioSides(plantilla, design);
+  const sides = studioSides(plantilla, design as StudioDesign);
   const overflow = new Set<string>();
   for (const s of [sides.front, sides.back]) for (const i of layoutCard(s, { qrValue: "https://smartnfc.cl", sample: true }).issues) overflow.add(i.field);
   const requiredRefs = new Set<string>();
@@ -169,22 +184,28 @@ export function validateOrderInput(raw: unknown): OrderValidation {
   if (errors.length) return { ok: false, errors };
 
   const assets = new Map<string, PreparedAsset>();
-  const plans = planImages(cart.items.map((it, i) => ({ productId: priced.lines[i].id, options: it.options, design: isStudioProduct(priced.lines[i].id) ? sanitizeStudioDesign(designByKey.get(it.key ?? priced.lines[i].key) ?? designByKey.get(priced.lines[i].key)) : null })));
+  const designOf = (id: string, key: string, alt: string) => {
+    const raw = designByKey.get(key) ?? designByKey.get(alt);
+    return isStudioProduct(id) ? sanitizeStudioDesign(raw) : isLocalProduct(id) ? sanitizeLocalLineDesign(raw) : null;
+  };
+  const plans = planImages(cart.items.map((it, i) => ({ productId: priced.lines[i].id, options: it.options, design: designOf(priced.lines[i].id, it.key ?? priced.lines[i].key, priced.lines[i].key) })));
   const declaredRaw = new Map<string, unknown>();
   for (const d of Array.isArray(r.images) ? r.images.slice(0, 40) : []) if (d && typeof d === "object" && typeof (d as { ref?: unknown }).ref === "string") declaredRaw.set((d as { ref: string }).ref, d);
   const lines: PreparedLine[] = priced.lines.map((pl, position) => {
     const item = cart.items[position];
-    const design = isStudioProduct(pl.id) ? sanitizeStudioDesign(designByKey.get(item.key ?? pl.key) ?? designByKey.get(pl.key)) : null;
+    const design = designOf(pl.id, item.key ?? pl.key, pl.key);
     const diagnostics = diagnoseLine(pl.id, item.options, design);
-    for (const [slot, img] of Object.entries(design?.images ?? {}) as [StudioImageSlot, NonNullable<StudioDesign["images"]>[StudioImageSlot]][]) {
-      const plan = img ? plans.get(img.id) : undefined;
-      if (img && plan && diagnostics.requiredRefs.includes(img.id) && !assets.has(img.id)) {
+    const slots = isLocalProduct(pl.id) ? localImageSlots(design as LocalDesign | null)
+      : (Object.entries((design as StudioDesign | null)?.images ?? {}) as [StudioImageSlot, NonNullable<StudioDesign["images"]>[StudioImageSlot]][]).filter(([, i]) => !!i).map(([slot, img]) => ({ kind: SLOT_KIND[slot], img: img! }));
+    for (const { kind, img } of slots) {
+      const plan = plans.get(img.id);
+      if (plan && diagnostics.requiredRefs.includes(img.id) && !assets.has(img.id)) {
         const declared = cleanDeclaredImage(declaredRaw.get(img.id), plan);
-        if (declaredRaw.has(img.id) && !declared) errors.push(`${IMAGE_SLOT_KIND_LABEL[SLOT_KIND[slot]]}: archivo no válido.`);
-        assets.set(img.id, { ref: img.id, kind: SLOT_KIND[slot], width: img.w, height: img.h, plan, declared, lowResolution: !!declared && declared.width < plan.minWidth });
+        if (declaredRaw.has(img.id) && !declared) errors.push(`${IMAGE_SLOT_KIND_LABEL[kind]}: archivo no válido.`);
+        assets.set(img.id, { ref: img.id, kind, width: img.w, height: img.h, plan, declared, lowResolution: !!declared && declared.width < plan.minWidth });
       }
     }
-    return { ...item, key: pl.key, position, design, diagnostics, designReview: isStudioProduct(pl.id) ? "PENDING" : "NOT_REQUIRED" };
+    return { ...item, key: pl.key, position, design, diagnostics, designReview: isStudioProduct(pl.id) || isLocalProduct(pl.id) ? "PENDING" : "NOT_REQUIRED" };
   });
   if (errors.length) return { ok: false, errors };
   return { ok: true, order: { input: { idempotencyKey, items: lines, buyer, consentVersion: ORDER_CONSENT_VERSION, fictitious: !ORDERS_ACCEPT_REAL_DATA }, priced, lines, assets: [...assets.values()] } };

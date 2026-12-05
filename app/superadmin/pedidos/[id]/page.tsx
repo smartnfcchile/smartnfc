@@ -11,6 +11,8 @@ import {
 } from "../../../../lib/orders/rules";
 import { choiceFromOptions, isCustomDesign, sanitizeStudioDesign, studioSides, templateOf } from "../../../../lib/physical-card/public-design";
 import { formatCLP } from "../../../../lib/commercial/public-offers";
+import { LOCAL_FORMATS, localTemplateOf, renderLocalSvg } from "../../../../lib/physical-local/design";
+import { isLocalProduct, localDraftOf, sanitizeLocalLineDesign } from "../../../../lib/physical-local/order";
 import { cartLabel } from "../../../../lib/cart/rules";
 import type { CartProductId } from "../../../../lib/cart/products";
 import { acceptResolutionAction, designReviewAction, orderStatusAction, productionAction } from "../actions";
@@ -83,7 +85,7 @@ export default async function PedidoPage({ params, searchParams }: { params: Pro
           <table className="w-full text-sm"><tbody>
             {o.lines.map(l => <tr key={l.id}><td className="py-1">{cartLabel(l.productId as CartProductId)} × {l.quantity}</td><td className="py-1 text-right">{formatCLP(l.unitClp)} c/u</td><td className="py-1 text-right font-bold">{formatCLP(l.subtotalClp)}</td></tr>)}
             <tr className="border-t"><td className="py-1">Subtotal productos</td><td /><td className="py-1 text-right font-bold">{formatCLP(o.productsSubtotalClp)}</td></tr>
-            {o.discountClp > 0 && <tr><td className="py-1">Descuentos por volumen</td><td /><td className="py-1 text-right text-emerald-700">−{formatCLP(o.discountClp)}</td></tr>}
+            {o.discountClp > 0 && <tr><td className="py-1">{o.lines.some(l => l.productId === "LOCAL_MINI") ? "Descuentos (volumen y packs Mini)" : "Descuentos por volumen"}</td><td /><td className="py-1 text-right text-emerald-700">−{formatCLP(o.discountClp)}</td></tr>}
             <tr><td className="py-1">Despacho</td><td /><td className="py-1 text-right">{o.shippingCostClp === null ? "Por definir" : formatCLP(o.shippingCostClp)}</td></tr>
             <tr className="border-t"><td className="py-1 font-bold">Total</td><td /><td className="py-1 text-right font-black">{o.totalClp === null ? "Pendiente (despacho por definir)" : formatCLP(o.totalClp)}</td></tr>
           </tbody></table>
@@ -92,6 +94,37 @@ export default async function PedidoPage({ params, searchParams }: { params: Pro
       </div>
 
       {o.lines.map((l, i) => {
+        // L3 · Soporte de acrílico: mismo dibujador que Studio Local, con guías de fabricación y QR de muestra.
+        if (isLocalProduct(l.productId)) {
+          const ld = sanitizeLocalLineDesign(l.design);
+          const d = l.diagnostics as unknown as LineDiagnostics;
+          const draft = ld ? localDraftOf(l.productId, l.options as Record<string, string>, ld) : null;
+          const view = (guides: boolean) => draft ? renderLocalSvg(draft, { qrValue: "https://smartnfc.cl", sample: true, urls, view: guides ? "bleed" : "trim", guides, idPrefix: `a${i}${guides ? "g" : "t"}` }).replace("<svg ", '<svg width="100%" height="100%" ') : "";
+          const f = LOCAL_FORMATS[l.productId];
+          return (
+            <section key={l.id} className={box}>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-black">{i + 1}. {cartLabel(l.productId as CartProductId)} × {l.quantity}</h2>
+                {draft && <span className="text-sm text-slate-500">{f.sizeLabel} · {draft.orientation === "horizontal" ? "horizontal" : "vertical"} · Plantilla {localTemplateOf(draft.plantilla).name}</span>}
+                <Chip tone={l.designReview === "APPROVED" ? "green" : l.designReview === "CHANGES_REQUESTED" ? "red" : l.designReview === "PENDING" ? "amber" : "slate"}>{DESIGN_REVIEW_LABELS[l.designReview]}</Chip>
+              </div>
+              {draft ? <div className="grid gap-3 md:grid-cols-2 max-w-3xl items-start">
+                {([false, true] as const).map(g => <figure key={String(g)} className="m-0"><figcaption className="text-xs text-slate-500 mb-1">{g ? "Guías: corte, seguridad, QR y NFC (provisionales)" : "Vista final · QR de muestra"}</figcaption><div className="rounded overflow-hidden shadow" style={{ lineHeight: 0 }} dangerouslySetInnerHTML={{ __html: view(g) }} /></figure>)}
+              </div> : <p className="text-sm text-amber-700">Sin diseño de Studio Local: coordinar con el cliente.</p>}
+              {draft && <p className="text-xs text-slate-500">Generar bajo demanda (no se guardan): {(["pdf", "svg", "png"] as const).map(fm => <a key={fm} className="text-blue-600 mr-2" href={`/api/superadmin/orders/lines/${l.id}/export?format=${fm}`}>{fm.toUpperCase()}</a>)}{blockers.length > 0 && " · con QR de muestra mientras existan bloqueos."}</p>}
+              <p className="text-xs text-slate-500">Local Pro se contrata por separado: este pedido no activa ninguna suscripción. El Punto Inteligente NFC/QR definitivo se crea o vincula después del pago.</p>
+              {(d.overflow.length > 0 || d.findings.length > 0) && <ul className="text-sm list-disc pl-5 text-amber-800 dark:text-amber-200">
+                {d.overflow.length > 0 && <li>Textos recortados: {d.overflow.join(", ")}.</li>}
+                {d.findings.map(x => <li key={x}>{x}</li>)}
+              </ul>}
+              {l.designReview !== "NOT_REQUIRED" && o.productionStatus === "NOT_STARTED" && o.status !== "CANCELLED" && <form action={designReviewAction} className="flex flex-wrap gap-2 items-end">
+                <input type="hidden" name="id" value={o.id} /><input type="hidden" name="lineId" value={l.id} />
+                <label className="grid text-xs gap-1">Observación (opcional)<input name="note" maxLength={500} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-sm" /></label>
+                <button name="decision" value="APPROVED" className={`${btn} bg-emerald-600 text-white`}>Aprobar diseño (revisión humana)</button>
+                <button name="decision" value="CHANGES_REQUESTED" className={`${btn} border border-red-200 text-red-700`}>Solicitar cambios</button>
+              </form>}
+            </section>);
+        }
         const design = sanitizeStudioDesign(l.design);
         const d = l.diagnostics as unknown as LineDiagnostics;
         const plantilla = choiceFromOptions(l.options as Record<string, string>).plantilla;

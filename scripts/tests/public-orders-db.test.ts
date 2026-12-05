@@ -164,3 +164,27 @@ test("conservación: purga pedidos ficticios vencidos y sus archivos, nunca uno 
   assert.equal(await prisma.publicOrder.count(), inProd);
   assert.ok(files.every(f => !existsSync(fileOf(f.storageKey!))));
 });
+
+test("L3 · pedido mixto tarjeta + soportes: líneas y precios del servidor, logo compartido una vez, soporte sin fabricar", { skip: SKIP }, async () => {
+  const sup = (k: string, id: string, quantity: number, plantilla: string) => ({ key: k, id, quantity, options: { plantilla, orientacion: "vertical" }, design: { business: "Café Ficticio", images: { logo: img("ilogo00001", 3000, 1000) } } });
+  const p = prepared({ items: [card("a1", "retrato", "Ana", { logo: img("ilogo00001", 3000, 1000) }), sup("m1", "LOCAL_MINI", 3, "resenas-premium"), sup("m2", "LOCAL_MINI", 2, "carta-minimal"), sup("x1", "LOCAL_XL", 1, "redes-moderno")], images: [declared("ilogo00001", LOGO, "image/png", 886, 295, 400_000)] });
+  const points = await prisma.localTouchpoint.count();
+  const c = await svc.createOrder(p, storage);
+  await svc.receiveAsset(storage, c.number, c.uploadToken!, sha(LOGO), LOGO);
+  const o = (await prisma.publicOrder.findUnique({ where: { number: c.number }, include: { lines: { orderBy: { position: "asc" } }, assets: true } }))!;
+  assert.deepEqual(o.lines.map(l => [l.productId, l.quantity, l.designReview]), [["CARD", 1, "PENDING"], ["LOCAL_MINI", 3, "PENDING"], ["LOCAL_MINI", 2, "PENDING"], ["LOCAL_XL", 1, "PENDING"]]);
+  const { PACK_5_MINI_CLP } = await import("../../lib/commercial/public-offers");
+  assert.equal(o.lines.filter(l => l.productId === "LOCAL_MINI").reduce((a, l) => a + l.subtotalClp, 0), PACK_5_MINI_CLP, "Pack 5 sobre dos diseños distintos");
+  assert.equal(o.assets.length, 1, "logo compartido por tarjeta y soportes: un archivo");
+  assert.deepEqual((o.lines[3].design as { business?: string }).business, "Café Ficticio");
+  for (const l of o.lines) await svc.reviewLineDesign(admin, l.id, "APPROVED");
+  await svc.changeOrderStatus(admin, o.id, "CONFIRMED");
+  await prisma.publicOrder.update({ where: { id: o.id }, data: { paymentStatus: "PAID" } }); // simulación (C3b posterior)
+  await prisma.publicOrderLine.update({ where: { id: o.lines[0].id }, data: { profileCardId: "perfil-ficticio" } });
+  const b = svc.blockersOf((await svc.getOrder(o.id))!).join(" ");
+  assert.match(b, /especificaciones industriales sin confirmar/);
+  assert.match(b, /Soporte 2: QR de muestra; falta crear o vincular el Punto Inteligente/);
+  assert.doesNotMatch(b, /Tarjeta 1/, "la tarjeta ya cumple; solo bloquean los soportes");
+  await assert.rejects(svc.changeProduction(admin, o.id, "IN_PRODUCTION"), /Punto Inteligente/);
+  assert.equal(await prisma.localTouchpoint.count(), points, "comprar soportes no crea puntos ni activa licencias");
+});

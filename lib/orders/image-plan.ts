@@ -6,7 +6,9 @@
 // Una imagen compartida por varias líneas toma la MAYOR exigencia entre todas. Nunca se amplía: el objetivo se limita al
 // tamaño del original.
 import { choiceFromOptions, isStudioProduct, studioSides, type StudioDesign, type StudioImageSlot } from "../physical-card/public-design";
-import { layoutCard } from "../physical-card/render";
+import { layoutCard, type Shape } from "../physical-card/render";
+import { layoutLocal, type LocalDesign } from "../physical-local/design";
+import { isLocalProduct, localDraftOf, localImageSlots } from "../physical-local/order";
 
 export const PRINT_TARGET_DPI = { logo: 600, photo: 300, art: 300 } as const;
 export const MIN_PRINT_DPI = 300;
@@ -23,17 +25,27 @@ export type ImagePlan = {
   /** Ancho mínimo para 300 ppp efectivos (sin margen). */
   minWidth: number;
 };
-export type PlanLine = { productId: string; options?: Record<string, string>; design: StudioDesign | null };
+/** `design`: StudioDesign en tarjetas; LocalDesign en soportes de acrílico (L3: tamaño físico real del soporte). */
+export type PlanLine = { productId: string; options?: Record<string, string>; design: StudioDesign | LocalDesign | null };
 
 export function planImages(lines: readonly PlanLine[]): Map<string, ImagePlan> {
   const plans = new Map<string, ImagePlan>();
   for (const l of lines) {
-    if (!isStudioProduct(l.productId) || !l.design?.images) continue;
+    if (!l.design?.images) continue;
     const kinds = new Map<string, { kind: ImageKind; w: number; h: number }>();
-    for (const [slot, img] of Object.entries(l.design.images) as [StudioImageSlot, NonNullable<StudioDesign["images"]>[StudioImageSlot]][]) if (img) kinds.set(img.id, { kind: SLOT_KIND[slot], w: img.w, h: img.h });
-    const sides = studioSides(choiceFromOptions(l.options).plantilla, l.design);
-    for (const side of [sides.front, sides.back]) {
-      for (const s of layoutCard(side, { qrValue: "https://smartnfc.cl", sample: true }).shapes) {
+    let pages: Shape[][];
+    if (isLocalProduct(l.productId)) {
+      const design = l.design as LocalDesign;
+      for (const { kind, img } of localImageSlots(design)) kinds.set(img.id, { kind, w: img.w, h: img.h });
+      pages = [layoutLocal(localDraftOf(l.productId, l.options, design), { qrValue: "https://smartnfc.cl", sample: true }).shapes];
+    } else if (isStudioProduct(l.productId)) {
+      const design = l.design as StudioDesign;
+      for (const [slot, img] of Object.entries(design.images ?? {}) as [StudioImageSlot, NonNullable<StudioDesign["images"]>[StudioImageSlot]][]) if (img) kinds.set(img.id, { kind: SLOT_KIND[slot], w: img.w, h: img.h });
+      const sides = studioSides(choiceFromOptions(l.options).plantilla, design);
+      pages = [sides.front, sides.back].map(side => layoutCard(side, { qrValue: "https://smartnfc.cl", sample: true }).shapes);
+    } else continue;
+    for (const shapes of pages) {
+      for (const s of shapes) {
         if (s.t !== "image" || !s.ref || !s.place) continue;
         const k = kinds.get(s.ref);
         if (!k) continue;

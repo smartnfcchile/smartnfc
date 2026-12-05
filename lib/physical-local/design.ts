@@ -93,10 +93,19 @@ export const LOCAL_TITLE_SIZES: readonly { id: LocalTitleSize; name: string; sca
 export const LOCAL_FONTS: readonly { id: FontFamily; name: string }[] = [
   { id: "sans", name: "Moderna" }, { id: "serif", name: "Clásica" }, { id: "mono", name: "Técnica" },
 ];
+/** Jerarquía del panel de acción. NFC primero por defecto: SmartNFC vende tecnología NFC; el QR es la alternativa. */
+export type LocalEmphasis = "nfc" | "balanced" | "qr";
+export const LOCAL_EMPHASIS: readonly { id: LocalEmphasis; name: string }[] = [
+  { id: "nfc", name: "NFC principal" }, { id: "balanced", name: "Equilibrada" }, { id: "qr", name: "QR principal" },
+];
+export const LOCAL_NFC_HEADLINE = "ACERCA TU CELULAR AQUÍ";
+export const LOCAL_QR_SECONDARY = "O escanea el QR";
+/** QR mínimo (mm) en cualquier distribución, con su margen libre dentro de la placa blanca. */
+export const LOCAL_QR_MIN_MM = 20;
 export type LocalDesign = {
   business?: string; title?: string; subtitle?: string; cta?: string; lines?: string[];
   colors?: Partial<LocalColors>; images?: Partial<Record<LocalImageSlot, LocalPlacedImage>>;
-  font?: FontFamily; titleSize?: LocalTitleSize;
+  font?: FontFamily; titleSize?: LocalTitleSize; emphasis?: LocalEmphasis;
 };
 export type LocalDraft = { support: LocalSupportId; plantilla: LocalTemplateId; orientation?: LocalOrientation; design: LocalDesign };
 export const LOCAL_TEXT_LIMITS = { business: 40, title: 40, subtitle: 60, cta: 40, line: 40 } as const;
@@ -105,7 +114,7 @@ export const LOCAL_IMAGE_LABELS: Record<LocalImageSlot, string> = { logo: "Logo"
 export const LOCAL_SLOT_KIND: Record<LocalImageSlot, "logo" | "photo" | "art"> = { logo: "logo", photo: "photo", art: "art" };
 export const LOCAL_DRAFT_KEY = "smartnfc:studio-local:draft:v1";
 export const LOCAL_EMPTY: LocalDraft = { support: "LOCAL_MINI", plantilla: LOCAL_DEFAULT_TEMPLATE, orientation: "vertical", design: {} };
-export const LOCAL_NFC_LABEL = "o acerca tu teléfono";
+export const LOCAL_NFC_LABEL = "o acerca tu celular";
 
 const HEX = /^#[0-9a-f]{6}$/;
 const clean = (raw: unknown, max: number) => (typeof raw === "string" ? raw.replace(/[\u0000-\u001f\u007f<>{}]/g, "").replace(/\s+/g, " ").trim().slice(0, max) : "");
@@ -134,6 +143,7 @@ export function sanitizeLocalDraft(raw: unknown): LocalDraft {
   if (Object.keys(images).length) design.images = images;
   if (LOCAL_FONTS.some(f => f.id === d.font)) design.font = d.font as FontFamily;
   if (LOCAL_TITLE_SIZES.some(s => s.id === d.titleSize)) design.titleSize = d.titleSize as LocalTitleSize;
+  if (d.emphasis === "balanced" || d.emphasis === "qr") design.emphasis = d.emphasis;
   return {
     support: isLocalSupportId(r.support) ? r.support : "LOCAL_MINI",
     plantilla: isLocalTemplateId(r.plantilla) ? r.plantilla : legacyTemplate(r.plantilla) ?? LOCAL_DEFAULT_TEMPLATE,
@@ -176,6 +186,25 @@ export function icon(name: LocalIcon, cx: number, cy: number, size: number, colo
   return def.mode === "fill" ? { t: "path", d, fill: color } : { t: "path", d, stroke: color, sw: r3(1.8 * s) };
 }
 const diamond = (cx: number, cy: number, r: number, fill: string): Shape => ({ t: "path", d: `M${r3(cx)} ${r3(cy - r)}L${r3(cx + r)} ${r3(cy)}L${r3(cx)} ${r3(cy + r)}L${r3(cx - r)} ${r3(cy)}Z`, fill });
+/** Celular con ondas NFC (trazo), centrado en (cx, cy) y de `size` mm de lado. */
+export function phoneNfc(cx: number, cy: number, size: number, color: string): Shape[] {
+  const s = size / 24, P = (x: number, y: number) => `${r3(cx + (x - 12) * s)} ${r3(cy + (y - 12) * s)}`;
+  const sw = r3(1.6 * s);
+  const body = `M${P(5.6, 3)}L${P(11.4, 3)}Q${P(13, 3)} ${P(13, 4.6)}L${P(13, 19.4)}Q${P(13, 21)} ${P(11.4, 21)}L${P(5.6, 21)}Q${P(4, 21)} ${P(4, 19.4)}L${P(4, 4.6)}Q${P(4, 3)} ${P(5.6, 3)}Z`;
+  const out: Shape[] = [{ t: "path", d: body, stroke: color, sw }, { t: "path", d: `M${P(7.3, 18.3)}L${P(9.7, 18.3)}`, stroke: color, sw }];
+  const [ox, oy, a0, a1] = [14.5, 9, -1.05, 0.75];
+  for (const r of [3.2, 5.8, 8.4]) {
+    const p0 = P(ox + r * Math.cos(a0), oy + r * Math.sin(a0)), p1 = P(ox + r * Math.cos(a1), oy + r * Math.sin(a1));
+    out.push({ t: "path", d: `M${p0}A${r3(r * s)} ${r3(r * s)} 0 0 1 ${p1}`, stroke: color, sw });
+  }
+  return out;
+}
+/** Marcas de esquina que señalan la zona física de acercamiento. */
+const corners = (r: Rect, inset: number, len: number, stroke: string, sw: number): Shape[] => {
+  const [x0, y0, x1, y1] = [r.x + inset, r.y + inset, r.x + r.w - inset, r.y + r.h - inset].map(r3);
+  return [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]].map(([x, y, dx, dy]) =>
+    ({ t: "path", d: `M${x} ${r3(y + dy * len)}L${x} ${y}L${r3(x + dx * len)} ${y}`, stroke, sw }) as Shape);
+};
 /** Circunferencia (solo trazo). */
 const ring = (cx: number, cy: number, r: number, stroke: string, sw: number): Shape =>
   ({ t: "path", d: `M${r3(cx - r)} ${r3(cy)}A${r3(r)} ${r3(r)} 0 1 0 ${r3(cx + r)} ${r3(cy)}A${r3(r)} ${r3(r)} 0 1 0 ${r3(cx - r)} ${r3(cy)}Z`, stroke, sw });
@@ -218,9 +247,34 @@ function composeLocal(draft: LocalDraft, opts: LayoutOpts, shift: number): { lay
   const qrY = nfcZone.y - z(5) - qrSize;
   const ctaY = qrY - z(5.5);
   const panelW = z(H ? 46 : 80);
+  // Distribuciones NFC principal y equilibrada: zona de acercamiento (= zona NFC reservada) + QR secundario de lectura asegurada.
+  const emphasis: LocalEmphasis = d.emphasis ?? "nfc";
+  type Act = { target: Rect; qr: { x: number; y: number; size: number }; head: { lines: string[]; x: number; y: number; size: number; w: number }; qrLabel: { lines: string[]; x: number; y: number; size: number; anchor: "start" | "middle" }; top: number };
+  let act: Act | undefined;
+  if (emphasis !== "qr") {
+    const sample = opts.sample ? 2.6 : 0;
+    if (!H && emphasis === "nfc") {
+      const target = { x: pcx - z(42), y: Y(141) - z(42), w: z(54), h: z(42) }, q = z(24), qx = pcx + z(18), qy = target.y + z(5);
+      act = { target, qr: { x: qx, y: qy, size: q }, head: { lines: [LOCAL_NFC_HEADLINE], x: pcx, y: target.y - z(4.5), size: 5.2, w: z(86) },
+        qrLabel: { lines: ["O escanea", "el QR"], x: qx + q / 2, y: qy + q + sample + z(2) + z(3.6), size: 3.2, anchor: "middle" }, top: target.y - z(11) };
+    } else if (!H) {
+      const target = { x: pcx - z(43), y: Y(141) - z(40), w: z(40), h: z(40) }, q = z(34), qx = pcx + z(23) - q / 2, qy = target.y + z(2);
+      act = { target, qr: { x: qx, y: qy, size: q }, head: { lines: ["ACERCA TU", "CELULAR AQUÍ"], x: target.x + target.w / 2, y: target.y - z(8.4), size: 4.2, w: z(42) },
+        qrLabel: { lines: [LOCAL_QR_SECONDARY], x: qx + q / 2, y: target.y - z(3.4), size: 3.6, anchor: "middle" }, top: target.y - z(15) };
+    } else if (emphasis === "nfc") {
+      const target = { x: pcx - z(22), y: Y(25), w: z(44), h: z(34) }, q = z(LOCAL_QR_MIN_MM), qx = pcx - z(22), qy = target.y + target.h + z(4);
+      act = { target, qr: { x: qx, y: qy, size: q }, head: { lines: ["ACERCA TU", "CELULAR AQUÍ"], x: pcx, y: Y(21), size: 4.6, w: z(46) },
+        qrLabel: { lines: ["O escanea", "el QR"], x: qx + q + z(3), y: qy + q / 2, size: 3.3, anchor: "start" }, top: 0 };
+    } else {
+      const target = { x: pcx - z(22), y: Y(24), w: z(44), h: z(26) }, q = z(28), qx = pcx - q / 2, qy = target.y + target.h + z(8);
+      act = { target, qr: { x: qx, y: qy, size: q }, head: { lines: ["ACERCA TU", "CELULAR AQUÍ"], x: pcx, y: Y(20), size: 4.2, w: z(46) },
+        qrLabel: { lines: [LOCAL_QR_SECONDARY], x: pcx, y: qy - z(3.6), size: 3.4, anchor: "middle" }, top: 0 };
+    }
+  }
+  const blockTop = act ? act.top - z(2) : ctaY - z(9);
 
   // Columna de textos: centrada (premium, moderno vertical) o alineada a la izquierda (minimalista, moderno horizontal).
-  const col = H ? { x0: X(12), x1: X(86), top: 12, limit: Y(88) } : { x0: X(10), x1: X(90), top: 10, limit: ctaY - z(10) };
+  const col = H ? { x0: X(12), x1: X(86), top: 12, limit: Y(88) } : { x0: X(10), x1: X(90), top: 10, limit: act ? act.top - z(3) : ctaY - z(10) };
   const centered = !(st === "minimal" || (H && st === "moderno"));
   const ax = centered ? (col.x0 + col.x1) / 2 : col.x0, maxW = col.x1 - col.x0;
   type TextOpts = { op?: number; x?: number; w?: number; anchor?: "start" | "middle" };
@@ -239,7 +293,7 @@ function composeLocal(draft: LocalDraft, opts: LayoutOpts, shift: number): { lay
   if (!t.custom) {
     if (st === "moderno") {
       shapes.push(H ? { t: "circle", cx: X(6), cy: Y(98), r: z(24), fill: c.accent, op: 0.12 } : { t: "circle", cx: X(96), cy: Y(6), r: z(28), fill: c.accent, op: 0.16 });
-      shapes.push(H ? { t: "rect", x: X(92), y: 0, w: cv.w - X(92), h: cv.h, fill: c.accent } : { t: "rect", x: 0, y: ctaY - z(9), w: cv.w, h: cv.h - (ctaY - z(9)), fill: c.accent });
+      shapes.push(H ? { t: "rect", x: X(92), y: 0, w: cv.w - X(92), h: cv.h, fill: c.accent } : { t: "rect", x: 0, y: blockTop, w: cv.w, h: cv.h - blockTop, fill: c.accent });
     }
     if (st === "premium") {
       const frame = (i: number, sw: number): Shape => ({ t: "rect", x: X(i), y: Y(i), w: format.trimW - 2 * i * sx, h: format.trimH - 2 * i * sy, stroke: c.accent, sw: z(sw), r: z(1) });
@@ -314,7 +368,34 @@ function composeLocal(draft: LocalDraft, opts: LayoutOpts, shift: number): { lay
     if (T(u) + z(2) > col.limit) issues.push({ code: "overflow", field: "layout" });
   }
 
-  // ----- Panel de acción: llamado → QR → NFC -----
+  if (act) { // ----- NFC principal o equilibrada: llamado NFC → zona de acercamiento; QR secundario -----
+    const { target, qr, head, qrLabel } = act;
+    const headInk = t.custom ? "#0f172a" : st === "premium" ? c.accent : st === "moderno" ? onAccent : c.text;
+    if (t.custom) { // diseño propio: tarjeta blanca de SmartNFC sobre la gráfica del cliente
+      const top = head.y - head.size * k * (head.lines.length + 0.4), x0 = Math.min(target.x, qr.x) - z(3), x1 = Math.max(target.x + target.w, qr.x + qr.size) + z(3);
+      const y1 = Math.max(target.y + target.h, qr.y + qr.size + (opts.sample ? 2.6 : 0), qrLabel.y + z(1.5)) + z(3);
+      shapes.push({ t: "rect", x: x0, y: top, w: x1 - x0, h: y1 - top, r: z(st === "minimal" ? 2 : 4), fill: "#ffffff", ...(st === "premium" ? { stroke: "#0f172a", sw: z(0.35) } : {}) });
+    }
+    head.lines.forEach((l, i) => text(l, head.y + (i - head.lines.length + 1) * head.size * k * 1.15, head.size, true, headInk, "nfc", { x: head.x, w: head.w, anchor: "middle" }));
+    // Zona de acercamiento (zona NFC reservada; el chip va detrás): fondo, marcas de esquina y celular con ondas.
+    const [tFill, tStroke, tInk] = t.custom ? ["#f1f5f9", undefined, "#0f172a"] : st === "premium" ? [undefined, c.accent, c.accent] : st === "minimal" ? [c.accent, undefined, onAccent] : ["#ffffff", undefined, c.accent];
+    shapes.push({ t: "rect", ...target, r: z(st === "minimal" ? 2 : 4), ...(tFill ? { fill: tFill } : {}), ...(tStroke ? { stroke: tStroke, sw: z(0.45) } : {}) });
+    shapes.push(...corners(target, z(2.2), z(4.5), tInk, z(0.6)));
+    shapes.push(...phoneNfc(target.x + target.w / 2, target.y + target.h / 2, Math.min(target.w, target.h) * 0.66, tInk));
+    zones.nfc = target;
+    // QR secundario: placa blanca con margen libre, tamaño mínimo garantizado.
+    const pad = z(2);
+    shapes.push({ t: "rect", x: qr.x - pad, y: qr.y - pad, w: qr.size + 2 * pad, h: qr.size + 2 * pad + (opts.sample ? 2.6 : 0), r: z(1.5), fill: "#ffffff", ...(st === "premium" || (t.custom && st !== "minimal") ? { stroke: t.custom ? "#0f172a" : c.accent, sw: z(0.3) } : st === "minimal" ? { stroke: c.text, sw: z(0.3) } : {}) });
+    zones.qr = { x: qr.x - 1, y: qr.y - 1, w: qr.size + 2, h: qr.size + 2 + (opts.sample ? 2.6 : 0) };
+    shapes.push({ t: "qr", x: qr.x, y: qr.y, size: qr.size, value: opts.qrValue, sample: !!opts.sample });
+    // Rótulo del QR: al costado (centrado en altura), debajo (hacia abajo, bajo la placa) o encima (hacia arriba).
+    const lh = qrLabel.size * k * 1.2, below = qrLabel.anchor === "middle" && qrLabel.y > qr.y;
+    const y0 = qrLabel.anchor === "start" ? qrLabel.y - ((qrLabel.lines.length - 1) * lh) / 2 + qrLabel.size * k * 0.35 : below ? qrLabel.y : qrLabel.y - (qrLabel.lines.length - 1) * lh;
+    qrLabel.lines.forEach((l, i) => text(l, y0 + i * lh, qrLabel.size, false, headInk, "cta", { x: qrLabel.x, w: z(30), anchor: qrLabel.anchor, op: 0.9 }));
+    return { layout: { shapes, issues, zones, format }, free: used };
+  }
+
+  // ----- QR principal: llamado → QR → NFC (distribución L2.1) -----
   const qrPlate: Rect = { x: pcx - qrSize / 2 - z(2.5), y: qrY - z(2.5), w: qrSize + z(5), h: qrSize + z(5) + (opts.sample ? 2.6 : 0) };
   const plate = (stroke?: string) => shapes.push({ t: "rect", ...qrPlate, r: z(st === "minimal" ? 1.2 : 2.5), fill: "#ffffff", ...(stroke ? { stroke, sw: z(0.35) } : {}) });
   const center: TextOpts = { x: pcx, w: panelW - z(4), anchor: "middle" };

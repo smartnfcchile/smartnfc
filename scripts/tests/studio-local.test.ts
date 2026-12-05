@@ -8,7 +8,7 @@ import { CR80_FORMAT, canvasOf, layoutCard, renderCardSvg, safeOf, type Rect } f
 import { renderCardPdf, renderShapesPdf } from "../../lib/physical-card/render-pdf";
 import { studioSides } from "../../lib/physical-card/public-design";
 import {
-  LOCAL_FORMATS, LOCAL_OBJECTIVES, LOCAL_PROVISIONAL, LOCAL_STYLES, LOCAL_SUPPORT_IDS, LOCAL_TEMPLATES, artPixels, localFormatOf, layoutLocal, localImageDpi, renderLocalSvg, sanitizeLocalDraft,
+  LOCAL_EMPHASIS, LOCAL_FORMATS, LOCAL_NFC_HEADLINE, LOCAL_OBJECTIVES, LOCAL_QR_MIN_MM, LOCAL_PROVISIONAL, LOCAL_STYLES, LOCAL_SUPPORT_IDS, LOCAL_TEMPLATES, artPixels, localFormatOf, layoutLocal, localImageDpi, renderLocalSvg, sanitizeLocalDraft,
   type LocalDraft, type LocalOrientation, type LocalSupportId,
 } from "../../lib/physical-local/design";
 
@@ -51,9 +51,9 @@ test("21 plantillas (7 objetivos × 3 estilos) en 3 formatos y 2 orientaciones: 
   assert.equal(new Set(LOCAL_TEMPLATES.map(t => t.id)).size, 21);
   assert.equal(LOCAL_OBJECTIVES.length * LOCAL_STYLES.length, 21);
   const images = { logo: { id: "ilogo00001", w: 3000, h: 1000, scale: 1, x: 0, y: 0 }, photo: { id: "iphoto0001", w: 2400, h: 3000, scale: 1, x: 0, y: 0 } };
-  for (const id of LOCAL_SUPPORT_IDS) for (const o of ["vertical", "horizontal"] as const) for (const t of LOCAL_TEMPLATES) for (const withImages of [false, true]) {
-    const name = `${id}/${o}/${t.id}${withImages ? " con logo y foto" : ""}`;
-    const l = layoutLocal(draft(id, t.id, { business: "Café Ficticio", lines: ["+56 9 0000 0000", "Lun a sáb 9:00–20:00", "Av. Ficticia 123"], ...(withImages ? { images } : {}) }, o), { qrValue: "https://smartnfc.cl/p/x", sample: true });
+  for (const id of LOCAL_SUPPORT_IDS) for (const o of ["vertical", "horizontal"] as const) for (const t of LOCAL_TEMPLATES) for (const e of LOCAL_EMPHASIS) for (const withImages of [false, true]) {
+    const name = `${id}/${o}/${t.id}/${e.id}${withImages ? " con logo y foto" : ""}`;
+    const l = layoutLocal(draft(id, t.id, { business: "Café Ficticio", lines: ["+56 9 0000 0000", "Lun a sáb 9:00–20:00", "Av. Ficticia 123"], emphasis: e.id, ...(withImages ? { images } : {}) }, o), { qrValue: "https://smartnfc.cl/p/x", sample: true });
     const sf = safeOf(l.format);
     assert.deepEqual(l.issues, [], name);
     if (l.zones.logo) assert.ok(!overlap(l.zones.logo, l.zones.qr!) && !overlap(l.zones.logo, l.zones.nfc!), `${name}: el logo no toca el QR ni el NFC`);
@@ -61,7 +61,25 @@ test("21 plantillas (7 objetivos × 3 estilos) en 3 formatos y 2 orientaciones: 
     assert.ok(!overlap(l.zones.qr!, l.zones.nfc!), `${name}: QR y NFC no se superponen`);
     for (const s of l.shapes) if (s.t === "text") assert.ok(s.y > sf.y0 && s.y < sf.y1 && s.x > sf.x0 - 0.01 && s.x < sf.x1, `${name}: «${s.text}» dentro del margen`);
     if (o === "horizontal") assert.ok(l.format.trimW > l.format.trimH, `${name}: horizontal`);
+    const qrShape = l.shapes.find(s => s.t === "qr");
+    assert.ok(qrShape && qrShape.t === "qr" && qrShape.size >= LOCAL_QR_MIN_MM - 1e-9, `${name}: QR legible (≥ ${LOCAL_QR_MIN_MM} mm)`);
   }
+});
+
+test("NFC primero (L2.2): predeterminado, llamado «ACERCA TU CELULAR AQUÍ», zona de acercamiento mayor que el QR y QR secundario", () => {
+  for (const id of LOCAL_SUPPORT_IDS) for (const o of ["vertical", "horizontal"] as const) for (const t of LOCAL_TEMPLATES) {
+    const l = layoutLocal(draft(id, t.id, {}, o), { qrValue: "q", sample: true });
+    const txt = l.shapes.filter(s => s.t === "text").map(s => (s as { text: string }).text).join(" | ");
+    assert.match(txt, /ACERCA TU/, `${id}/${o}/${t.id}: llamado NFC`);
+    assert.match(txt, /O escanea/, `${id}/${o}/${t.id}: QR como alternativa`);
+    const nfc = l.zones.nfc!, qr = l.zones.qr!;
+    assert.ok(nfc.w * nfc.h > qr.w * qr.h, `${id}/${o}/${t.id}: la zona NFC domina`);
+    const qrBal = layoutLocal(draft(id, t.id, { emphasis: "qr" }, o), { qrValue: "q" }).zones;
+    assert.ok(qrBal.qr!.w > qrBal.nfc!.h, `${id}/${o}/${t.id}: «QR principal» conserva el QR grande`);
+  }
+  assert.equal(LOCAL_NFC_HEADLINE, "ACERCA TU CELULAR AQUÍ");
+  assert.equal(sanitizeLocalDraft({ design: { emphasis: "x" } }).design.emphasis, undefined);
+  assert.equal(sanitizeLocalDraft({ design: { emphasis: "balanced" } }).design.emphasis, "balanced");
 });
 
 test("orientación horizontal: medidas intercambiadas y provisionales; tipografía y tamaño del título aplicados", () => {

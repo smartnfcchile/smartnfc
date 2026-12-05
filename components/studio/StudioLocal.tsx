@@ -9,9 +9,9 @@ import { AlertTriangle, Info, RotateCcw } from "lucide-react";
 import { HexInput, ImageControls, zoneBusy } from "./StudioCard";
 import { ImageError, importImage, previewUrls, pruneUnusedImages } from "./image-store";
 import {
-  LOCAL_DRAFT_KEY, LOCAL_EMPTY, LOCAL_FONTS, LOCAL_FORMATS, LOCAL_IMAGE_LABELS, LOCAL_IMAGE_SCALE, LOCAL_OBJECTIVES, LOCAL_PROVISIONAL, LOCAL_SLOT_KIND, LOCAL_STYLES, LOCAL_SUPPORT_IDS, LOCAL_TEXT_LIMITS, LOCAL_TITLE_SIZES,
+  LOCAL_DRAFT_KEY, LOCAL_EMPHASIS, LOCAL_EMPTY, LOCAL_FONTS, LOCAL_FORMATS, LOCAL_IMAGE_LABELS, LOCAL_IMAGE_SCALE, LOCAL_OBJECTIVES, LOCAL_PROVISIONAL, LOCAL_SLOT_KIND, LOCAL_STYLES, LOCAL_SUPPORT_IDS, LOCAL_TEXT_LIMITS, LOCAL_TITLE_SIZES,
   artPixels, effectiveLocalColors, layoutLocal, localFormatOf, localImageDpi, localTemplateOf, renderLocalSvg, sanitizeLocalDraft,
-  type LocalColors, type LocalDesign, type LocalDraft, type LocalImageSlot, type LocalOrientation, type LocalPlacedImage, type LocalSupportId, type LocalTemplateId,
+  type LocalColors, type LocalDesign, type LocalDraft, type LocalEmphasis, type LocalImageSlot, type LocalOrientation, type LocalPlacedImage, type LocalSupportId, type LocalTemplateId,
 } from "../../lib/physical-local/design";
 import { MIN_PRINT_DPI, PRINT_TARGET_DPI } from "../../lib/orders/image-plan";
 import { PRESET_COLORS, cleanStudioText, type StudioImageSlot } from "../../lib/physical-card/public-design";
@@ -188,6 +188,12 @@ export default function StudioLocal({ demoUrl, prices }: { demoUrl: string; pric
               </div>
             </fieldset>
 
+            <fieldset className={styles.group}>
+              <legend>Distribución <small>{LOCAL_EMPHASIS.find(e => e.id === (draft.design.emphasis ?? "nfc"))!.name}</small></legend>
+              {seg<LocalEmphasis>("Distribución NFC y QR", draft.design.emphasis ?? "nfc", LOCAL_EMPHASIS, v => setDesign({ emphasis: v === "nfc" ? undefined : v }))}
+              <p className={styles.hint} style={{ marginTop: 8 }}>{(draft.design.emphasis ?? "nfc") === "qr" ? "El QR es el protagonista y el NFC queda como alternativa." : "El NFC es el protagonista: «Acerca tu celular aquí» marca la zona del chip. El QR queda como alternativa, con tamaño de lectura asegurado."}</p>
+            </fieldset>
+
             {tpl.custom ? (
               <fieldset className={styles.group}>
                 <legend>Tu diseño</legend>
@@ -229,7 +235,7 @@ export default function StudioLocal({ demoUrl, prices }: { demoUrl: string; pric
                       onChange={e => { const lines = [...(draft.design.lines ?? ["", "", ""])]; lines[i] = cleanStudioText(e.target.value, LOCAL_TEXT_LIMITS.line); setDesign({ lines }); }} />
                   </label>
                 ))}
-                {textField("cta", "Llamado del QR")}
+                {(draft.design.emphasis ?? "nfc") === "qr" && textField("cta", "Llamado del QR")}
                 <button type="button" className={styles.reset} onClick={() => setDesign({ title: undefined, subtitle: undefined, cta: undefined })}><RotateCcw size={14} aria-hidden="true" />Textos de la plantilla</button>
               </fieldset>
             </>}

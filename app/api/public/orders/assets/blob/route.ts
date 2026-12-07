@@ -10,11 +10,13 @@ export async function POST(request: Request) {
   if (!ordersEnabled() || process.env.ORDER_ASSETS_BACKEND !== "blob") return NextResponse.json({ error: "No disponible." }, { status: 404, headers: noStore });
   const { handleUpload } = await import("@vercel/blob/client");
   const { AssetRejectedError, directUploadTarget } = await import("../../../../../../lib/orders/service");
-  const { directUploadConstraints } = await import("../../../../../../lib/orders/blob-storage");
+  const { directUploadConstraints, directUploadToken } = await import("../../../../../../lib/orders/blob-storage");
+  let token: string;
+  try { token = directUploadToken(); } catch { return NextResponse.json({ error: "No disponible." }, { status: 503, headers: noStore }); }
   try {
     const body = await request.json();
     const r = await handleUpload({
-      request, body,
+      request, body, token, // C3b.2 · firma con el almacén privado; nunca BLOB_READ_WRITE_TOKEN
       onBeforeGenerateToken: async (pathname, clientPayload) => {
         const p = JSON.parse(clientPayload ?? "{}") as { number?: string; token?: string };
         if (!ORDER_NUMBER.test(p.number ?? "") || !/^[A-Za-z0-9_-]{20,64}$/.test(p.token ?? "")) throw new AssetRejectedError("Solicitud no válida.", 400);

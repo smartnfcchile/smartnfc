@@ -32,6 +32,12 @@ export function orderRetentionDays(fictitious: boolean): number {
 }
 export const UPLOAD_TOKEN_TTL_MS = 24 * 3600_000;
 export const ORDER_MAX_BODY = 64_000;
+/**
+ * C3b.2 · Límites de archivos por pedido. Holgados para pedidos corporativos (20 líneas con foto propia más logo y
+ * gráficas compartidas, deduplicados por huella) y acotados para el consumo de almacenamiento: 40 archivos distintos y
+ * 300 MB declarados en total (las subidas no pueden superar el peso declarado: se verifican por huella y peso máximo).
+ */
+export const ORDER_ASSET_LIMITS = { files: 40, totalBytes: 300 * 1024 * 1024 } as const;
 
 // ---------- Numeración ----------
 /** SNFC-AÑO-CORRELATIVO (6 dígitos, crece si hiciera falta). El correlativo lo asigna la base de forma atómica. */
@@ -193,7 +199,8 @@ export function validateOrderInput(raw: unknown, deliveryOptions?: Readonly<Reco
   };
   const plans = planImages(cart.items.map((it, i) => ({ productId: priced.lines[i].id, options: it.options, design: designOf(priced.lines[i].id, it.key ?? priced.lines[i].key, priced.lines[i].key) })));
   const declaredRaw = new Map<string, unknown>();
-  for (const d of Array.isArray(r.images) ? r.images.slice(0, 40) : []) if (d && typeof d === "object" && typeof (d as { ref?: unknown }).ref === "string") declaredRaw.set((d as { ref: string }).ref, d);
+  if (Array.isArray(r.images) && r.images.length > ORDER_ASSET_LIMITS.files) errors.push(`Máximo ${ORDER_ASSET_LIMITS.files} imágenes distintas por pedido. Divide el pedido o escríbenos por WhatsApp.`);
+  for (const d of Array.isArray(r.images) ? r.images.slice(0, ORDER_ASSET_LIMITS.files) : []) if (d && typeof d === "object" && typeof (d as { ref?: unknown }).ref === "string") declaredRaw.set((d as { ref: string }).ref, d);
   const lines: PreparedLine[] = priced.lines.map((pl, position) => {
     const item = cart.items[position];
     const design = designOf(pl.id, item.key ?? pl.key, pl.key);
@@ -210,6 +217,11 @@ export function validateOrderInput(raw: unknown, deliveryOptions?: Readonly<Reco
     }
     return { ...item, key: pl.key, position, design, diagnostics, designReview: isStudioProduct(pl.id) || isLocalProduct(pl.id) ? "PENDING" : "NOT_REQUIRED" };
   });
-  if (errors.length) return { ok: false, errors };
+  // C3b.2 · Límites por pedido (archivos distintos y peso declarado total).
+  const files = new Map<string, number>();
+  for (const a of assets.values()) if (a.declared) files.set(a.declared.sha256, a.declared.bytes);
+  if (assets.size > ORDER_ASSET_LIMITS.files) errors.push(`Máximo ${ORDER_ASSET_LIMITS.files} imágenes distintas por pedido. Divide el pedido o escríbenos por WhatsApp.`);
+  if ([...files.values()].reduce((x, y) => x + y, 0) > ORDER_ASSET_LIMITS.totalBytes) errors.push(`Las imágenes del pedido superan ${ORDER_ASSET_LIMITS.totalBytes / 1024 / 1024} MB en total. Divide el pedido o escríbenos por WhatsApp.`);
+  if (errors.length) return { ok: false, errors: [...new Set(errors)] };
   return { ok: true, order: { input: { idempotencyKey, items: lines, buyer, consentVersion: ORDER_CONSENT_VERSION, fictitious: !ORDERS_ACCEPT_REAL_DATA }, priced, lines, assets: [...assets.values()] } };
 }

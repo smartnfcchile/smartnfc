@@ -251,8 +251,11 @@ export async function changeProduction(actorUserId: string, id: string, to: Prod
 export async function readAsset(storage: OrderAssetStorage, assetId: string) {
   const a = await prisma.publicOrderAsset.findUnique({ where: { id: assetId }, select: { status: true, storageKey: true, mimeType: true, ref: true, order: { select: { number: true } } } });
   if (!a || a.status !== "RECEIVED" || !a.storageKey || !a.mimeType) return null;
+  const name = `${a.order.number}-${a.ref}.${a.mimeType === "image/png" ? "png" : "jpg"}`;
+  // C3b.2 · Si el almacenamiento lo permite, se entrega en flujo continuo (originales grandes); si no, completo.
+  if (storage.stream) { const body = await storage.stream(a.storageKey); return body ? { body, mimeType: a.mimeType, name } : null; }
   const bytes = await storage.get(a.storageKey);
-  return bytes ? { bytes, mimeType: a.mimeType, name: `${a.order.number}-${a.ref}.${a.mimeType === "image/png" ? "png" : "jpg"}` } : null;
+  return bytes ? { body: new Uint8Array(bytes), mimeType: a.mimeType, name } : null;
 }
 
 /**

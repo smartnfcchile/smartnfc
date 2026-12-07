@@ -2,6 +2,9 @@
 // dibujador común y las versiones de producción recibidas. Solo SUPERADMIN, sin caché. Mientras exista cualquier bloqueo
 // de fabricación (pago, QR definitivo, revisión, resolución…) el archivo lleva QR DE MUESTRA y se nombra «MUESTRA».
 import { NextResponse } from "next/server";
+import { chunkedStream } from "../../../../../../../lib/orders/stream";
+// C3b.2 · Exportaciones en flujo continuo: un PDF/SVG con originales puede superar 4,5 MB.
+const streamOf = (b: Uint8Array | ArrayBuffer | Buffer) => chunkedStream(b instanceof Uint8Array ? b : new Uint8Array(b));
 import sharp from "sharp";
 import { requireSuperAdmin } from "../../../../../../../lib/permissions";
 import { prisma } from "../../../../../../../lib/prisma";
@@ -42,19 +45,19 @@ export async function GET(request: Request, { params }: { params: Promise<{ line
   let svg: string;
   if (draft) {
     const f = localFormatOf(draft.support, draft.orientation);
-    if (format === "pdf") return new NextResponse(new Uint8Array(await renderShapesPdf([layoutLocal(draft, opts).shapes], f, { title: name, images, subject: `Soporte SmartNFC ${f.label} (${f.trimW} × ${f.trimH} mm, medidas provisionales) con ${f.bleed} mm de sangrado` })), { headers: headers("application/pdf", "pdf") });
+    if (format === "pdf") return new NextResponse(streamOf(await renderShapesPdf([layoutLocal(draft, opts).shapes], f, { title: name, images, subject: `Soporte SmartNFC ${f.label} (${f.trimW} × ${f.trimH} mm, medidas provisionales) con ${f.bleed} mm de sangrado` })), { headers: headers("application/pdf", "pdf") });
     svg = renderLocalSvg(draft, { ...opts, urls, view: "bleed", idPrefix: "x" });
   } else {
     const side = studioSides(choiceFromOptions(line.options as Record<string, string>).plantilla, design!, urls)[face];
-    if (format === "pdf") return new NextResponse(new Uint8Array(await renderCardPdf([side], { ...opts, images, title: name })), { headers: headers("application/pdf", "pdf") });
+    if (format === "pdf") return new NextResponse(streamOf(await renderCardPdf([side], { ...opts, images, title: name })), { headers: headers("application/pdf", "pdf") });
     svg = renderCardSvg(side, { ...opts, view: "bleed", idPrefix: "x" });
   }
-  if (format === "svg") return new NextResponse(svg, { headers: { ...headers("image/svg+xml", "svg"), "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'" } });
+  if (format === "svg") return new NextResponse(chunkedStream(svg), { headers: { ...headers("image/svg+xml", "svg"), "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'" } });
   // Tamaño físico exacto a 300 ppp (el lienzo SVG se mide en milímetros).
   const mm = /width="([\d.]+)mm" height="([\d.]+)mm"/.exec(svg);
   const px = (v: string) => Math.round((Number(v) / 25.4) * 300);
   // L3 · Con densidad 300, librsvg rasteriza los mm del SVG a ~1250 ppp: en los soportes (mucho más grandes que la tarjeta)
   // superaría el límite de píxeles. Densidad 147 ≈ 300 ppp; luego se ajusta al tamaño exacto. La tarjeta no cambia.
   const png = await sharp(Buffer.from(svg), { density: draft ? 147 : 300, limitInputPixels: 40_000_000 }).resize(mm ? { width: px(mm[1]), height: px(mm[2]), fit: "fill" } : { width: 1082 }).png().toBuffer();
-  return new NextResponse(new Uint8Array(png), { headers: headers("image/png", "png") });
+  return new NextResponse(streamOf(png), { headers: headers("image/png", "png") });
 }

@@ -19,6 +19,8 @@ export interface OrderAssetStorage {
   readonly name: string;
   put(key: string, bytes: Uint8Array, contentType: string): Promise<void>;
   get(key: string): Promise<Buffer | null>;
+  /** C3b.2 · Lectura en flujo continuo (descargas grandes sin cargar el archivo completo en memoria ni en la respuesta). */
+  stream?(key: string): Promise<ReadableStream<Uint8Array> | null>;
   remove(key: string): Promise<void>;
   list(prefix: string): Promise<StoredObject[]>;
   /** Cómo sube el navegador este archivo. «server»: a nuestra ruta (valida y guarda). «direct»: al almacenamiento. */
@@ -71,9 +73,9 @@ export function localDiskStorage(root: string): OrderAssetStorage {
  */
 export async function resolveOrderAssetStorage(env: NodeJS.ProcessEnv = process.env): Promise<OrderAssetStorage> {
   if (env.ORDER_ASSETS_BACKEND === "blob") {
-    if (!env.BLOB_READ_WRITE_TOKEN) throw new StorageUnavailableError("Almacenamiento privado no configurado.");
+    // C3b.2 · Solo credenciales propias del almacén privado (ORDER_BLOB_*); nunca el almacén público (BLOB_*).
     const { blobStorage } = await import("./blob-storage");
-    return blobStorage();
+    return blobStorage(undefined, env);
   }
   return getOrderAssetStorage(env);
 }

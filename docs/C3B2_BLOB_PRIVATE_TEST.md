@@ -3,6 +3,13 @@
 Requiere autorización explícita del propietario para push y despliegue de Preview. Solo datos y archivos ficticios.
 Credenciales: las crea y carga el propietario en los paneles. Nunca se imprimen en consola, código, Git ni chat.
 
+## Reglas fijas
+- Existe **un único almacén privado**: `smartnfc-orders`. No se crean almacenes de prueba.
+- **Preview** usa exclusivamente el prefijo `preview/orders/`. **Producción** usa exclusivamente `orders/`.
+- La **limpieza general de huérfanos está prohibida desde Preview** (además, el código la bloquea fuera de producción).
+- **Ninguna operación de limpieza o eliminación sobre `orders/` se ejecuta desde Preview.**
+- El almacén `smartnfc-orders` **no se elimina** al terminar las pruebas.
+
 ## 1. Neon: proyecto de pruebas independiente (panel de Neon)
 1. **New Project** (plan gratuito), nombre `smartnfc-preview-tests`. No es una rama del proyecto productivo y no se
    importa ni copia ningún dato.
@@ -61,11 +68,14 @@ No definir en Preview: `COMMERCIAL_RETENTION_EXECUTE_ENABLED`, `SMARTNFC_MET_UV_
 3. `/complete`: descarga, validación con sharp y huella SHA-256; archivo compartido entre líneas guardado una vez.
 4. Privacidad: sin sesión `/api/superadmin/orders/assets/<id>` responde 403; el objeto no tiene URL pública.
 5. Archivos grandes: descarga de un original > 4,5 MB y exportación PDF/SVG grandes por streaming, íntegros.
-6. Credenciales del almacén público o prefijo `orders/` en Preview: servicio no disponible (falla cerrado).
-7. Limpieza: solo purga de pedidos ficticios del Preview (la limpieza general de huérfanos está bloqueada fuera de
-   producción); al terminar, `preview/orders/` vacío y `orders/` intacto.
+6. Configuración inválida (credenciales del almacén público o prefijo de producción en Preview): ya verificada por
+   simulación; el Preview **no** se reconfigura con `orders/` para probarla.
+7. Limpieza: solo la purga de los pedidos ficticios creados por el propio Preview, que elimina únicamente sus archivos
+   bajo `preview/orders/`. Al terminar, `preview/orders/` vacío y `orders/` sin cambios.
 8. Consumo en el panel del almacén (operaciones, almacenamiento, transferencia).
 
 ## 5. Cierre
-Eliminar los objetos de `preview/orders/` (sin costo). Retirar o deshabilitar las variables de la rama. El almacén
-`smartnfc-orders` queda para producción (`orders/`), que se conecta solo en el despliegue definitivo autorizado.
+- Eliminar solo los objetos de `preview/orders/` (sin costo), mediante la purga de los pedidos ficticios del Preview.
+- Retirar o deshabilitar las variables de la rama.
+- **No eliminar** el almacén `smartnfc-orders`: queda para producción (`orders/`), que se conecta solo en el despliegue
+  definitivo autorizado.

@@ -8,6 +8,7 @@ import ShareButton from "../../components/experience/ShareButton";
 import styles from "../../components/experience/experience.module.css";
 import { EXPERIENCE_ITEMS, EXPERIENCE_SHARE, EXPERIENCE_WHATSAPP } from "../../content/experience";
 import { SOCIAL_LINKS } from "../../content/social";
+import { keychainId, withKeychain, type SearchParams } from "../../lib/experience/navigation";
 
 // SmartNFC Experience (E1, solo diseño visual). Página estática, sin base de datos. No indexar hasta aprobar.
 export const metadata: Metadata = {
@@ -20,7 +21,9 @@ export const metadata: Metadata = {
 const FOOTER_SOCIAL = SOCIAL_LINKS.filter(s => ["facebook", "instagram", "tiktok"].includes(s.id));
 const SHOW_PENDING = process.env.NODE_ENV !== "production";
 
-export default function ExperienciaPage() {
+export default async function ExperienciaPage({ searchParams }: { searchParams: SearchParams }) {
+  // Identificador del llavero (E3): se conserva en los enlaces a las experiencias.
+  const k = keychainId((await searchParams).k);
   return (
     <main className={styles.page}>
       <header className={styles.hero}>
@@ -55,7 +58,7 @@ export default function ExperienciaPage() {
                 <h3 className={styles.h3}>{x.title}</h3>
                 <p className={styles.text}>{x.text}</p>
                 {x.href ? (
-                  <Link href={x.href} className={styles.cardCta}>{x.cta} <ArrowRight size={16} aria-hidden /></Link>
+                  <Link href={withKeychain(x.href, k)} data-experience={x.id} className={styles.cardCta}>{x.cta} <ArrowRight size={16} aria-hidden /></Link>
                 ) : (
                   <span className={styles.cardCtaOff} aria-disabled="true">
                     {x.cta}{SHOW_PENDING && x.pendingNote ? <em className={styles.pending}>{x.pendingNote}</em> : <em className={styles.pending}>Próximamente</em>}

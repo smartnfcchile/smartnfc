@@ -7,7 +7,8 @@ import { foundMessage, mapsLink, withWhatsappText } from "../../../lib/pet/conta
 
 // Ficha pública real. Con simulate (obligatorio fuera de producción) WhatsApp y llamada no abren wa.me ni tel::
 // se muestra el enlace exacto que se usaría, sin enviar mensajes ni llamar.
-export default function PublicPetClient({ code, source, pet, simulate }: { code: string; source: string | null; pet: PublicPetView; simulate: boolean }) {
+// `demo` (solo SmartNFC Experience): no registra lecturas ni solicita geolocalización. Sin `demo` el comportamiento es el de siempre.
+export default function PublicPetClient({ code, source, pet, simulate, demo = false }: { code: string; source: string | null; pet: PublicPetView; simulate: boolean; demo?: boolean }) {
   const [notice, setNotice] = useState("");
   const sent = useRef(false);
 
@@ -17,6 +18,7 @@ export default function PublicPetClient({ code, source, pet, simulate }: { code:
     // Solo cuenta una lectura cuando la ficha se muestra realmente (no en precarga ni pestaña oculta).
     const doc = document as Document & { prerendering?: boolean };
     const send = () => {
+      if (demo) return;
       if (sent.current || doc.prerendering || document.visibilityState !== "visible") return;
       sent.current = true;
       fetch("/api/pet/scan", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, s: source }) }).catch(() => {});
@@ -25,13 +27,19 @@ export default function PublicPetClient({ code, source, pet, simulate }: { code:
     document.addEventListener("visibilitychange", send);
     document.addEventListener("prerenderingchange", send);
     return () => { document.removeEventListener("visibilitychange", send); document.removeEventListener("prerenderingchange", send); };
-  }, [code, source]);
+  }, [code, source, demo]);
 
-  const simulateOpen = (href: string) => setNotice(`Simulación de laboratorio: se abriría WhatsApp (${href}). No se envió ningún mensaje.`);
+  // En modo demo la simulación es obligatoria (nunca se abren wa.me ni tel:) y los avisos son comerciales.
+  const sim = simulate || demo;
+  const simulateOpen = (href: string) => setNotice(demo
+    ? `Demostración SmartNFC Pet: en una ficha real, quien encuentra a ${pet.name} avisaría a su familia por WhatsApp con un toque. No se envió ningún mensaje.`
+    : `Simulación de laboratorio: se abriría WhatsApp (${href}). No se envió ningún mensaje.`);
   return <div className="min-h-screen bg-[#f6f3ee] text-[#1c1917]">
     <PetPublicCard preload pet={pet} notice={notice} footerNote="Ficha publicada por su tutor mediante SmartNFC Pet."
-      foundAction={<FoundPet pet={pet} onSimulate={simulate ? simulateOpen : undefined} />}
-      onContact={simulate ? (kind, c) => setNotice(`Simulación de laboratorio: ${kind === "call" ? `se abriría ${c.callHref ?? "la llamada"}` : `se abriría WhatsApp (${c.whatsappHref ?? "sin enlace"})`}. No se envió ningún mensaje ni se realizó ninguna llamada.`) : undefined} />
+      foundAction={<FoundPet pet={pet} demo={demo} onSimulate={sim ? simulateOpen : undefined} />}
+      onContact={sim ? (kind, c) => setNotice(demo
+        ? `Demostración SmartNFC Pet: en una ficha real se ${kind === "call" ? "llamaría a la familia" : "abriría WhatsApp con la familia"} de ${pet.name} con un toque. No se envió ningún mensaje ni se realizó ninguna llamada.`
+        : `Simulación de laboratorio: ${kind === "call" ? `se abriría ${c.callHref ?? "la llamada"}` : `se abriría WhatsApp (${c.whatsappHref ?? "sin enlace"})`}. No se envió ningún mensaje ni se realizó ninguna llamada.`) : undefined} />
   </div>;
 }
 
@@ -41,13 +49,14 @@ const GEO_TIMEOUT_MS = 12_000;
 // «Encontré a esta mascota». La ubicación se pide solo si la persona pulsa «Compartir mi ubicación»; las coordenadas
 // se agregan al mensaje de WhatsApp en este navegador y nunca se envían a SmartNFC. Ante rechazo, error, falta de
 // soporte o demora, se ofrece el mismo contacto sin ubicación. Solo usa contactos con WhatsApp autorizado.
-function FoundPet({ pet, onSimulate }: { pet: PublicPetView; onSimulate?: (href: string) => void }) {
+function FoundPet({ pet, demo = false, onSimulate }: { pet: PublicPetView; demo?: boolean; onSimulate?: (href: string) => void }) {
   const [geo, setGeo] = useState<Geo>({ kind: "idle" });
   const attempt = useRef(0);
   const contacts = pet.contacts.filter(c => c.whatsapp && c.whatsappHref);
   if (contacts.length === 0) return null;
 
   const locate = () => {
+    if (demo) { setGeo({ kind: "fallback", reason: "Demostración: no se solicitó tu ubicación." }); return; }
     if (typeof navigator === "undefined" || !("geolocation" in navigator) || !window.isSecureContext) {
       setGeo({ kind: "fallback", reason: "Este navegador no permite compartir la ubicación." });
       return;

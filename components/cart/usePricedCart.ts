@@ -8,7 +8,7 @@ import { pricingItems, type StoredItem } from "./cart-store";
 
 export type PricedState = { kind: "loading" } | { kind: "ok"; cart: PricedCart } | { kind: "error"; message: string };
 
-export function usePricedCart(items: readonly StoredItem[], extra: { delivery?: "pickup" | "shipping" | null; replacementUnits?: { card?: string; pet?: string } } = {}): PricedState {
+export function usePricedCart(items: readonly StoredItem[], extra: { delivery?: "pickup" | "local" | "shipping" | null; commune?: string; replacementUnits?: { card?: string; pet?: string } } = {}): PricedState {
   const [state, setState] = useState<PricedState>({ kind: "loading" });
   const priced = pricingItems(items);
   const key = JSON.stringify([priced, extra]);

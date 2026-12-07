@@ -129,3 +129,5 @@
 .thumbArt{display:block;flex:none;width:112px;align-self:flex-start}
 .addLine{display:inline-flex;align-items:center;gap:8px;margin:12px 0 4px;padding:10px 14px;border:1.5px dashed #9fb3cc;border-radius:12px;color:#0a6fb3;font-weight:650;font-size:14.5px;text-decoration:none}
 .addLine:hover{background:#f3f8fd}
+/* D1 · Enlace privado del pedido */
+.reviewLink{word-break:break-all;color:#0a6fb3;font-weight:700;text-decoration:underline}

@@ -18,7 +18,7 @@ import styles from "./cart.module.css";
 
 type Units = { card: { id: string; label: string }[]; pet: { id: string; label: string }[] };
 type UnitsState = { kind: "idle" } | { kind: "loading" } | { kind: "login" } | { kind: "ok"; units: Units } | { kind: "error" };
-type Sent = { kind: "idle" } | { kind: "sending"; step: string } | { kind: "error"; message: string } | { kind: "done"; number: string; missing: number; original: number; stored: number };
+type Sent = { kind: "idle" } | { kind: "sending"; step: string } | { kind: "error"; message: string } | { kind: "done"; number: string; missing: number; original: number; stored: number; reviewPath: string | null };
 type Upload = { sha256: string; grant: { mode: "server"; url: string } | { mode: "direct"; pathname: string; handleUploadUrl: string } };
 
 const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), b => (b % 36).toString(36)).join("");
@@ -64,7 +64,12 @@ export default function CheckoutView({ notice, orders = false }: { notice: strin
   const [selected, setSelected] = useState<{ card?: string; pet?: string }>({});
   const kinds = [...new Set(items.flatMap(i => (REPLACEMENT_KIND[i.id] ? [REPLACEMENT_KIND[i.id]!] : [])))];
   const [units, setUnits] = useState<UnitsState>({ kind: "idle" });
-  const state = usePricedCart(items, { delivery: buyer.delivery, replacementUnits: selected });
+  const state = usePricedCart(items, { delivery: buyer.delivery, ...(buyer.delivery === "local" ? { commune: buyer.address.commune } : {}), replacementUnits: selected });
+  const choices = state.kind === "ok" ? state.cart.deliveryChoices : [];
+  const choice = choices.find(c => c.mode === buyer.delivery);
+  // D1 · Si la modalidad elegida no está habilitada, se propone la primera disponible.
+  const firstChoice = choices[0]?.mode;
+  useEffect(() => { if (firstChoice && !choice) setBuyer(b => ({ ...b, delivery: firstChoice })); }, [firstChoice, choice]);
   const [consent, setConsent] = useState(false);
   const [sent, setSent] = useState<Sent>({ kind: "idle" });
   const idem = useRef<string | null>(null); // misma clave en los reintentos del mismo pedido (sin duplicados)
@@ -86,7 +91,7 @@ export default function CheckoutView({ notice, orders = false }: { notice: strin
       // Los originales siguen en este navegador mientras el pedido sea editable (no se borran al vaciar el carrito).
       keepImagesForOrder(j.number, files.map(f => f.ref));
       const unique = [...new Map(files.map(f => [f.sha256, f])).values()];
-      setSent({ kind: "done", number: j.number, missing, original: unique.reduce((a, f) => a + f.originalBytes, 0), stored: unique.reduce((a, f) => a + f.blob.size, 0) });
+      setSent({ kind: "done", number: j.number, missing, original: unique.reduce((a, f) => a + f.originalBytes, 0), stored: unique.reduce((a, f) => a + f.blob.size, 0), reviewPath: typeof j.reviewPath === "string" ? j.reviewPath : null });
       if (!missing) { clearCart(); idem.current = null; prepared.current = null; }
     } catch { setSent({ kind: "error", message: "No pudimos conectar. Tu pedido no se envió; intenta nuevamente." }); }
   }
@@ -112,6 +117,10 @@ export default function CheckoutView({ notice, orders = false }: { notice: strin
         <p className={styles.name}>Número de pedido: <strong>{sent.number}</strong></p>
         <p>Estado: <strong>por confirmar</strong>. Pago: <strong>pendiente</strong>: no se ha cobrado nada.</p>
         <p className={styles.muted}>SmartNFC revisará tu diseño y te contactará para confirmar despacho, plazos y pago antes de fabricar.</p>
+        {sent.reviewPath && <div className={styles.pending}>
+          <p><b>Tu enlace privado del pedido:</b> úsalo para revisar y aceptar el total definitivo{buyer.delivery === "shipping" ? " cuando SmartNFC cotice el despacho" : ""}. Guárdalo: no lo compartas.</p>
+          <p><a href={sent.reviewPath} className={styles.reviewLink}>{typeof window === "undefined" ? sent.reviewPath : `${window.location.origin}${sent.reviewPath}`}</a></p>
+        </div>}
         {sent.original > 0 && <p className={styles.muted}>Imágenes preparadas para impresión: {kb(sent.original)} → {kb(sent.stored)} enviados. Tus archivos originales siguen guardados en este navegador.</p>}
         {sent.missing > 0 && <>
           <p className={styles.error}>No pudimos enviar {sent.missing} imagen{sent.missing === 1 ? "" : "es"}. Tu pedido quedó registrado; reintenta desde este navegador o te las pediremos.</p>
@@ -142,20 +151,27 @@ export default function CheckoutView({ notice, orders = false }: { notice: strin
             </div>
           </fieldset>
           <fieldset className={styles.fieldset}><legend>Entrega</legend>
+            {/* D1 · Solo las modalidades habilitadas en Superadmin; lo no configurado no se ofrece. */}
             <div className={styles.choices} role="radiogroup" aria-label="Modalidad de entrega">
-              {(["shipping", "pickup"] as const).map(m => (
-                <label key={m} className={styles.choice}><input type="radio" name="delivery" checked={buyer.delivery === m} onChange={() => upd({ delivery: m })} />{m === "shipping" ? "Despacho a domicilio" : "Retiro presencial"}</label>))}
+              {choices.map(c => (
+                <label key={c.mode} className={styles.choice}><input type="radio" name="delivery" checked={buyer.delivery === c.mode} onChange={() => upd({ delivery: c.mode })} />{c.label} · {c.costText}</label>))}
             </div>
-            {buyer.delivery === "shipping" ? <>
+            {state.kind === "ok" && !choices.length && <p className={styles.error}>No hay modalidades de entrega disponibles por ahora. Escríbenos por WhatsApp.</p>}
+            {buyer.delivery === "pickup" && choice && <p className={styles.pending}>Retiro gratis en {choice.location}. Horario: {choice.hours}.</p>}
+            {(buyer.delivery === "shipping" || buyer.delivery === "local") && <>
               <div className={styles.grid2}>
                 {input("Calle", "address.street", buyer.address.street, v => upd({ address: { ...buyer.address, street: v } }))}
                 {input("Número", "address.number", buyer.address.number, v => upd({ address: { ...buyer.address, number: v } }))}
                 {input("Depto. u oficina (opcional)", "address.unit", buyer.address.unit, v => upd({ address: { ...buyer.address, unit: v } }))}
-                {input("Comuna", "address.commune", buyer.address.commune, v => upd({ address: { ...buyer.address, commune: v } }))}
+                {buyer.delivery === "local" && choice ? <label className={styles.field}>Comuna<select value={choice.communes.some(c => c === buyer.address.commune) ? buyer.address.commune : ""} onChange={e => upd({ address: { ...buyer.address, commune: e.target.value } })} aria-invalid={!!errors["address.commune"]}>
+                  <option value="">Elige tu comuna</option>{choice.communes.map(c => <option key={c} value={c}>{c}</option>)}</select>{err("address.commune")}</label>
+                  : input("Comuna", "address.commune", buyer.address.commune, v => upd({ address: { ...buyer.address, commune: v } }))}
                 {input("Región", "address.region", buyer.address.region, v => upd({ address: { ...buyer.address, region: v } }))}
               </div>
-              <p className={styles.pending}>Costo, cobertura, transportista y plazo de despacho: por definir. Se informarán antes de confirmar cualquier compra.</p>
-            </> : <p className={styles.pending}>Lugar, horario y condiciones de retiro: por definir.</p>}
+              {buyer.delivery === "local"
+                ? <p className={styles.pending}>Despacho local: {choice?.costText}{choice?.leadTime ? ` · ${choice.leadTime}` : ""}. Solo para las comunas de la lista.</p>
+                : <p className={styles.pending}>Despacho nacional: SmartNFC cotiza el costo y el transportista después de recibir tu pedido. Te compartiremos un enlace privado para revisar y aceptar el total antes de cualquier pago.</p>}
+            </>}
           </fieldset>
           <fieldset className={styles.fieldset}><legend>Documento tributario</legend>
             <div className={styles.choices} role="radiogroup" aria-label="Documento">

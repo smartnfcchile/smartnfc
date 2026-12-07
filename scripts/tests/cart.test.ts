@@ -88,7 +88,8 @@ test("personalización: solo opciones confirmadas; chapita personalizada pendien
 });
 
 test("entrega: costo por definir nunca es gratis; total definitivo solo con todos los importes", () => {
-  assert.equal(DELIVERY_OPTIONS.shipping.costClp, null); assert.equal(DELIVERY_OPTIONS.pickup.costClp, null);
+  // D1 (aprobado): el retiro presencial es gratis, pero queda DESHABILITADO hasta configurar dirección y horario.
+  assert.equal(DELIVERY_OPTIONS.shipping.costClp, null); assert.equal(DELIVERY_OPTIONS.pickup.costClp, 0); assert.equal(DELIVERY_OPTIONS.pickup.enabled, false); assert.equal(DELIVERY_OPTIONS.local.enabled, false);
   assert.equal(DELIVERY_OPTIONS.pickup.location, null); assert.equal(DELIVERY_OPTIONS.shipping.carrier, null);
   const items: CartItemInput[] = [{ id: "CARD", quantity: 5, options: { estilo: "claro", color: "verde" } }, { id: "PET_TAG", quantity: 2 }];
   const subtotal = CARD_VOLUME_TIERS[1].unitClp * 5 + PET_TAG_STANDARD_CLP * 2;
@@ -96,9 +97,9 @@ test("entrega: costo por definir nunca es gratis; total definitivo solo con todo
   assert.equal(none.productsSubtotalClp, subtotal); assert.equal(none.totalClp, null); assert.equal(none.totalText, null);
   assert.ok(none.blockers.includes("Elige una modalidad de entrega."));
   const ship = price(items, { delivery: "shipping" });
-  assert.equal(ship.totalClp, null); assert.equal(ship.delivery?.costText, "Por definir");
+  assert.equal(ship.totalClp, null); assert.equal(ship.delivery?.costText, "Por cotizar", "D1: el despacho nacional se cotiza por pedido");
   assert.ok(ship.blockers.some(b => /costo por definir/.test(b)));
-  assert.ok(price(items, { delivery: "pickup" }).blockers.some(b => /lugar de retiro por definir/.test(b)));
+  assert.ok(price(items, { delivery: "pickup" }).blockers.includes("Elige una modalidad de entrega."), "D1: retiro sin configurar no se ofrece");
   const configured = { ...DELIVERY_OPTIONS, shipping: { ...DELIVERY_OPTIONS.shipping, costClp: 5000 } };
   const def = price(items, { delivery: "shipping", deliveryOptions: configured });
   assert.equal(def.totalClp, subtotal + 5000); assert.equal(def.tax.base, "total");
@@ -174,7 +175,8 @@ test("navegador: sin datos personales almacenados ni enviados; sin catálogo ni 
   assert.doesNotMatch(store, /email|phone|telefono|correo|address|rut|Clp|sessionStorage/i);
   const checkout = read("components/cart/CheckoutView.tsx");
   assert.doesNotMatch(checkout.replace(/^\/\/.*$/gm, ""), /localStorage|sessionStorage/, "los datos del comprador no se almacenan");
-  assert.match(checkout, /usePricedCart\(items, \{ delivery: buyer\.delivery, replacementUnits: selected \}\)/, "al servidor solo va la modalidad de entrega");
+  // D1: además de la modalidad, solo la comuna y solo en despacho local (cobertura); nunca nombre, correo, teléfono ni dirección.
+  assert.match(checkout, /usePricedCart\(items, \{ delivery: buyer\.delivery, \.\.\.\(buyer\.delivery === "local" \? \{ commune: buyer\.address\.commune \} : \{\}\), replacementUnits: selected \}\)/, "al servidor solo va la modalidad de entrega (y la comuna en despacho local)");
   assert.doesNotMatch(checkout, /fetch\([^)]*buyer/);
   // C2a: al cálculo de precios van solo id, cantidad y opciones (los textos de Studio se quedan en el navegador).
   assert.match(read("components/cart/usePricedCart.ts"), /const priced = pricingItems\(items\);[\s\S]*body: JSON\.stringify\(\{ items: priced, \.\.\.extra \}\)/);
@@ -188,7 +190,8 @@ test("navegador: sin datos personales almacenados ni enviados; sin catálogo ni 
 test("aislamiento: sin carrito en Empresas, Locales ni Soluciones; interruptor apagado por defecto", () => {
   const walk = (dir: string, out: string[] = []): string[] => { for (const f of readdirSync(join(root, dir))) { const p = `${dir}/${f}`; if (statSync(join(root, p)).isDirectory()) walk(p, out); else if (/\.tsx?$/.test(f)) out.push(p); } return out; };
   const users = [...walk("app"), ...walk("components")].filter(f => /AddToCartButton|CartLink|CartView|CheckoutView|components\/cart\//.test(read(f)) && !f.startsWith("components/cart/"));
-  assert.deepEqual(users.sort(), ["app/carrito/compra/page.tsx", "app/carrito/page.tsx", "app/mascotas/page.tsx", "app/personas/page.tsx", "components/site/SiteHeader.tsx"]);
+  // D1: el enlace privado del pedido (/pedido/[number]) también exige el interruptor del carrito.
+  assert.deepEqual(users.sort(), ["app/carrito/compra/page.tsx", "app/carrito/page.tsx", "app/mascotas/page.tsx", "app/pedido/[number]/page.tsx", "app/personas/page.tsx", "components/site/SiteHeader.tsx"]);
   // C1.1 (decisión del operador): el icono del carrito va en el encabezado común de todas las páginas comerciales.
   assert.match(read("components/site/SiteShell.tsx"), /showCart=\{cartEnabled\(\)\}/);
   assert.match(read("lib/cart/rules.ts"), /process\.env\.NEXT_PUBLIC_CART_ENABLED === "1"/);

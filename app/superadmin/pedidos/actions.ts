@@ -5,6 +5,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireSuperAdmin } from "../../../lib/permissions";
 import { acceptLowResolution, changeOrderStatus, changeProduction, reviewLineDesign } from "../../../lib/orders/service";
+import { DELIVERY_LIMITS, cleanDeliverySettings } from "../../../lib/orders/delivery";
+import { regenerateReviewLink, saveDeliverySettings, setCarrier, setShippingQuote } from "../../../lib/orders/delivery-service";
 import { ORDER_STATUSES, PRODUCTION_STATUSES, ordersEnabled, type OrderStatus, type ProductionStatus } from "../../../lib/orders/rules";
 
 const str = (f: FormData, k: string) => { const v = f.get(k); return typeof v === "string" ? v : ""; };
@@ -49,4 +51,38 @@ export async function acceptResolutionAction(form: FormData) {
     if (!ID.test(assetId)) throw new Error("Imagen no válida.");
     await acceptLowResolution(actor, assetId);
   });
+}
+
+// ---------- D1 · Despacho y total definitivo ----------
+
+/** Cotiza el despacho nacional: costo, transportista y nueva versión del total (invalida la aceptación anterior). */
+export async function shippingQuoteAction(form: FormData) {
+  const id = str(form, "id");
+  await run(id, async actor => {
+    const cost = Number(str(form, "cost").replace(/[.\s$]/g, ""));
+    const expectedVersion = Number(str(form, "version"));
+    if (!Number.isInteger(cost) || cost < 0 || cost > DELIVERY_LIMITS.costMax) throw new Error("Indica un costo de despacho válido (pesos, IVA incluido).");
+    if (!Number.isInteger(expectedVersion)) throw new Error("Solicitud no válida.");
+    await setShippingQuote(actor, id, { costClp: cost, carrier: str(form, "carrier"), expectedVersion });
+  });
+}
+export async function carrierAction(form: FormData) {
+  const id = str(form, "id");
+  await run(id, actor => setCarrier(actor, id, str(form, "carrier")));
+}
+export async function reviewLinkAction(form: FormData) {
+  const id = str(form, "id");
+  await run(id, actor => regenerateReviewLink(actor, id));
+}
+/** Configuración de entrega: lo incompleto no se puede habilitar. */
+export async function deliverySettingsAction(form: FormData) {
+  const actor = await requireSuperAdmin();
+  const raw: Record<string, unknown> = {};
+  for (const k of ["pickupEnabled", "pickupAddress", "pickupHours", "localEnabled", "localCostClp", "localCommunes", "localLeadTime", "nationalEnabled", "quoteValidityDays"]) raw[k] = str(form, k).slice(0, 4000);
+  const v = cleanDeliverySettings(raw);
+  let error = "";
+  if (!v.ok) error = v.errors.join(" ");
+  else { try { await saveDeliverySettings(actor.id, v.value); } catch { error = "No se pudo guardar la configuración."; } }
+  revalidatePath("/superadmin/pedidos/despacho");
+  redirect(`/superadmin/pedidos/despacho${error ? `?error=${encodeURIComponent(error.slice(0, 400))}` : "?ok=1"}`);
 }

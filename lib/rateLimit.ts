@@ -1,7 +1,7 @@
 import { prisma } from "./prisma";
 import { hashIp } from "./security";
 
-export type RateLimitAction = "LOCAL_VIEW" | "LOCAL_SUBSCRIBE" | "LOCAL_WHATSAPP_REDIRECT" | "LOCAL_VCF_DOWNLOAD" | "PUBLIC_LEAD_CAPTURE" | "PUBLIC_EVENT_TRACK" | "PASSWORD_RESET" | "LOCAL_BRAND_UPLOAD" | "CAMPAIGN_IMAGE_UPLOAD" | "PET_VIEW" | "PET_LOOKUP_MISS" | "PET_SCAN" | "PET_ACTIVATION" | "PET_ACTIVATION_TAG" | "PET_ACTIVATION_TAG_STRICT" | "PET_SIGNUP" | "PET_SIGNUP_EMAIL" | "PET_SIGNUP_VERIFY" | "PET_PHOTO_UPLOAD" | "PET_ACCOUNT_DELETE" | "COMMERCIAL_REQUEST" | "COMMERCIAL_REQUEST_DAILY" | "PUBLIC_ORDER" | "PUBLIC_ORDER_DAILY" | "PUBLIC_ORDER_ASSET";
+export type RateLimitAction = "LOCAL_VIEW" | "LOCAL_SUBSCRIBE" | "LOCAL_WHATSAPP_REDIRECT" | "LOCAL_VCF_DOWNLOAD" | "PUBLIC_LEAD_CAPTURE" | "PUBLIC_EVENT_TRACK" | "PASSWORD_RESET" | "LOCAL_BRAND_UPLOAD" | "CAMPAIGN_IMAGE_UPLOAD" | "PET_VIEW" | "PET_LOOKUP_MISS" | "PET_SCAN" | "PET_ACTIVATION" | "PET_ACTIVATION_TAG" | "PET_ACTIVATION_TAG_STRICT" | "PET_SIGNUP" | "PET_SIGNUP_EMAIL" | "PET_SIGNUP_VERIFY" | "PET_PHOTO_UPLOAD" | "PET_ACCOUNT_DELETE" | "COMMERCIAL_REQUEST" | "COMMERCIAL_REQUEST_DAILY" | "PUBLIC_ORDER" | "PUBLIC_ORDER_DAILY" | "PUBLIC_ORDER_ASSET" | "PUBLIC_ORDER_REVIEW";
 
 interface RateLimitConfig {
   limit: number;
@@ -33,7 +33,8 @@ const ACTION_CONFIGS: Record<RateLimitAction, RateLimitConfig> = {
   COMMERCIAL_REQUEST_DAILY: { limit: 20, windowSeconds: 86400 }, // B2: tope diario por IP
   PUBLIC_ORDER: { limit: 5, windowSeconds: 600 },             // C3a: pedidos como invitado por IP
   PUBLIC_ORDER_DAILY: { limit: 20, windowSeconds: 86400 },    // C3a: tope diario por IP
-  PUBLIC_ORDER_ASSET: { limit: 80, windowSeconds: 600 }       // C3a: originales de imágenes por IP
+  PUBLIC_ORDER_ASSET: { limit: 80, windowSeconds: 600 },      // C3a: originales de imágenes por IP
+  PUBLIC_ORDER_REVIEW: { limit: 20, windowSeconds: 600 }       // D1: aceptación del total con enlace privado, por IP
 };
 
 /**

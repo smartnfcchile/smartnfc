@@ -21,7 +21,10 @@ export async function POST(request: Request) {
   if (!burst.allowed || !daily.allowed) return NextResponse.json({ error: "Recibimos muchos pedidos desde tu conexión. Intenta más tarde." }, { status: 429, headers: noStore });
   let body: unknown;
   try { body = JSON.parse(text); } catch { return NextResponse.json({ error: "Formato no válido." }, { status: 400, headers: noStore }); }
-  const v = validateOrderInput(body);
+  let deliveryOptions;
+  try { deliveryOptions = await (await import("../../../../lib/orders/delivery-service")).loadDeliveryOptions(); }
+  catch { return NextResponse.json({ error: "No pudimos registrar tu pedido. Intenta nuevamente." }, { status: 503, headers: noStore }); }
+  const v = validateOrderInput(body, deliveryOptions);
   if (!v.ok) return NextResponse.json({ errors: v.errors, fields: v.fields }, { status: 400, headers: noStore });
   try {
     const { createOrder } = await import("../../../../lib/orders/service");

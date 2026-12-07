@@ -24,6 +24,7 @@ export default async function PedidosPage({ searchParams }: { searchParams: Prom
         <p className="text-xs font-bold uppercase tracking-widest text-slate-400">Ventas</p>
         <h1 className="text-2xl font-black">Pedidos</h1>
         <p className="text-sm text-slate-500">Pedidos como invitado, sin pago. Confirmar un pedido no significa que esté pagado; fabricar exige pago, archivos completos, QR definitivo y diseño aprobado.</p>
+        <Link href="/superadmin/pedidos/despacho" className="text-sm font-bold text-blue-600">Configurar despacho y retiro →</Link>
       </div>
       {sum.files > 0 && <ul className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {([["Archivos guardados", String(sum.files)], ["Peso original", kb(sum.originalBytes)], ["Peso guardado", kb(sum.storedBytes)], ["Ahorro", `${sum.savedPct} % (${kb(sum.savedBytes)})`]] as const).map(([t, v]) => <li key={t} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4"><p className="text-xs text-slate-500">{t}</p><p className="text-xl font-black">{v}</p></li>)}

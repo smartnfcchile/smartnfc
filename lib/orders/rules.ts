@@ -3,6 +3,7 @@
 // Tres estados independientes: comercial (status), pago (paymentStatus) y producción (productionStatus).
 // Confirmar un pedido NO lo marca como pagado. Fabricar exige, además, pago, archivos, QR definitivo y revisión humana.
 import { createHash } from "node:crypto";
+import { isDeliveryMode, type DeliveryMode, type DeliveryOption } from "../../content/commerce/delivery";
 import { purchasability, priceCart, validateCartInput, type CartItemInput, type PricedCart } from "../cart/rules";
 import { REPLACEMENT_KIND, type CartProductId } from "../cart/products";
 import { validateBuyer, type BuyerDraft } from "../checkout/buyer";
@@ -129,7 +130,7 @@ function cleanBuyer(raw: unknown): BuyerDraft {
   const inv = (r.invoice && typeof r.invoice === "object" ? r.invoice : {}) as Record<string, unknown>;
   return {
     name: str(r.name, 80), email: str(r.email, 254).toLowerCase(), phone: str(r.phone, 24),
-    delivery: r.delivery === "pickup" ? "pickup" : r.delivery === "shipping" ? "shipping" : ("" as never),
+    delivery: isDeliveryMode(r.delivery) ? r.delivery : ("" as never),
     address: { street: str(a.street, 120), number: str(a.number, 20), unit: str(a.unit, 40), commune: str(a.commune, 80), region: str(a.region, 80) },
     document: r.document === "factura" ? "factura" : r.document === "boleta" ? "boleta" : ("" as never),
     invoice: { rut: str(inv.rut, 14), businessName: str(inv.businessName, 120), activity: str(inv.activity, 120), address: str(inv.address, 160) },
@@ -154,7 +155,8 @@ export function diagnoseLine(productId: string, options: Record<string, string> 
 
 export type OrderValidation = { ok: true; order: PreparedOrder } | { ok: false; errors: string[]; fields?: Record<string, string> };
 
-export function validateOrderInput(raw: unknown): OrderValidation {
+/** D1 · `deliveryOptions`: configuración vigente (Superadmin); por defecto, la del código. */
+export function validateOrderInput(raw: unknown, deliveryOptions?: Readonly<Record<DeliveryMode, DeliveryOption>>): OrderValidation {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const idempotencyKey = typeof r.idempotencyKey === "string" && /^[A-Za-z0-9_-]{22,64}$/.test(r.idempotencyKey) ? r.idempotencyKey : "";
   if (!idempotencyKey) return { ok: false, errors: ["Solicitud no válida."] };
@@ -171,7 +173,7 @@ export function validateOrderInput(raw: unknown): OrderValidation {
   // Diseño de cada línea (por su identificador). Solo productos de Studio lo admiten; se sanea igual que en el carrito.
   const designByKey = new Map<string, unknown>();
   for (const it of rawItems ?? []) if (it && typeof it === "object" && typeof (it as { key?: unknown }).key === "string") designByKey.set((it as { key: string }).key, (it as { design?: unknown }).design);
-  const priced = priceCart(cart.items, { delivery: buyer.delivery });
+  const priced = priceCart(cart.items, { delivery: buyer.delivery, commune: buyer.address.commune, deliveryOptions });
   const errors: string[] = [];
   for (const l of priced.lines) {
     const p = purchasability(l.id);
@@ -181,6 +183,7 @@ export function validateOrderInput(raw: unknown): OrderValidation {
   }
   if (!priced.lines.length) errors.push("El carrito está vacío.");
   if (!priced.delivery) errors.push("Elige una modalidad de entrega disponible.");
+  else if (!priced.delivery.covered) errors.push(`${priced.delivery.label}: tu comuna está fuera de cobertura. Elige otra modalidad.`);
   if (errors.length) return { ok: false, errors };
 
   const assets = new Map<string, PreparedAsset>();

@@ -1580,6 +1580,19 @@ model PublicOrder {
   retainUntil          DateTime
   uploadTokenHash      String?
   uploadTokenExpiresAt DateTime?
+  // D1 · Despacho y total definitivo. Cada cambio del total incrementa totalVersion e invalida la aceptación anterior.
+  deliveryDetails      Json?
+  deliveryCarrier      String?
+  shippingQuotedAt     DateTime?
+  shippingQuotedById   String?
+  quoteExpiresAt       DateTime?
+  totalVersion         Int                         @default(0)
+  totalAcceptedClp     Int?
+  totalAcceptedVersion Int?
+  totalAcceptedAt      DateTime?
+  // Enlace privado de revisión: el token se deriva (HMAC) de este nonce; la base nunca guarda el token.
+  reviewNonce          String?
+  reviewExpiresAt      DateTime?
   createdAt            DateTime                    @default(now())
   updatedAt            DateTime                    @updatedAt
   lines                PublicOrderLine[]
@@ -1662,4 +1675,20 @@ model PublicOrderEvent {
   createdAt   DateTime    @default(now())
 
   @@index([orderId, createdAt])
+}
+
+/// D1 · Configuración de entrega (una sola fila, id "default"). Lo no configurado queda deshabilitado.
+model CommerceDeliverySetting {
+  id                String   @id @default("default")
+  pickupEnabled     Boolean  @default(false)
+  pickupAddress     String?
+  pickupHours       String?
+  localEnabled      Boolean  @default(false)
+  localCostClp      Int?
+  localCommunes     String[] @default([])
+  localLeadTime     String?
+  nationalEnabled   Boolean  @default(false)
+  quoteValidityDays Int      @default(7)
+  updatedById       String?
+  updatedAt         DateTime @updatedAt
 }

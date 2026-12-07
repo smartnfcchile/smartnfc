@@ -43,8 +43,8 @@ export function validateBuyer(d: BuyerDraft, opts: { demo: boolean }): BuyerErro
   if (!EMAIL.test(d.email.trim())) e.email = "Indica un correo válido.";
   else if (opts.demo && !isReservedEmailDomain(d.email.trim())) e.email = "Demostración: usa solo datos ficticios (por ejemplo, nombre@ficticio.invalid).";
   if (!/^\+?\d{8,15}$/.test(d.phone.replace(/[\s().-]/g, ""))) e.phone = "Indica un teléfono válido.";
-  if (d.delivery !== "pickup" && d.delivery !== "shipping") e.delivery = "Elige una modalidad de entrega.";
-  if (d.delivery === "shipping") {
+  if (d.delivery !== "pickup" && d.delivery !== "local" && d.delivery !== "shipping") e.delivery = "Elige una modalidad de entrega.";
+  if (d.delivery === "shipping" || d.delivery === "local") {
     if (t(d.address.street, 120).length < 2) e["address.street"] = "Indica la calle.";
     if (!t(d.address.number, 20)) e["address.number"] = "Indica el número.";
     if (t(d.address.commune, 80).length < 2) e["address.commune"] = "Indica la comuna.";

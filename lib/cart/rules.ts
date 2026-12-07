@@ -9,7 +9,7 @@
 import { ONLINE_CHECKOUT_ENABLED, getCatalogEntry, isReserved, taxBreakdown, type CatalogEntry, type CatalogId } from "../commercial/catalog";
 import { formatCLP, getPublicOffer, supportOrderPrice, TAX_NOTE } from "../commercial/public-offers";
 import { CANTIDAD_COTIZACION_TEXT } from "../../content/flows/personas";
-import { DELIVERY_OPTIONS, DELIVERY_PENDING_TEXT, type DeliveryMode, type DeliveryOption } from "../../content/commerce/delivery";
+import { DELIVERY_MODES, DELIVERY_OPTIONS, DELIVERY_PENDING_TEXT, DELIVERY_QUOTE_TEXT, coversCommune, isDeliveryMode, type DeliveryMode, type DeliveryOption } from "../../content/commerce/delivery";
 import { CART_ENABLED_BY_LINE, CART_MAX_LINES, CART_MAX_QTY, CART_PRODUCT_IDS, REPLACEMENT_KIND, isCartProductId, isMultiLineProduct, lineKeyFor, type CartProductId } from "./products";
 import { PERSONALIZATION, cleanPersonalization, personalizationLabels, type PersonalizationValues } from "./personalization";
 
@@ -91,15 +91,16 @@ export function evaluateRequirements(id: CatalogId, ctx: RequirementContext = {}
 const cartLabelSafe = (id: CatalogId) => (isCartProductId(id) ? cartLabel(id) : getCatalogEntry(id).name);
 
 // ---------- Validación de entrada ----------
-export type CartValidation = { ok: true; items: CartItemInput[]; delivery: DeliveryMode | null } | { ok: false; errors: string[] };
+/** D1 · `commune`: solo para la cobertura del despacho local (no se guarda ni se registra). */
+export type CartValidation = { ok: true; items: CartItemInput[]; delivery: DeliveryMode | null; commune: string | null } | { ok: false; errors: string[] };
 
 /** Valida en servidor lo enviado por el navegador. Ignora cualquier campo distinto de id, quantity, options y delivery. */
 export function validateCartInput(raw: unknown): CartValidation {
-  const r = (raw && typeof raw === "object" ? raw : {}) as { items?: unknown; delivery?: unknown };
+  const r = (raw && typeof raw === "object" ? raw : {}) as { items?: unknown; delivery?: unknown; commune?: unknown };
   const list = r.items;
   if (!Array.isArray(list)) return { ok: false, errors: ["Carrito no válido."] };
   if (list.length > CART_MAX_LINES) return { ok: false, errors: [`Demasiadas líneas: máximo ${CART_MAX_LINES}.`] };
-  if (r.delivery !== undefined && r.delivery !== null && r.delivery !== "pickup" && r.delivery !== "shipping") return { ok: false, errors: ["Modalidad de entrega no válida."] };
+  if (r.delivery !== undefined && r.delivery !== null && !isDeliveryMode(r.delivery)) return { ok: false, errors: ["Modalidad de entrega no válida."] };
   // C2b.2 · La tarjeta admite varias líneas (diseños distintos), cada una con su identificador. El resto de los productos
   // se fusiona por producto, como antes. El tope de unidades se aplica al TOTAL de cada producto.
   const lines: Required<CartItemInput>[] = [];
@@ -117,7 +118,8 @@ export function validateCartInput(raw: unknown): CartValidation {
   for (const [id, total] of totalsById(lines)) if (total > CART_MAX_QTY) errors.push(`${cartLabel(id)}: máximo ${CART_MAX_QTY} unidades en total. ${CART_QUOTE_TEXT}`);
   if (errors.length) return { ok: false, errors };
   const order = (id: CartProductId) => CART_PRODUCT_IDS.indexOf(id);
-  return { ok: true, delivery: (r.delivery as DeliveryMode | undefined) ?? null, items: lines.map((l, i) => [l, i] as const).sort((a, b) => order(a[0].id) - order(b[0].id) || a[1] - b[1]).map(([l]) => l) };
+  const commune = typeof r.commune === "string" ? r.commune.replace(/\s+/g, " ").trim().slice(0, 80) || null : null;
+  return { ok: true, delivery: (r.delivery as DeliveryMode | undefined) ?? null, commune, items: lines.map((l, i) => [l, i] as const).sort((a, b) => order(a[0].id) - order(b[0].id) || a[1] - b[1]).map(([l]) => l) };
 }
 
 /** Unidades totales por producto: base del tramo por volumen (todas las líneas de tarjeta suman; las reposiciones son otro producto). */
@@ -153,7 +155,9 @@ export type PricedCart = {
   mode: "demo"; checkoutEnabled: boolean; checkoutReady: boolean; blockers: string[];
   lines: PricedLine[]; itemCount: number;
   productsSubtotalClp: number; productsSubtotalText: string; discountClp: number; discountText: string | null;
-  delivery: { mode: DeliveryMode; label: string; costClp: number | null; costText: string; location: string | null; carrier: string | null; coverage: string | null; leadTime: string | null } | null;
+  delivery: { mode: DeliveryMode; label: string; costClp: number | null; costText: string; location: string | null; carrier: string | null; coverage: string | null; leadTime: string | null; hours?: string | null; covered?: boolean } | null;
+  /** D1 · Modalidades habilitadas (configuración vigente) para elegir en el checkout. Datos públicos: sin datos del comprador. */
+  deliveryChoices: { mode: DeliveryMode; label: string; costText: string; location: string | null; hours: string | null; leadTime: string | null; communes: string[] }[];
   /** Total definitivo: solo cuando todos los importes (incluido el costo de entrega) están definidos. */
   totalClp: number | null; totalText: string | null;
   tax: { base: "products" | "total"; netText: string; ivaText: string; note: typeof TAX_NOTE };
@@ -162,7 +166,7 @@ export type PricedCart = {
   totalProductsText: string;
 };
 
-export function priceCart(items: readonly CartItemInput[], opts: { delivery?: DeliveryMode | null; ctx?: RequirementContext; deliveryOptions?: Readonly<Record<DeliveryMode, DeliveryOption>> } = {}): PricedCart {
+export function priceCart(items: readonly CartItemInput[], opts: { delivery?: DeliveryMode | null; commune?: string | null; ctx?: RequirementContext; deliveryOptions?: Readonly<Record<DeliveryMode, DeliveryOption>> } = {}): PricedCart {
   const deliveryOptions = opts.deliveryOptions ?? DELIVERY_OPTIONS;
   const totals = totalsById(items);
   const used = new Set<string>();
@@ -197,7 +201,11 @@ export function priceCart(items: readonly CartItemInput[], opts: { delivery?: De
   const productsSubtotalClp = lines.reduce((a, l) => a + l.subtotalClp, 0);
   const discountClp = lines.reduce((a, l) => a + l.discountClp, 0);
   const d = opts.delivery ? deliveryOptions[opts.delivery] : null;
-  const delivery = d && d.enabled ? { mode: d.mode, label: d.label, costClp: d.costClp, costText: d.costClp === null ? DELIVERY_PENDING_TEXT : formatCLP(d.costClp), location: d.location, carrier: d.carrier, coverage: d.coverage, leadTime: d.leadTime } : null;
+  // D1 · Despacho local: tarifa fija solo dentro de las comunas cubiertas (fuera de cobertura no hay costo ni total).
+  const covered = d?.mode === "local" ? coversCommune(d, opts.commune) : true;
+  const costText = (o: DeliveryOption) => (o.mode === "shipping" && o.costClp === null ? DELIVERY_QUOTE_TEXT : o.costClp === null ? DELIVERY_PENDING_TEXT : o.costClp === 0 ? "Gratis" : formatCLP(o.costClp));
+  const delivery = d && d.enabled ? { mode: d.mode, label: d.label, costClp: covered ? d.costClp : null, costText: covered ? costText(d) : "Fuera de cobertura", location: d.location, carrier: d.carrier, coverage: d.coverage, leadTime: d.leadTime, hours: d.hours ?? null, covered } : null;
+  const deliveryChoices = DELIVERY_MODES.map(m => deliveryOptions[m]).filter(o => o.enabled).map(o => ({ mode: o.mode, label: o.label, costText: costText(o), location: o.location, hours: o.hours ?? null, leadTime: o.leadTime, communes: [...(o.communes ?? [])] }));
   const totalClp = delivery && delivery.costClp !== null ? productsSubtotalClp + delivery.costClp : null;
   const t = taxBreakdown(totalClp ?? productsSubtotalClp);
 
@@ -211,6 +219,7 @@ export function priceCart(items: readonly CartItemInput[], opts: { delivery?: De
     if (l.personalization?.missing.length) blockers.push(`${l.name}: completa ${l.personalization.missing.join(" y ").toLowerCase()}.`);
   }
   if (!delivery) blockers.push("Elige una modalidad de entrega.");
+  else if (!delivery.covered) blockers.push(`${delivery.label}: la comuna indicada está fuera de cobertura.`);
   else if (delivery.costClp === null) blockers.push(`${delivery.label}: costo por definir. El costo debe informarse antes de confirmar la compra.`);
   if (delivery && delivery.mode === "pickup" && !delivery.location) blockers.push("Retiro presencial: lugar de retiro por definir.");
 
@@ -218,7 +227,7 @@ export function priceCart(items: readonly CartItemInput[], opts: { delivery?: De
     mode: "demo", checkoutEnabled: ONLINE_CHECKOUT_ENABLED, checkoutReady: blockers.length === 0, blockers,
     lines, itemCount: lines.reduce((a, l) => a + l.quantity, 0),
     productsSubtotalClp, productsSubtotalText: formatCLP(productsSubtotalClp), discountClp, discountText: discountClp > 0 ? formatCLP(discountClp) : null,
-    delivery, totalClp, totalText: totalClp === null ? null : formatCLP(totalClp),
+    delivery, deliveryChoices, totalClp, totalText: totalClp === null ? null : formatCLP(totalClp),
     tax: { base: totalClp === null ? "products" : "total", netText: formatCLP(t.netClp), ivaText: formatCLP(t.ivaClp), note: TAX_NOTE },
     shippingNote: getPublicOffer("SHIPPING").conditions[0], notice: CART_DEMO_NOTICE, totalProductsText: formatCLP(productsSubtotalClp),
   };

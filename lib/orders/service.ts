@@ -13,13 +13,20 @@ import { prisma } from "../prisma";
 import { assetKey, isAssetKey, type OrderAssetStorage, type UploadGrant } from "./asset-storage";
 import { ImageVerificationError, verifyImage, type VerifiedImage } from "./verify-image";
 import { effectivePrintDpi, sameAspect } from "./image-plan";
+import { DEFAULT_QUOTE_VALIDITY_DAYS, reviewPath, reviewToken } from "./delivery";
 import {
   UPLOAD_TOKEN_TTL_MS, canChangeOrderStatus, canChangeProduction, formatOrderNumber, hashToken, orderRetentionDays, orderYear, productionBlockers,
   type DesignReview, type LineDiagnostics, type OrderStatus, type PreparedOrder, type ProductionStatus,
 } from "./rules";
 
 export type PendingUpload = { sha256: string; type: string; bytes: number; grant: UploadGrant };
-export type CreatedOrder = { number: string; uploadToken: string | null; uploads: PendingUpload[]; duplicate: boolean };
+/** D1 · `reviewPath`: enlace privado y temporal para consultar y aceptar el total (se muestra al cliente; no se envía). */
+/** D1 · Enlace privado del pedido. Sin secreto configurado no hay enlace (falla cerrado), pero el pedido igual se registra. */
+function safeReviewPath(number: string, id: string, nonce: string | null) {
+  if (!nonce) return null;
+  try { return reviewPath(number, reviewToken(id, nonce)); } catch { return null; }
+}
+export type CreatedOrder = { number: string; uploadToken: string | null; uploads: PendingUpload[]; duplicate: boolean; reviewPath: string | null };
 const newToken = () => randomBytes(24).toString("base64url");
 const json = (v: unknown) => v as Prisma.InputJsonValue;
 
@@ -32,7 +39,7 @@ async function pendingUploads(storage: OrderAssetStorage, orderId: string): Prom
 }
 
 async function replay(storage: OrderAssetStorage, idempotencyKey: string, now: Date): Promise<CreatedOrder | null> {
-  const o = await prisma.publicOrder.findUnique({ where: { idempotencyKey }, select: { id: true, number: true, status: true } });
+  const o = await prisma.publicOrder.findUnique({ where: { idempotencyKey }, select: { id: true, number: true, status: true, reviewNonce: true } });
   if (!o) return null;
   // La clave de idempotencia (secreta, generada por el navegador) permite renovar el permiso de subida tras un corte.
   const uploads = o.status === "RECEIVED" ? await pendingUploads(storage, o.id) : [];
@@ -41,7 +48,7 @@ async function replay(storage: OrderAssetStorage, idempotencyKey: string, now: D
     uploadToken = newToken();
     await prisma.publicOrder.update({ where: { id: o.id }, data: { uploadTokenHash: hashToken(uploadToken), uploadTokenExpiresAt: new Date(now.getTime() + UPLOAD_TOKEN_TTL_MS) } });
   }
-  return { number: o.number, uploadToken, uploads, duplicate: true };
+  return { number: o.number, uploadToken, uploads, duplicate: true, reviewPath: safeReviewPath(o.number, o.id, o.reviewNonce) };
 }
 
 export async function createOrder(p: PreparedOrder, storage: OrderAssetStorage, now = new Date()): Promise<CreatedOrder> {
@@ -49,6 +56,10 @@ export async function createOrder(p: PreparedOrder, storage: OrderAssetStorage, 
   if (prior) return prior;
   const { buyer } = p.input;
   const uploadToken = p.assets.some(a => a.declared) ? newToken() : null;
+  // D1 · Enlace privado de revisión del total, con la vigencia configurada (7 días por defecto).
+  const validityDays = (await prisma.commerceDeliverySetting.findUnique({ where: { id: "default" }, select: { quoteValidityDays: true } }))?.quoteValidityDays ?? DEFAULT_QUOTE_VALIDITY_DAYS;
+  const reviewNonce = randomBytes(18).toString("base64url");
+  const d = p.priced.delivery;
   try {
     const id = await prisma.$transaction(async tx => {
       const year = orderYear(now);
@@ -59,7 +70,9 @@ export async function createOrder(p: PreparedOrder, storage: OrderAssetStorage, 
         data: {
           number: formatOrderNumber(year, last), idempotencyKey: p.input.idempotencyKey,
           buyerName: buyer.name, buyerEmail: buyer.email, buyerPhone: buyer.phone, deliveryMode: buyer.delivery,
-          shippingAddress: buyer.delivery === "shipping" ? json(buyer.address) : Prisma.JsonNull,
+          shippingAddress: buyer.delivery !== "pickup" ? json(buyer.address) : Prisma.JsonNull,
+          deliveryDetails: d ? json({ label: d.label, location: d.location, hours: d.hours ?? null, leadTime: d.leadTime, coverage: d.coverage }) : Prisma.JsonNull,
+          totalVersion: p.priced.totalClp === null ? 0 : 1, reviewNonce, reviewExpiresAt: new Date(now.getTime() + validityDays * 86400_000),
           documentType: buyer.document, invoice: buyer.document === "factura" ? json(buyer.invoice) : Prisma.JsonNull,
           productsSubtotalClp: p.priced.productsSubtotalClp, discountClp: p.priced.discountClp,
           shippingCostClp: p.priced.delivery?.costClp ?? null, totalClp: p.priced.totalClp,
@@ -89,7 +102,7 @@ export async function createOrder(p: PreparedOrder, storage: OrderAssetStorage, 
       return o.id;
     });
     const o = await prisma.publicOrder.findUniqueOrThrow({ where: { id }, select: { number: true } });
-    return { number: o.number, uploadToken, uploads: uploadToken ? await pendingUploads(storage, id) : [], duplicate: false };
+    return { number: o.number, uploadToken, uploads: uploadToken ? await pendingUploads(storage, id) : [], duplicate: false, reviewPath: safeReviewPath(o.number, id, reviewNonce) };
   } catch (e) {
     // Doble envío simultáneo: el otro ganó con la misma clave (el contador de este intento se revierte con la transacción).
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") { const r = await replay(storage, p.input.idempotencyKey, now); if (r) return r; }

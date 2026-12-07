@@ -15,7 +15,9 @@ import { LOCAL_FORMATS, localTemplateOf, renderLocalSvg } from "../../../../lib/
 import { isLocalProduct, localDraftOf, sanitizeLocalLineDesign } from "../../../../lib/physical-local/order";
 import { cartLabel } from "../../../../lib/cart/rules";
 import type { CartProductId } from "../../../../lib/cart/products";
-import { acceptResolutionAction, designReviewAction, orderStatusAction, productionAction } from "../actions";
+import { acceptResolutionAction, carrierAction, designReviewAction, orderStatusAction, productionAction, reviewLinkAction, shippingQuoteAction } from "../actions";
+import { chargeBlockers, deliveryLabel, totalStage } from "../../../../lib/orders/delivery";
+import { reviewLinkOf } from "../../../../lib/orders/delivery-service";
 import { Chip } from "../ui";
 
 export const dynamic = "force-dynamic";
@@ -77,7 +79,7 @@ export default async function PedidoPage({ params, searchParams }: { params: Pro
         <section className={box}>
           <h2 className="font-black">Comprador</h2>
           <p>{o.buyerName}<span className="block text-sm text-slate-500">{o.buyerEmail} · {o.buyerPhone}</span></p>
-          <p className="text-sm"><b>Entrega:</b> {o.deliveryMode === "shipping" ? "Despacho a domicilio" : "Retiro presencial"}{addr ? ` · ${addr.street} ${addr.number}${addr.unit ? `, ${addr.unit}` : ""}, ${addr.commune}, ${addr.region}` : ""}</p>
+          <p className="text-sm"><b>Entrega:</b> {deliveryLabel(o.deliveryMode)}{addr ? ` · ${addr.street} ${addr.number}${addr.unit ? `, ${addr.unit}` : ""}, ${addr.commune}, ${addr.region}` : ""}</p>
           <p className="text-sm"><b>Documento:</b> {o.documentType === "factura" ? `Factura · ${inv?.rut} · ${inv?.businessName} · ${inv?.activity} · ${inv?.address}` : "Boleta"}</p>
         </section>
         <section className={box}>
@@ -86,12 +88,56 @@ export default async function PedidoPage({ params, searchParams }: { params: Pro
             {o.lines.map(l => <tr key={l.id}><td className="py-1">{cartLabel(l.productId as CartProductId)} × {l.quantity}</td><td className="py-1 text-right">{formatCLP(l.unitClp)} c/u</td><td className="py-1 text-right font-bold">{formatCLP(l.subtotalClp)}</td></tr>)}
             <tr className="border-t"><td className="py-1">Subtotal productos</td><td /><td className="py-1 text-right font-bold">{formatCLP(o.productsSubtotalClp)}</td></tr>
             {o.discountClp > 0 && <tr><td className="py-1">{o.lines.some(l => l.productId === "LOCAL_MINI") ? "Descuentos (volumen y packs Mini)" : "Descuentos por volumen"}</td><td /><td className="py-1 text-right text-emerald-700">−{formatCLP(o.discountClp)}</td></tr>}
-            <tr><td className="py-1">Despacho</td><td /><td className="py-1 text-right">{o.shippingCostClp === null ? "Por definir" : formatCLP(o.shippingCostClp)}</td></tr>
+            <tr><td className="py-1">Despacho</td><td /><td className="py-1 text-right">{o.shippingCostClp === null ? (o.deliveryMode === "shipping" ? "Por cotizar" : "Por definir") : o.shippingCostClp === 0 ? "Gratis" : formatCLP(o.shippingCostClp)}</td></tr>
             <tr className="border-t"><td className="py-1 font-bold">Total</td><td /><td className="py-1 text-right font-black">{o.totalClp === null ? "Pendiente (despacho por definir)" : formatCLP(o.totalClp)}</td></tr>
           </tbody></table>
           <p className="text-xs text-slate-500">IVA incluido.</p>
         </section>
       </div>
+
+      {(() => {
+        // D1 · Despacho y total definitivo: cotización, transportista, enlace privado y bloqueos de cobro.
+        const stage = totalStage(o), charge = chargeBlockers(o);
+        const link = reviewLinkOf(o);
+        const abs = link ? `${process.env.NEXT_PUBLIC_APP_URL ?? ""}${link.path}` : "";
+        const phone = o.buyerPhone.replace(/\D/g, "");
+        const msg = `Hola ${o.buyerName.split(" ")[0]}, este es el enlace privado de tu pedido SmartNFC ${o.number} para revisar y aceptar el total definitivo: ${abs}`;
+        const editable = o.paymentStatus === "PENDING" && (o.status === "RECEIVED" || o.status === "CONFIRMED");
+        const STAGE = { closed: "Pedido cancelado", paid: "Pago registrado: total bloqueado", awaiting_quote: "Falta cotizar el despacho", expired: "Cotización vencida", to_accept: "Esperando aceptación del cliente", accepted: "Total aceptado por el cliente" } as const;
+        const inp = "rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-sm";
+        return (
+          <section className={box}>
+            <div className="flex flex-wrap items-center gap-2"><h2 className="font-black">Despacho y total definitivo</h2>
+              <Chip tone={stage === "accepted" ? "green" : stage === "expired" || stage === "closed" ? "red" : "amber"}>{STAGE[stage]}</Chip>
+              <Link href="/superadmin/pedidos/despacho" className="text-xs text-blue-600">Configurar despacho y retiro</Link></div>
+            <p className="text-sm">{deliveryLabel(o.deliveryMode)}{o.deliveryCarrier ? ` · Transportista: ${o.deliveryCarrier}` : ""} · Total versión {o.totalVersion}{o.totalAcceptedAt ? ` · aceptado ${fmt.format(o.totalAcceptedAt)} (${formatCLP(o.totalAcceptedClp ?? 0)}, versión ${o.totalAcceptedVersion})` : ""}{o.quoteExpiresAt ? ` · cotización vigente hasta ${fmt.format(o.quoteExpiresAt)}` : ""}</p>
+            {o.deliveryMode === "shipping" && editable && <form action={shippingQuoteAction} className="flex flex-wrap gap-2 items-end">
+              <input type="hidden" name="id" value={o.id} /><input type="hidden" name="version" value={o.totalVersion} />
+              <label className="grid text-xs gap-1">Costo de despacho (CLP, IVA incluido)<input name="cost" required inputMode="numeric" defaultValue={o.shippingCostClp ?? ""} className={inp} /></label>
+              <label className="grid text-xs gap-1">Transportista<input name="carrier" maxLength={80} defaultValue={o.deliveryCarrier ?? ""} className={inp} /></label>
+              <button className={`${btn} bg-blue-600 text-white`}>{o.shippingCostClp === null ? "Asignar costo y calcular total" : "Cambiar cotización (requiere nueva aceptación)"}</button>
+            </form>}
+            {o.deliveryMode !== "shipping" && o.status !== "CANCELLED" && <form action={carrierAction} className="flex flex-wrap gap-2 items-end">
+              <input type="hidden" name="id" value={o.id} />
+              <label className="grid text-xs gap-1">Transportista (opcional)<input name="carrier" maxLength={80} defaultValue={o.deliveryCarrier ?? ""} className={inp} /></label>
+              <button className={`${btn} border border-slate-300`}>Guardar transportista</button>
+            </form>}
+            {!editable && o.status !== "CANCELLED" && <p className="text-xs text-slate-500">El pago ya fue registrado o el pedido está cerrado: el total no se puede modificar.</p>}
+            {!link && o.reviewNonce && o.status !== "CANCELLED" && <p role="alert" className="rounded-xl border border-red-300 bg-red-50 dark:bg-red-500/10 p-3 text-sm text-red-800 dark:text-red-200"><b>Falta configurar el secreto de enlaces privados</b> (ORDER_LINK_SECRET o NEXTAUTH_SECRET). El pedido está guardado, pero no se puede generar su enlace: el cliente no puede aceptar el total y el cobro queda bloqueado.</p>}
+            {link && o.status !== "CANCELLED" && <div className="rounded-xl bg-slate-50 dark:bg-slate-800/40 p-3 text-sm space-y-1">
+              <p><b>Enlace privado del cliente</b> (vence {link.expiresAt ? fmt.format(link.expiresAt) : "—"}). No se envía automáticamente.</p>
+              <p className="font-mono text-xs break-all">{abs}</p>
+              <div className="flex flex-wrap gap-2">
+                {phone && <a className={`${btn} bg-emerald-600 text-white`} target="_blank" rel="noopener noreferrer" href={`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`}>Abrir WhatsApp para compartir</a>}
+                <form action={reviewLinkAction}><input type="hidden" name="id" value={o.id} /><button className={`${btn} border border-slate-300`}>Regenerar enlace (invalida el anterior)</button></form>
+              </div>
+            </div>}
+            <div className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-500/10 p-3 text-sm">
+              <p className="font-bold text-amber-900 dark:text-amber-200">Cobro bloqueado (chargeBlockers)</p>
+              <ul className="list-disc pl-5 text-amber-900 dark:text-amber-100">{charge.map(b => <li key={b}>{b}</li>)}</ul>
+            </div>
+          </section>);
+      })()}
 
       {o.lines.map((l, i) => {
         // L3 · Soporte de acrílico: mismo dibujador que Studio Local, con guías de fabricación y QR de muestra.

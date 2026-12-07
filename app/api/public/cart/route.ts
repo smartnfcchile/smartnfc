@@ -35,5 +35,8 @@ export async function POST(request: Request) {
   const v = validateCartInput(body);
   if (!v.ok) return NextResponse.json({ errors: v.errors }, { status: 400, headers: noStore });
   const ctx = await ownershipContext((body as { replacementUnits?: unknown }).replacementUnits);
-  return NextResponse.json({ cart: priceCart(v.items, { delivery: v.delivery, ctx }) }, { status: 200, headers: noStore });
+  // D1 · Modalidades según la configuración vigente (Superadmin). Sin base disponible: valores por defecto (retiro y local
+  // deshabilitados). La comuna solo se usa para la cobertura del despacho local; no se guarda ni se registra.
+  const deliveryOptions = await import("../../../../lib/orders/delivery-service").then(m => m.loadDeliveryOptions()).catch(() => undefined);
+  return NextResponse.json({ cart: priceCart(v.items, { delivery: v.delivery, commune: v.commune, ctx, deliveryOptions }) }, { status: 200, headers: noStore });
 }

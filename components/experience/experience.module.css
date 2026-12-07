@@ -1,0 +1,53 @@
+/* SmartNFC Experience (E1). Mobile-first, fondo azul marino de marca. */
+.page { min-height: 100dvh; background: #07101F; color: #F8FAFC; font-family: var(--font-geist-sans); }
+.hero { position: relative; overflow: hidden; padding: 28px 20px 44px; max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.hero::before { content: ""; position: absolute; inset: -40% -20% auto; height: 120%; background: radial-gradient(closest-side, rgba(37,99,235,.35), transparent); z-index: 0; pointer-events: none; }
+.hero > * { position: relative; z-index: 1; }
+.kicker { margin-top: 28px; display: inline-flex; align-items: center; gap: 8px; width: fit-content; padding: 6px 12px; border-radius: 999px; background: rgba(37,99,235,.18); border: 1px solid rgba(96,165,250,.35); color: #93C5FD; font-size: .85rem; font-weight: 600; letter-spacing: .02em; }
+.title { font-size: clamp(2rem, 7vw, 3.4rem); line-height: 1.08; font-weight: 800; letter-spacing: -.02em; max-width: 16ch; margin: 0; }
+.lead { color: #CBD5E1; font-size: 1.05rem; line-height: 1.55; max-width: 52ch; margin: 0; }
+.heroCtas { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
+.btnPrimary, .btnGhost, .btnWa { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 20px; border-radius: 12px; font-weight: 700; font-size: 1rem; text-decoration: none; cursor: pointer; font-family: inherit; }
+.btnPrimary { background: #2563EB; color: #fff; border: 0; }
+.btnWa { background: #16A34A; color: #fff; border: 0; }
+.btnGhost { background: #162033; color: #F8FAFC; border: 1px solid #263247; }
+.btnPrimary:hover { background: #1D4ED8; } .btnWa:hover { background: #15803D; } .btnGhost:hover { border-color: #3B4A63; }
+.btnPrimary:focus-visible, .btnGhost:focus-visible, .btnWa:focus-visible, .cardCta:focus-visible, .socialLink:focus-visible { outline: 3px solid #93C5FD; outline-offset: 2px; }
+
+.section, .contact { max-width: 1080px; margin: 0 auto; padding: 8px 20px 48px; }
+.h2 { font-size: 1.6rem; font-weight: 800; margin: 0 0 18px; letter-spacing: -.01em; }
+.grid { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; grid-template-columns: 1fr; }
+@media (min-width: 700px) { .grid { grid-template-columns: 1fr 1fr; } .hero { padding: 36px 32px 64px; } .section, .contact { padding-left: 32px; padding-right: 32px; } }
+.card { background: #0F172A; border: 1px solid #263247; border-radius: 18px; overflow: hidden; display: flex; flex-direction: column; }
+.media { position: relative; aspect-ratio: 16 / 10; background: #162033; }
+.img { object-fit: cover; }
+.imgTop { object-position: 50% 20%; }
+.logo { align-self: flex-start; }
+.num { position: absolute; top: 12px; left: 12px; width: 34px; height: 34px; border-radius: 50%; background: rgba(7,16,31,.8); border: 1px solid rgba(255,255,255,.25); display: grid; place-items: center; font-weight: 800; }
+.body { padding: 18px 18px 20px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.tag { color: #60A5FA; font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.h3 { font-size: 1.3rem; font-weight: 800; margin: 0; }
+.text { color: #CBD5E1; line-height: 1.5; margin: 0 0 6px; flex: 1; }
+.cardCta { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: #fff; background: #2563EB; border-radius: 10px; padding: 0 16px; width: fit-content; font-weight: 700; text-decoration: none; }
+.cardCtaOff { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 44px; color: #64748B; background: #162033; border: 1px dashed #334155; border-radius: 10px; padding: 6px 16px; width: fit-content; font-weight: 700; cursor: not-allowed; }
+.pending { font-style: normal; font-size: .75rem; font-weight: 700; color: #FBBF24; background: rgba(251,191,36,.12); border: 1px solid rgba(251,191,36,.35); padding: 2px 8px; border-radius: 999px; }
+
+.contact { padding-top: 32px; padding-bottom: 40px; border-top: 1px solid #1E293B; display: flex; flex-direction: column; gap: 12px; }
+.contact .h2 { margin-bottom: 0; }
+.social { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
+.socialLink { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 12px; background: #0F172A; border: 1px solid #263247; color: #E2E8F0; text-decoration: none; font-weight: 600; }
+.socialLink:hover { border-color: #3B4A63; }
+
+.footer { max-width: 1080px; margin: 0 auto; padding: 24px 20px 40px; border-top: 1px solid #1E293B; display: flex; flex-direction: column; gap: 10px; color: #94A3B8; font-size: .9rem; }
+.footer p { margin: 0; } .footer a { color: #CBD5E1; }
+
+/* E1.1: hero con ilustración, título destacado y tamaños fijos del logo (evita la advertencia de proporción de next/image
+   sin modificar SiteLogo: ancho = atributo width calculado por SiteLogo, 28px→123, 20px→88). */
+.logoHero img { width: 123px !important; height: 28px !important; }
+.logoFoot img { width: 88px !important; height: 20px !important; }
+.heroGrid { display: grid; gap: 24px; align-items: center; grid-template-columns: 1fr; }
+.heroCopy { display: flex; flex-direction: column; gap: 14px; }
+.heroArt { width: 100%; max-width: 340px; height: auto; justify-self: center; }
+@media (min-width: 860px) { .heroGrid { grid-template-columns: 1.15fr .85fr; } .heroArt { max-width: 420px; } }
+.titleHi { display: block; margin-top: 6px; background: linear-gradient(90deg, #60A5FA, #A5F3FC); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.title { max-width: 20ch; }

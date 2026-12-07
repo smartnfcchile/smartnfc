@@ -1,33 +1,71 @@
 # C3b.2 · Prueba real controlada de Vercel Blob privado (preparada, NO ejecutada)
 
-Requiere autorización explícita del propietario. Solo datos y archivos ficticios.
+Requiere autorización explícita del propietario para push y despliegue de Preview. Solo datos y archivos ficticios.
+Credenciales: las crea y carga el propietario en los paneles. Nunca se imprimen en consola, código, Git ni chat.
 
-## Condiciones
-- Almacén nuevo e independiente **`smartnfc-orders-test`**, acceso **privado**, conectado solo al entorno **Preview**.
-- Preview aislado: `DATABASE_URL` de una base desechable (nunca Neon productiva), `ORDERS_ENABLED=1`, datos ficticios.
-- Presupuesto objetivo: consumo adicional < USD 1. Spend Management solo con **notificación** (sin pausa automática de producción).
-- Credenciales: las crea el propietario en el panel de Vercel. Nunca se imprimen en consola, código, Git ni chat.
+## 1. Neon: proyecto de pruebas independiente (panel de Neon)
+1. **New Project** (plan gratuito), nombre `smartnfc-preview-tests`. No es una rama del proyecto productivo y no se
+   importa ni copia ningún dato.
+2. Región cercana al proyecto de Vercel. PostgreSQL de la misma versión mayor que producción.
+3. Base `smartnfc_preview`, rol propio (no reutilizar el rol ni la contraseña de producción).
+4. Copiar dos cadenas: **pooled** (para `DATABASE_URL`) y **direct** (para `DIRECT_URL`), con `sslmode=require`.
+5. **No** conectar este proyecto mediante la integración Neon ↔ Vercel: se carga a mano solo en Preview (la
+   integración crea variables en varios entornos y ramas de base automáticas).
+6. Las migraciones se aplican a esta base solo con aprobación posterior (`prisma migrate deploy` apuntando a ella).
 
-## Variables (solo Preview, marcadas como sensibles)
-| Variable | Valor |
-|---|---|
-| `ORDER_ASSETS_BACKEND` | `blob` |
-| `ORDER_BLOB_STORE_ID` | id del almacén `smartnfc-orders-test` |
-| `ORDER_BLOB_READ_WRITE_TOKEN` | token de lectura/escritura de **ese** almacén |
-| `ORDER_LINK_SECRET` | secreto aleatorio propio del Preview |
+## 2. Vercel Blob: almacén único `smartnfc-orders` (panel de Vercel → Storage)
+1. Crear el almacén `smartnfc-orders` con acceso **Private**.
+2. Si el panel ofrece conectarlo al proyecto y crear `BLOB_READ_WRITE_TOKEN` / `BLOB_STORE_ID`: **no** usar esos nombres
+   (pertenecen al almacén público existente). Copiar el *Store ID* y el *Read-Write Token* y cargarlos como `ORDER_BLOB_*`.
+3. Prefijos: Preview `preview/orders/`, producción `orders/`. El código rechaza cualquier ruta fuera del prefijo del
+   entorno y Preview no puede usar `orders/`.
 
-El adaptador falla cerrado si faltan, si el token no corresponde al almacén o si coinciden con el almacén público
-(`BLOB_READ_WRITE_TOKEN` / `BLOB_STORE_ID`), que nunca se usa como respaldo.
+## 3. Variables del proyecto en Vercel (Settings → Environment Variables)
+Alcance de todas: **Preview** + rama **`feat/c2a-studio-publico`** (las de rama prevalecen sobre las generales de Preview).
+Marcar como **Sensitive** las indicadas.
 
-## Verificaciones
-1. Subida directa: PNG con transparencia y foto JPG grande (~10 MB, original conservado).
-2. Permiso de subida con ruta, tipo o peso alterados: rechazado.
+| Variable | Valor | Sensible |
+|---|---|---|
+| `DATABASE_URL` | cadena pooled de `smartnfc-preview-tests` | sí |
+| `DIRECT_URL` | cadena direct de `smartnfc-preview-tests` | sí |
+| `ORDERS_ENABLED` | `1` | no |
+| `NEXT_PUBLIC_CART_ENABLED` | `1` | no |
+| `ORDER_ASSETS_BACKEND` | `blob` | no |
+| `ORDER_ASSETS_PREFIX` | `preview/orders/` | no |
+| `ORDER_BLOB_STORE_ID` | Store ID de `smartnfc-orders` | sí |
+| `ORDER_BLOB_READ_WRITE_TOKEN` | Read-Write Token de `smartnfc-orders` | sí |
+| `ORDER_LINK_SECRET` | aleatorio propio (≥ 32 caracteres) | sí |
+| `NEXTAUTH_SECRET` | aleatorio propio, distinto del de producción | sí |
+| `IP_HASH_SECRET`, `CRON_SECRET`, `PET_ACTIVATION_PEPPER` | aleatorios propios | sí |
+| `NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL` | URL estable del Preview de la rama | no |
+| `RESEND_API_KEY` | `disabled` | no |
+| `BLOB_READ_WRITE_TOKEN`, `BLOB_STORE_ID` | `disabled` (el Preview no escribe en el almacén público) | no |
+| `SMARTNFC_PRODUCTION_EMAIL`, `LOCAL_REPORT_SUPPORT_EMAIL` | vacío | no |
+| `LOCAL_REPORT_EMAIL_MODE` | modo laboratorio | no |
+
+No definir en Preview: `COMMERCIAL_RETENTION_EXECUTE_ENABLED`, `SMARTNFC_MET_UV_ENABLED`, `EMAIL_LAB_OUTBOX_FILE`.
+
+### Revisar antes del despliegue (herencias)
+- Que **ninguna** variable de la integración Neon de producción (`DATABASE_URL`, `DIRECT_URL`, `POSTGRES_*`, `PG*`,
+  `DATABASE_URL_UNPOOLED`, `NEON_*`) quede con alcance Preview sin ser sobrescrita por la de la rama. Si la integración
+  las crea para todos los entornos, quitar el entorno Preview de esas variables.
+- **OIDC de Vercel**: el adaptador de pedidos usa siempre el token explícito `ORDER_BLOB_READ_WRITE_TOKEN` (tiene
+  prioridad sobre OIDC y `BLOB_*`); no se usa el permiso automático del proyecto para pedidos.
+- **Deployment Protection**: Vercel Authentication activa en Preview.
+- Ningún dominio de producción asignado a la rama; el Preview no se promueve a producción.
+- **Spend Management**: notificación con monto bajo (objetivo de la prueba < USD 1), **sin** pausa automática.
+
+## 4. Verificaciones de la prueba
+1. Subida directa: PNG con transparencia y foto JPG grande (~10 MB, original conservado), bajo `preview/orders/`.
+2. Permiso de subida con ruta (incluida una de `orders/`), tipo o peso alterados: rechazado.
 3. `/complete`: descarga, validación con sharp y huella SHA-256; archivo compartido entre líneas guardado una vez.
 4. Privacidad: sin sesión `/api/superadmin/orders/assets/<id>` responde 403; el objeto no tiene URL pública.
-5. Archivos grandes: descarga de un original > 4,5 MB y exportación PDF/SVG grandes por streaming, íntegros (huella).
-6. Credenciales inválidas o del almacén público: el pedido no se registra como recibido y el servicio responde no disponible.
-7. Limpieza: purga explícita de pedidos ficticios y huérfanos; `list("orders/")` vacío al terminar.
-8. Consumo: revisar el uso del almacén en el panel (operaciones, almacenamiento, transferencia).
+5. Archivos grandes: descarga de un original > 4,5 MB y exportación PDF/SVG grandes por streaming, íntegros.
+6. Credenciales del almacén público o prefijo `orders/` en Preview: servicio no disponible (falla cerrado).
+7. Limpieza: solo purga de pedidos ficticios del Preview (la limpieza general de huérfanos está bloqueada fuera de
+   producción); al terminar, `preview/orders/` vacío y `orders/` intacto.
+8. Consumo en el panel del almacén (operaciones, almacenamiento, transferencia).
 
-## Cierre
-Eliminar los objetos (sin costo) y el almacén de prueba, o dejarlo vacío y desconectado. Retirar las variables del Preview.
+## 5. Cierre
+Eliminar los objetos de `preview/orders/` (sin costo). Retirar o deshabilitar las variables de la rama. El almacén
+`smartnfc-orders` queda para producción (`orders/`), que se conecta solo en el despliegue definitivo autorizado.

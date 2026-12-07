@@ -3,7 +3,7 @@
 // - Acceso privado: los archivos no tienen URL pública; SUPERADMIN los lee por la ruta autenticada.
 // - Subida directa del navegador con permiso temporal (handleUpload): ruta exacta, tipo PNG/JPG, peso máximo, sin sufijo
 //   aleatorio y sin sobrescribir. El archivo queda «pendiente» hasta que el servidor lo descarga y lo valida.
-import { StorageUnavailableError, type OrderAssetStorage, type StoredObject } from "./asset-storage";
+import { ASSET_PREFIXES, StorageUnavailableError, resolveAssetPrefix, scopedStorage, type AssetPrefix, type OrderAssetStorage, type StoredObject } from "./asset-storage";
 
 export type BlobClient = {
   put(pathname: string, body: Uint8Array, opts: { access: "private"; contentType: string; addRandomSuffix: false; allowOverwrite: boolean }): Promise<unknown>;
@@ -63,12 +63,13 @@ async function readAll(stream: ReadableStream<Uint8Array>): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-export function blobStorage(client?: BlobClient, env: NodeJS.ProcessEnv = process.env): OrderAssetStorage {
-  // Sin cliente inyectado (pruebas), las credenciales se validan ANTES de cualquier operación: falla cerrado.
+export function blobStorage(client?: BlobClient, env: NodeJS.ProcessEnv = process.env, prefix?: AssetPrefix): OrderAssetStorage {
+  // Sin cliente inyectado (pruebas), credenciales y prefijo se validan ANTES de cualquier operación: falla cerrado.
   const cfg = client ? null : privateBlobConfig(env);
+  const scope = prefix ?? (client ? ASSET_PREFIXES.production : resolveAssetPrefix(env));
   let c: Promise<BlobClient> | null = client ? Promise.resolve(client) : null;
   const cli = () => (c ??= defaultClient(cfg!));
-  return {
+  return scopedStorage({
     name: "vercel-blob-private",
     async put(key, bytes, contentType) { await (await cli()).put(key, bytes, { access: "private", contentType, addRandomSuffix: false, allowOverwrite: true }); },
     async get(key) {
@@ -91,7 +92,7 @@ export function blobStorage(client?: BlobClient, env: NodeJS.ProcessEnv = proces
       return out;
     },
     uploadGrant(key) { return { mode: "direct", pathname: key, handleUploadUrl: "/api/public/orders/assets/blob" }; },
-  };
+  }, scope);
 }
 
 /** Reglas del permiso temporal de subida directa (se usan en onBeforeGenerateToken de handleUpload). */

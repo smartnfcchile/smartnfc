@@ -10,7 +10,7 @@
 import { randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../prisma";
-import { assetKey, isAssetKey, type OrderAssetStorage, type UploadGrant } from "./asset-storage";
+import { ASSET_PREFIXES, StorageUnavailableError, assetKey, isAssetKey, type AssetPrefix, type OrderAssetStorage, type UploadGrant } from "./asset-storage";
 import { ImageVerificationError, verifyImage, type VerifiedImage } from "./verify-image";
 import { effectivePrintDpi, sameAspect } from "./image-plan";
 import { DEFAULT_QUOTE_VALIDITY_DAYS, reviewPath, reviewToken } from "./delivery";
@@ -34,7 +34,7 @@ const json = (v: unknown) => v as Prisma.InputJsonValue;
 async function pendingUploads(storage: OrderAssetStorage, orderId: string): Promise<PendingUpload[]> {
   const rows = await prisma.publicOrderAsset.findMany({ where: { orderId, status: "PENDING", expectedSha256: { not: null } }, select: { expectedSha256: true, mimeType: true, bytes: true } });
   const seen = new Map<string, PendingUpload>();
-  for (const r of rows) if (!seen.has(r.expectedSha256!)) seen.set(r.expectedSha256!, { sha256: r.expectedSha256!, type: r.mimeType!, bytes: r.bytes!, grant: storage.uploadGrant(assetKey(orderId, r.expectedSha256!, r.mimeType!)) });
+  for (const r of rows) if (!seen.has(r.expectedSha256!)) seen.set(r.expectedSha256!, { sha256: r.expectedSha256!, type: r.mimeType!, bytes: r.bytes!, grant: storage.uploadGrant(assetKey(orderId, r.expectedSha256!, r.mimeType!, storage.prefix)) });
   return [...seen.values()];
 }
 
@@ -144,7 +144,7 @@ export async function receiveAsset(storage: OrderAssetStorage, number: string, t
   if (rows.every(r => r.status === "RECEIVED")) return { sha256, duplicate: true, pending: 0 };
   let v: VerifiedImage;
   try { v = await verifyImage(bytes, { sha256, type: rows[0].mimeType ?? undefined }); } catch (e) { throw e instanceof ImageVerificationError ? new AssetRejectedError(e.message, e.status) : e; }
-  const key = assetKey(orderId, sha256, v.type);
+  const key = assetKey(orderId, sha256, v.type, storage.prefix);
   try {
     if (v.type !== rows[0].mimeType || v.width !== rows[0].storedWidth || v.height !== rows[0].storedHeight) throw new ImageVerificationError("El archivo no corresponde a la imagen declarada del diseño.", 422);
     await storage.put(key, bytes, v.type);
@@ -156,7 +156,7 @@ export async function receiveAsset(storage: OrderAssetStorage, number: string, t
 export async function completeDirectUpload(storage: OrderAssetStorage, number: string, token: string, sha256: string, now = new Date()) {
   const { orderId, rows } = await authorize(number, token, sha256, now);
   if (rows.every(r => r.status === "RECEIVED")) return { sha256, duplicate: true, pending: 0 };
-  const key = assetKey(orderId, sha256, rows[0].mimeType ?? "");
+  const key = assetKey(orderId, sha256, rows[0].mimeType ?? "", storage.prefix);
   const bytes = await storage.get(key);
   if (!bytes) throw new AssetRejectedError("El archivo aún no llega al almacenamiento.", 409);
   try {
@@ -169,12 +169,13 @@ export async function completeDirectUpload(storage: OrderAssetStorage, number: s
 }
 
 /** Permiso de subida directa: ruta exacta de un archivo esperado y pendiente del pedido (onBeforeGenerateToken). */
-export async function directUploadTarget(number: string, token: string, pathname: string, now = new Date()) {
-  const m = /^orders\/([a-z0-9]{8,40})\/([a-f0-9]{64})\.(png|jpg)$/.exec(pathname);
+export async function directUploadTarget(number: string, token: string, pathname: string, now = new Date(), prefix: AssetPrefix = ASSET_PREFIXES.production) {
+  // C3b.2 · Solo rutas dentro del prefijo autorizado del entorno.
+  const m = isAssetKey(pathname, prefix) ? /^(?:preview\/)?orders\/([a-z0-9]{8,40})\/([a-f0-9]{64})\.(png|jpg)$/.exec(pathname) : null;
   if (!m) throw new AssetRejectedError("Ruta no válida.", 400);
   const { orderId, rows } = await authorize(number, token, m[2], now);
   const r = rows.find(x => x.status === "PENDING");
-  if (orderId !== m[1] || !r || assetKey(orderId, m[2], r.mimeType ?? "") !== pathname) throw new AssetRejectedError("Archivo no esperado en este pedido.", 404);
+  if (orderId !== m[1] || !r || assetKey(orderId, m[2], r.mimeType ?? "", prefix) !== pathname) throw new AssetRejectedError("Archivo no esperado en este pedido.", 404);
   return { contentType: r.mimeType!, maxBytes: r.bytes!, validUntil: new Date(Math.min(now.getTime() + 15 * 60_000, now.getTime() + UPLOAD_TOKEN_TTL_MS)) };
 }
 
@@ -304,10 +305,14 @@ export async function storageSummary(orderId?: string) {
  * en C3b.1: se ejecuta solo de forma explícita.
  */
 export async function findOrphanObjects(storage: OrderAssetStorage, now = new Date(), graceMs = orphanGraceMs()) {
-  const objects = (await storage.list("orders/")).filter(o => isAssetKey(o.key));
+  // C3b.2 · La limpieza GENERAL de huérfanos solo corre con el prefijo de producción: nunca desde Preview, cuya base no
+  // conoce los archivos de producción y los trataría como huérfanos.
+  if (storage.prefix !== ASSET_PREFIXES.production || (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production"))
+    throw new StorageUnavailableError("La limpieza general de huérfanos está deshabilitada fuera de producción.");
+  const objects = (await storage.list(storage.prefix)).filter(o => isAssetKey(o.key, storage.prefix));
   const used = new Set((await prisma.publicOrderAsset.findMany({ where: { storageKey: { not: null } }, select: { storageKey: true } })).map(r => r.storageKey!));
   const active = await prisma.publicOrderAsset.findMany({ where: { status: "PENDING", expectedSha256: { not: null }, order: { uploadTokenExpiresAt: { gt: now } } }, select: { orderId: true, expectedSha256: true, mimeType: true } });
-  for (const a of active) used.add(assetKey(a.orderId, a.expectedSha256!, a.mimeType!));
+  for (const a of active) used.add(assetKey(a.orderId, a.expectedSha256!, a.mimeType!, storage.prefix));
   return objects.filter(o => !used.has(o.key) && now.getTime() - o.uploadedAt.getTime() > graceMs);
 }
 export const orphanGraceMs = (env: NodeJS.ProcessEnv = process.env) => { const h = Number(env.ORDER_ORPHAN_GRACE_HOURS); return (Number.isFinite(h) && h >= 1 && h <= 720 ? h : 48) * 3600_000; };

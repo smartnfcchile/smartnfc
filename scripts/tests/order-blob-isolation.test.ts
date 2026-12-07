@@ -13,10 +13,10 @@ import { card, img, orderBody } from "./helpers/order-fixtures";
 // Valores FICTICIOS con el formato del proveedor (no son credenciales reales).
 const PRIV_TOKEN = "vercel_blob_rw_PrivStore0001_" + "f".repeat(30);
 const PUB_TOKEN = "vercel_blob_rw_PubStore00001_" + "e".repeat(30);
-const OK = { ORDER_BLOB_STORE_ID: "store_PrivStore0001", ORDER_BLOB_READ_WRITE_TOKEN: PRIV_TOKEN, BLOB_READ_WRITE_TOKEN: PUB_TOKEN, BLOB_STORE_ID: "store_PubStore00001" } as NodeJS.ProcessEnv;
+const OK = { ORDER_BLOB_STORE_ID: "store_PrivStore0001", ORDER_BLOB_READ_WRITE_TOKEN: PRIV_TOKEN, BLOB_READ_WRITE_TOKEN: PUB_TOKEN, BLOB_STORE_ID: "store_PubStore00001" } as unknown as NodeJS.ProcessEnv;
 const fails = (env: Record<string, string | undefined>, re: RegExp) => {
   let err: unknown;
-  try { privateBlobConfig(env as NodeJS.ProcessEnv); } catch (e) { err = e; }
+  try { privateBlobConfig(env as unknown as NodeJS.ProcessEnv); } catch (e) { err = e; }
   assert.ok(err instanceof StorageUnavailableError, `debe fallar cerrado: ${JSON.stringify(Object.keys(env))}`);
   assert.match((err as Error).message, re);
   assert.ok(!(err as Error).message.includes("vercel_blob_rw"), "el mensaje nunca incluye credenciales");
@@ -34,13 +34,14 @@ test("credenciales propias: exige ORDER_BLOB_*, coherencia token↔almacén y nu
   fails({ ORDER_BLOB_STORE_ID: "store_PrivStore0001", ORDER_BLOB_READ_WRITE_TOKEN: PRIV_TOKEN, BLOB_STORE_ID: "PrivStore0001" }, /almacén público/);
   fails({ ORDER_BLOB_STORE_ID: "store_PrivStore0001", ORDER_BLOB_READ_WRITE_TOKEN: PRIV_TOKEN, BLOB_READ_WRITE_TOKEN: PRIV_TOKEN }, /almacén público/);
   assert.equal(directUploadToken(OK), PRIV_TOKEN);
-  assert.throws(() => directUploadToken({ BLOB_READ_WRITE_TOKEN: PUB_TOKEN } as NodeJS.ProcessEnv), StorageUnavailableError, "permiso de subida sin fallback al público");
+  assert.throws(() => directUploadToken({ BLOB_READ_WRITE_TOKEN: PUB_TOKEN } as unknown as NodeJS.ProcessEnv), StorageUnavailableError, "permiso de subida sin fallback al público");
 });
 
 test("sin fallback: el backend blob sin ORDER_BLOB_* falla cerrado aunque existan BLOB_* y OIDC", async () => {
-  await assert.rejects(resolveOrderAssetStorage({ ORDER_ASSETS_BACKEND: "blob", BLOB_READ_WRITE_TOKEN: PUB_TOKEN, BLOB_STORE_ID: "store_PubStore00001", VERCEL_OIDC_TOKEN: "oidc.ficticio" } as NodeJS.ProcessEnv), StorageUnavailableError);
-  assert.equal((await resolveOrderAssetStorage({ ...OK, ORDER_ASSETS_BACKEND: "blob" })).name, "vercel-blob-private");
-  assert.throws(() => blobStorage(undefined, { BLOB_READ_WRITE_TOKEN: PUB_TOKEN } as NodeJS.ProcessEnv), StorageUnavailableError, "valida antes de cualquier operación");
+  await assert.rejects(resolveOrderAssetStorage({ ORDER_ASSETS_BACKEND: "blob", BLOB_READ_WRITE_TOKEN: PUB_TOKEN, BLOB_STORE_ID: "store_PubStore00001", VERCEL_OIDC_TOKEN: "oidc.ficticio" } as unknown as NodeJS.ProcessEnv), StorageUnavailableError);
+  // C3b.2 (aprobado): con Blob también se exige el prefijo explícito del entorno.
+  assert.equal((await resolveOrderAssetStorage({ ...OK, ORDER_ASSETS_BACKEND: "blob", ORDER_ASSETS_PREFIX: "orders/" })).name, "vercel-blob-private");
+  assert.throws(() => blobStorage(undefined, { BLOB_READ_WRITE_TOKEN: PUB_TOKEN } as unknown as NodeJS.ProcessEnv), StorageUnavailableError, "valida antes de cualquier operación");
 });
 
 test("cada operación del SDK recibe el token privado explícito (nunca resuelve BLOB_* ni OIDC)", async () => {

@@ -11,8 +11,9 @@ export async function POST(request: Request) {
   const { handleUpload } = await import("@vercel/blob/client");
   const { AssetRejectedError, directUploadTarget } = await import("../../../../../../lib/orders/service");
   const { directUploadConstraints, directUploadToken } = await import("../../../../../../lib/orders/blob-storage");
-  let token: string;
-  try { token = directUploadToken(); } catch { return NextResponse.json({ error: "No disponible." }, { status: 503, headers: noStore }); }
+  const { resolveAssetPrefix } = await import("../../../../../../lib/orders/asset-storage");
+  let token: string, prefix: ReturnType<typeof resolveAssetPrefix>;
+  try { token = directUploadToken(); prefix = resolveAssetPrefix(); } catch { return NextResponse.json({ error: "No disponible." }, { status: 503, headers: noStore }); }
   try {
     const body = await request.json();
     const r = await handleUpload({
@@ -20,7 +21,7 @@ export async function POST(request: Request) {
       onBeforeGenerateToken: async (pathname, clientPayload) => {
         const p = JSON.parse(clientPayload ?? "{}") as { number?: string; token?: string };
         if (!ORDER_NUMBER.test(p.number ?? "") || !/^[A-Za-z0-9_-]{20,64}$/.test(p.token ?? "")) throw new AssetRejectedError("Solicitud no válida.", 400);
-        const t = await directUploadTarget(p.number!, p.token!, pathname);
+        const t = await directUploadTarget(p.number!, p.token!, pathname, new Date(), prefix);
         return directUploadConstraints(t.contentType, t.maxBytes, t.validUntil);
       },
       onUploadCompleted: async () => { /* la validación ocurre en /complete (no depende del aviso del proveedor) */ },

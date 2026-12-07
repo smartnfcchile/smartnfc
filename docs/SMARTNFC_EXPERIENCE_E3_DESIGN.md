@@ -17,7 +17,7 @@ Conclusión: tablas propias, pequeñas y **no multiempresa** (es analítica inte
 
 ## 2. URLs e identificador
 
-- `/experiencia/001` … `/experiencia/060`: ruta `app/experiencia/[code]/page.tsx`, código `^\d{3,4}$` (lotes futuros 061…9999). Las rutas estáticas `perfil`, `sakura`, `uv`, `hipolito` tienen prioridad sobre el segmento dinámico.
+- `/experiencia/001` … `/experiencia/060`: ruta `app/experiencia/[code]/page.tsx`, código `^(00[1-9]|0[1-9]\d|[1-9]\d{2}|[1-9]\d{3})$` (001…999 y 1000…9999; excluye 000 y ceros iniciales adicionales) (lotes futuros 061…9999). Las rutas estáticas `perfil`, `sakura`, `uv`, `hipolito` tienen prioridad sobre el segmento dinámico.
 - **Una sola landing**: el componente actual de `/experiencia` se extrae y recibe `k`. `generateStaticParams` + ISR: la página **no consulta la base al renderizar** (rápida y sin costo por visita).
 - `canonical` siempre `/experiencia`; `noindex`.
 - Código inexistente o inactivo: se muestra la landing general (nunca 404, nunca mensajes administrativos) y el evento se registra como general.
@@ -89,7 +89,7 @@ Sin FK de `ExperienceEvent` a `ExperienceKeychain` con borrado en cascada: los l
 ## 4. Registro de eventos
 
 - `POST /api/experience/events` (Node), cuerpo `{ v, type, target, k? }`, respuesta `204`. Envío con `navigator.sendBeacon` (fallback `fetch keepalive`).
-- Validación estricta: enums cerrados, `target` de lista blanca por tipo, `v` UUID, `k` `^\d{3,4}$`; `Origin` del propio sitio; cuerpo ≤ 1 KB.
+- Validación estricta: enums cerrados, `target` de lista blanca por tipo, `v` UUID, `k` con el mismo formato canónico; `Origin` del propio sitio; cuerpo ≤ 1 KB.
 - Resolución `code → keychainId` con caché en memoria de 60 s (tabla diminuta).
 - Inserción con `skipDuplicates`; **solo si se insertó** se incrementa `ExperienceDaily` en la misma transacción.
 
@@ -173,7 +173,7 @@ Ajuste sugerido aparte: `/experiencia/uv` hoy es `force-dynamic` (1 lectura de `
 
 **Estado operativo sin redespliegue.** Las páginas `/experiencia/NNN` pueden pregenerarse: la página solo valida el *formato* del código. El **estado** (`ACTIVE/INACTIVE/LOST`) se valida en el servidor al registrar cada evento; un llavero desactivado deja de atribuirse de inmediato (el evento cuenta como general), sin despliegue. La landing pública es idéntica en todos los casos y nunca muestra datos del llavero.
 
-**Rutas.** Segmento `[code]` con `^\d{3,4}$`; los segmentos estáticos `perfil`, `sakura`, `uv`, `hipolito` tienen prioridad en Next.js y no son numéricos, por lo que no hay conflicto. Formato inválido → `notFound()` no aplica: se muestra la landing general (sin atribución).
+**Rutas.** Segmento `[code]` con con el mismo formato canónico; los segmentos estáticos `perfil`, `sakura`, `uv`, `hipolito` tienen prioridad en Next.js y no son numéricos, por lo que no hay conflicto. Formato inválido (p. ej. `000`, `12`, `abc`, `0999`) → redirección 307 a `/experiencia` (landing general, sin atribución). Código con formato válido pero inexistente o inactivo → misma landing; el evento se registra como general (E3.3).
 
 **Semántica de métricas (se mostrará así en el panel).**
 - `LANDING_OPEN` = *apertura de página*, no escaneo NFC (también la generan QR, enlaces y recargas tras expirar la sesión).

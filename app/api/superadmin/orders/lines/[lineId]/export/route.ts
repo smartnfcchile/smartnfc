@@ -11,7 +11,8 @@ import { prisma } from "../../../../../../../lib/prisma";
 import { resolveOrderAssetStorage } from "../../../../../../../lib/orders/asset-storage";
 import { blockersOf, getOrder } from "../../../../../../../lib/orders/service";
 import { choiceFromOptions, sanitizeStudioDesign, studioSides } from "../../../../../../../lib/physical-card/public-design";
-import { renderCardSvg } from "../../../../../../../lib/physical-card/render";
+import { layoutCard, renderCardSvg } from "../../../../../../../lib/physical-card/render";
+import { designImageIds, imageNeeds, rasterVariant } from "../../../../../../../lib/orders/export-images";
 import { renderCardPdf, renderShapesPdf, type PdfImages } from "../../../../../../../lib/physical-card/render-pdf";
 import { layoutLocal, localFormatOf, renderLocalSvg } from "../../../../../../../lib/physical-local/design";
 import { isLocalProduct, localDraftOf, sanitizeLocalLineDesign } from "../../../../../../../lib/physical-local/order";
@@ -28,18 +29,27 @@ export async function GET(request: Request, { params }: { params: Promise<{ line
   const local = line && isLocalProduct(line.productId) ? sanitizeLocalLineDesign(line.design) : null;
   const design = line && !isLocalProduct(line.productId) ? sanitizeStudioDesign(line.design) : null;
   if (!line || !order || (!design && !local)) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
-  const storage = await resolveOrderAssetStorage();
-  const images: PdfImages = {}, urls: Record<string, string> = {};
-  for (const a of order.assets) {
-    if (a.status !== "RECEIVED" || !a.storageKey || !a.mimeType) continue;
-    const bytes = await storage.get(a.storageKey);
-    if (!bytes) continue;
-    images[a.ref] = { bytes: new Uint8Array(bytes), type: a.mimeType === "image/png" ? "png" : "jpeg" };
-    urls[a.ref] = `data:${a.mimeType};base64,${bytes.toString("base64")}`;
-  }
   const sample = blockersOf(order).length > 0; // QR definitivo solo sin bloqueos (C3b posterior)
   const opts = { qrValue: "https://smartnfc.cl", sample };
   const draft = local && isLocalProduct(line.productId) ? localDraftOf(line.productId, line.options as Record<string, string>, local) : null;
+  const plantilla = choiceFromOptions(line.options as Record<string, string>).plantilla;
+  // C3b.2 · Trazado previo con marcadores: qué imágenes dibuja ESTA línea (y esta cara) y a qué tamaño impreso. Solo
+  // esos archivos se leen del almacenamiento, cada uno una vez; el PNG los recibe reducidos a 300 ppp (PDF/SVG: original).
+  const marks = Object.fromEntries(designImageIds(draft ? local : design).map(id => [id, "data:,"]));
+  const needs = imageNeeds(draft ? layoutLocal(draft, { ...opts, urls: marks }).shapes : layoutCard(studioSides(plantilla, design!, marks)[face], opts).shapes);
+  const storage = await resolveOrderAssetStorage();
+  const images: PdfImages = {}, urls: Record<string, string> = {}, read = new Map<string, Buffer | null>();
+  for (const a of order.assets) {
+    const need = needs.get(a.ref);
+    if (!need || a.status !== "RECEIVED" || !a.storageKey || !a.mimeType) continue;
+    if (!read.has(a.storageKey)) read.set(a.storageKey, await storage.get(a.storageKey));
+    const bytes = read.get(a.storageKey);
+    if (!bytes) continue;
+    const type = a.mimeType === "image/png" ? "png" : "jpeg", raw = new Uint8Array(bytes);
+    images[a.ref] = { bytes: raw, type };
+    const shown = format === "png" ? await rasterVariant(raw, type, need) : raw;
+    urls[a.ref] = `data:${a.mimeType};base64,${Buffer.from(shown).toString("base64")}`;
+  }
   const name = draft ? `${sample ? "MUESTRA-" : ""}${order.number}-soporte${line.position + 1}-${draft.support.replace("LOCAL_", "").toLowerCase()}` : `${sample ? "MUESTRA-" : ""}${order.number}-tarjeta${line.position + 1}-${face === "front" ? "frente" : "reverso"}`;
   const headers = (type: string, ext: string) => ({ "Content-Type": type, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Content-Disposition": `attachment; filename="${name}.${ext}"` });
   let svg: string;
@@ -48,7 +58,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ line
     if (format === "pdf") return new NextResponse(streamOf(await renderShapesPdf([layoutLocal(draft, opts).shapes], f, { title: name, images, subject: `Soporte SmartNFC ${f.label} (${f.trimW} × ${f.trimH} mm, medidas provisionales) con ${f.bleed} mm de sangrado` })), { headers: headers("application/pdf", "pdf") });
     svg = renderLocalSvg(draft, { ...opts, urls, view: "bleed", idPrefix: "x" });
   } else {
-    const side = studioSides(choiceFromOptions(line.options as Record<string, string>).plantilla, design!, urls)[face];
+    const side = studioSides(plantilla, design!, urls)[face];
     if (format === "pdf") return new NextResponse(streamOf(await renderCardPdf([side], { ...opts, images, title: name })), { headers: headers("application/pdf", "pdf") });
     svg = renderCardSvg(side, { ...opts, view: "bleed", idPrefix: "x" });
   }

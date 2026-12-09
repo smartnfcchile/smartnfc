@@ -25,10 +25,11 @@ export async function POST(request: Request) {
   const bytes = new Uint8Array(await request.arrayBuffer());
   if (bytes.length > IMAGE_LIMITS.maxBytes) return fail("El archivo supera 15 MB.", 413);
   const { AssetRejectedError, receiveAsset } = await import("../../../../../lib/orders/service");
-  const { StorageUnavailableError, resolveOrderAssetStorage } = await import("../../../../../lib/orders/asset-storage");
+  const { StorageUnavailableError, assetKey, resolveOrderAssetStorage } = await import("../../../../../lib/orders/asset-storage");
   try {
     const storage = await resolveOrderAssetStorage();
-    if (storage.uploadGrant("orders/x").mode !== "server") return fail("Este almacenamiento recibe archivos por subida directa.", 409);
+    // C3b.2 · Sondeo del modo con una ruta válida del PROPIO prefijo del entorno (en Preview, `orders/` está fuera de alcance).
+    if (storage.uploadGrant(assetKey("probe00000", "0".repeat(64), "image/png", storage.prefix)).mode !== "server") return fail("Este almacenamiento recibe archivos por subida directa.", 409);
     const r = await receiveAsset(storage, number, token, sha, bytes);
     return NextResponse.json(r, { status: r.duplicate ? 200 : 201, headers: noStore });
   } catch (e) {

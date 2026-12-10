@@ -1,3 +1,4 @@
+import "./helpers/test-database";
 // SmartNFC Experience (E2, E3.1): rutas individuales, navegación, llavero y ausencia de efectos reales. Sin base de datos.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

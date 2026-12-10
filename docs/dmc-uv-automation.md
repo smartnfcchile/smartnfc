@@ -22,32 +22,29 @@ Estado (04-12-2026): integración DMC **activa en producción sin planificador**
 | `CRON_SECRET` | Sensitive | configurada |
 | `SMARTNFC_DMC_USER`, `SMARTNFC_DMC_TOKEN` | Sensitive | configuradas |
 
-## Planificador: Vercel Schedules (plan Pro confirmado)
+## Planificador: Vercel Cron Jobs (plan Pro confirmado)
 
-El equipo `smartnfcchiles-projects` está en plan **Pro**. Se usa Vercel Schedules con un destino `path` sobre la ruta existente, sin cambios de código (sintaxis vigente, `docs/vercel-dmc-uv.example.json`):
+El equipo `smartnfcchiles-projects` está en plan **Pro**. Se usa Vercel Cron Jobs (disponible en general) sobre la ruta existente, sin cambios de código. Se prefirió a Vercel Schedules (beta) por estabilidad productiva; Vercel migrará los `crons` a Schedules más adelante sin cambios de comportamiento esperados.
 
 ```json
-"schedules": {
-  "dmc-uv-refresh": { "schedule": "*/15 * * * *", "path": "/api/cron/dmc-uv", "requestMethod": "GET" }
-}
+"crons": [{ "path": "/api/cron/dmc-uv", "schedule": "*/15 * * * *" }]
 ```
 
-- Vercel envía `Authorization: Bearer <CRON_SECRET>` en cada llamada a un destino `path`.
-- `requestMethod: "GET"` es obligatorio: el valor por defecto es `POST` y la ruta solo exporta `GET`.
-- Un schedule estático nuevo queda **activo en producción** al desplegar. Agregarlo a `vercel.json` equivale a activarlo.
-- Las ejecuciones no se reintentan. Pueden duplicarse o solaparse ocasionalmente; el bloqueo y `attemptedAt` lo absorben (una sola consulta por intervalo).
-- Mantener el nombre `dmc-uv-refresh` estable: renombrarlo crea otro schedule.
+- Vercel llama por `GET` con `Authorization: Bearer <CRON_SECRET>`, que es lo que la ruta exige.
+- Solo se ejecuta en el despliegue de producción. Fusionar el bloque `crons` en `main` lo activa.
+- Sin reintentos; un duplicado o solapamiento ocasional lo absorben el bloqueo y `attemptedAt` (una sola consulta por intervalo).
+- Apagado de emergencia: deshabilitar Cron Jobs en el panel del proyecto, o retirar `SMARTNFC_DMC_UV_AUTO` y redesplegar.
 
 ### Desfase del planificador (jitter) y vigencia
 
-- En Pro el desfase es de 1 a 15 minutos, por defecto 1 minuto, y solo retrasa: una ejecución programada a las 10:15 arranca entre 10:15:00 y 10:16:00. No se admite 0.
+- En Pro la ejecución ocurre dentro del minuto programado y solo se retrasa: una ejecución de las 10:15 arranca entre 10:15:00 y 10:16:00.
 - Con el intervalo estricto de 15 minutos, la ejecución siguiente se omite (`throttled`) cuando su desfase es menor que el de la anterior: ocurre en alrededor de la mitad de los casos. El intervalo efectivo entre consultas queda entre 15 y 30 minutos, unos 22 minutos en promedio, y las consultas DMC reales bajan a unas 64 al día.
 - Efecto en la vigencia: la antigüedad de una lectura suma el intervalo efectivo y el retraso de publicación de la DMC. Con huecos de 30 minutos, algunas lecturas superarán el umbral de 30 minutos y se mostrarán como "NO ACTUALIZADO" hasta la consulta siguiente. Es el comportamiento seguro esperado: nunca se presenta una lectura vencida como vigente.
 - Si se requiere una cadencia cercana a 15 minutos exactos sin relajar el control, la alternativa es medir el intervalo por franja programada en vez de por hora real. Requiere un cambio de código y aprobación; no está implementada.
 
 ## Costos adicionales (intervalo de 15 minutos)
 
-- Vercel Schedules: sin cargo propio por ejecución en Pro. Cada ejecución es una invocación de función, facturada como Functions (invocaciones, CPU activa y memoria aprovisionada), que Pro cobra bajo demanda y descuenta del crédito mensual de uso.
+- Vercel Cron Jobs: sin cargo propio por ejecución en Pro. Cada ejecución es una invocación de función, facturada como Functions (invocaciones, CPU activa y memoria aprovisionada), que Pro cobra bajo demanda y descuenta del crédito mensual de uso.
 - Volumen: 96 invocaciones al día (unas 2.900 al mes), de pocos segundos, casi todo espera de red. Costo estimado: inferior a 1 USD al mes, cubierto por el crédito mensual de Pro.
 - Neon: dos transacciones breves por intervalo sobre una sola fila. Si la base productiva ya tiene tráfico continuo, el costo adicional es casi nulo. Si quedara inactiva por períodos, cada ejecución la despierta: el impacto depende del plan Neon y de su tiempo de suspensión, y debe revisarse en la consola de Neon.
 - DMC: hasta 96 consultas nacionales al día (unas 64 efectivas por el desfase). Tráfico saliente limitado a 8 MB por respuesta.
@@ -55,6 +52,6 @@ El equipo `smartnfcchiles-projects` está en plan **Pro**. Se usa Vercel Schedul
 ## Activación del planificador (requiere autorización)
 
 1. Confirmar con la DMC la frecuencia admitida y las condiciones de uso.
-2. Agregar el bloque `schedules` a `vercel.json` mediante un PR revisado y fusionarlo. El despliegue productivo activa el schedule.
-3. Verificar con `vercel schedules list` y `vercel schedules executions list dmc-uv-refresh`: ejecuciones `updated` y `throttled` alternadas, sin errores.
-4. Desactivar si hace falta con `vercel schedules disable dmc-uv-refresh`, o retirando `SMARTNFC_DMC_UV_AUTO` y redesplegando.
+2. Fusionar en `main` el PR de `ops/uv30-dmc-cron` (bloque `crons` en `vercel.json`). El despliegue productivo activa el cron.
+3. Verificar en el panel (Settings → Cron Jobs) la tarea `/api/cron/dmc-uv` y, en los registros, respuestas `updated` y `throttled` sin errores.
+4. Desactivar si hace falta desde el panel, o retirando `SMARTNFC_DMC_UV_AUTO` y redesplegando.

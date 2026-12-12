@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CampaignBlock } from "../../lib/soluciones/campaign-content";
 import { dmcBand, dmcBands, dmcCoverageKm, dmcForecastPortal, dmcGeoMessages, dmcPortal, dmcQuality, dmcStationLabel, dmcStationOptions, locateDmcStation, type DmcStation } from "../../lib/soluciones/dmc-uv";
 import { locateOnce } from "../../lib/soluciones/smartnfc-geo";
@@ -14,6 +14,8 @@ export default function CampaignUvDmc({ block, stations }: { block: Block; stati
   const [suggestion, setSuggestion] = useState<{ code: string; km: number } | null>(null);
   const [outside, setOutside] = useState<{ code: string; name: string; km: number } | null>(null);
   const [message, setMessage] = useState("");
+  const [locating, setLocating] = useState(false);
+  const busy = useRef(false);
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
     const refresh = () => setNow(Date.now());
@@ -33,6 +35,13 @@ export default function CampaignUvDmc({ block, stations }: { block: Block; stati
   const label = dmcBands[band]?.label;
   const localeDay = now === null ? null : new Intl.DateTimeFormat("en-CA", { timeZone: block.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
   async function locate() {
+    // Synchronous guard: repeated taps while locating never start a parallel request.
+    if (busy.current) return;
+    busy.current = true;
+    setLocating(true);
+    try { await runLocate(); } finally { busy.current = false; setLocating(false); }
+  }
+  async function runLocate() {
     setSelected("");
     setSuggestion(null);
     setOutside(null);
@@ -62,7 +71,7 @@ export default function CampaignUvDmc({ block, stations }: { block: Block; stati
       timeZone: block.timezone, dateStyle: "short", timeStyle: "short",
     }).format(new Date(reading.at))} ({block.timezone})</p>}
     {block.mode === "suggested" && <>
-      <button type="button" disabled={!stations.length} onClick={locate}>Usar mi ubicación</button>
+      <button type="button" disabled={!stations.length || locating} aria-busy={locating} onClick={locate}>{locating ? "Buscando ubicación…" : "Usar mi ubicación"}</button>
       {message && <p role="status">{message}</p>}
       {suggestion && !selected && <p>Distancia de referencia: {format.format(suggestion.km)} km</p>}
       {outside && !selected && <>

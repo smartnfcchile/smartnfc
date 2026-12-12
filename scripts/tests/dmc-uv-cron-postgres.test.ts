@@ -62,6 +62,48 @@ test("ingesta automática autorizada e intervalo estricto entre consultas manual
     const results = await Promise.all(Array.from({ length: 6 }, async () => (await cron()).json()));
     assert.equal(results.filter(result => result.status === "updated").length, 1);
     assert.equal(requests.length, 2);
+
+    // Closed connection before anything is committed: one retry reserves and queries exactly once.
+    const closed = () => Object.assign(new Error("Server has closed the connection."), { code: "P1017" });
+    const realTransaction = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+    // Prisma's client is a proxy, so node:test mock.method cannot wrap it; swap and restore explicitly.
+    const swap = (fake: (...args: unknown[]) => Promise<unknown>) => {
+      Object.assign(prisma, { $transaction: fake });
+      assert.equal(prisma.$transaction, fake);
+      return { mock: { restore: () => Object.assign(prisma, { $transaction: realTransaction }) } };
+    };
+    let attempts = 0;
+    await setLastAttempt(interval + 1_000);
+    const lostBefore = swap(async (...args: unknown[]) => {
+      if (attempts++ === 0) throw closed();
+      return realTransaction(...args);
+    });
+    assert.deepEqual(await (await cron()).json(), { status: "updated", stations: (await readDmcUv()).length });
+    assert.equal(attempts, 2);
+    assert.equal(requests.length, 3);
+    lostBefore.mock.restore();
+
+    // Reservation committed but its response lost: the retry sees attemptedAt and does not query the DMC.
+    attempts = 0;
+    await setLastAttempt(interval + 1_000);
+    const lostAfter = swap(async (...args: unknown[]) => {
+      const result = await realTransaction(...args);
+      if (attempts++ === 0) throw closed();
+      return result;
+    });
+    assert.deepEqual(await (await cron()).json(), { status: "throttled" });
+    assert.equal(attempts, 2);
+    assert.equal(requests.length, 3);
+    lostAfter.mock.restore();
+
+    // Any other database error: no retry, no DMC query.
+    attempts = 0;
+    await setLastAttempt(interval + 1_000);
+    const other = swap(async () => { attempts++; throw new Error("otro error"); });
+    assert.equal((await cron()).status, 503);
+    assert.equal(attempts, 1);
+    assert.equal(requests.length, 3);
+    other.mock.restore();
   } finally {
     mock.restoreAll();
     syncBuiltinESMExports();

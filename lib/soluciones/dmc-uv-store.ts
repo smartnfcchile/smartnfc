@@ -14,8 +14,26 @@ export async function readDmcUv(): Promise<DmcStation[]> {
 
 // Callers: the manual CLI and the disabled-by-default cron route. Public pages only read the last snapshot.
 // The advisory lock plus attemptedAt strictly enforce the configured interval across manual and automatic callers.
+// A warm function can reuse a pooled PostgreSQL connection that the server already closed.
+export function isClosedConnectionError(error: unknown) {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  return code === "P1017" || typeof message === "string" &&
+    /Server has closed the connection|kind: Closed|Connection terminated unexpectedly/i.test(message);
+}
+
+/** Retries once, and only on a closed connection. Used solely for the reservation step, before any DMC request:
+ * if a first attempt did commit its reservation, the retry sees attemptedAt and returns throttled, so the DMC
+ * is never queried twice in one interval. */
+export async function retryOnClosedConnection<T>(step: () => Promise<T>): Promise<T> {
+  try { return await step(); } catch (error) {
+    if (!isClosedConnectionError(error)) throw error;
+    console.warn("DMC_UV_DB_RETRY");
+    return step();
+  }
+}
+
 export async function ingestDmcUv(load: () => Promise<unknown> = fetchDmcUv) {
-  const reserved = await prisma.$transaction(async tx => {
+  const reserved = await retryOnClosedConnection(() => prisma.$transaction(async tx => {
     const [lock] = await tx.$queryRaw<{ locked: boolean }[]>`SELECT pg_try_advisory_xact_lock(745102, 30) AS locked`;
     if (!lock?.locked) return null;
     const previous = await tx.dmcUvSnapshot.findUnique({ where: { id: 1 } });
@@ -23,7 +41,7 @@ export async function ingestDmcUv(load: () => Promise<unknown> = fetchDmcUv) {
     if (previous && +now - +previous.attemptedAt < dmcIntervalMs()) return null;
     await tx.dmcUvSnapshot.upsert({ where: { id: 1 }, create: { id: 1, stations: [], attemptedAt: now }, update: { attemptedAt: now } });
     return { at: now, previous: Array.isArray(previous?.stations) ? previous.stations as unknown as DmcStation[] : [] };
-  });
+   }));
   if (!reserved) return { status: "throttled" as const };
   const stations = parseDmcUv(await load());
   const previous = new Map(reserved.previous.map(station => [station.code, station]));

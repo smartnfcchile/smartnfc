@@ -108,3 +108,60 @@ test("la ruta cron DMC queda desactivada por defecto y protegida", async () => {
     for (const key of keys) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
   }
 });
+
+const sur = [
+  { code: "410005", name: "El Tepual  Puerto Montt Ap.", latitude: -41.447499, longitude: -73.095833, altitude: 90, reading: null },
+  { code: "390026", name: "Valdivia", latitude: -39.813888, longitude: -73.248055, altitude: 14, reading: null },
+];
+const at = (latitude: number, longitude: number) => ({ status: "located" as const, latitude, longitude });
+
+test("selección real en Puerto Montt dentro de 35 km y estación más cercana fuera de cobertura", async () => {
+  const { nearestDmcStation } = await import("../../lib/soluciones/dmc-uv");
+  assert.equal(selectDmcStation(sur, -41.4693, -72.9424, null)?.station.code, "410005");
+  assert.ok(Math.abs(selectDmcStation(sur, -41.4693, -72.9424, null)!.km - 13) < 0.5);
+  // Castro, Chiloé: ~120 km. Not representative, but the nearest station is still reported.
+  assert.equal(selectDmcStation(sur, -42.48, -73.76, null), null);
+  assert.equal(nearestDmcStation(sur, -42.48, -73.76, null)?.station.code, "410005");
+  assert.equal(nearestDmcStation([], -41, -73, null), null);
+});
+
+test("ubicación: máximo dos solicitudes, segunda solo fuera de cobertura y errores diferenciados", async () => {
+  const { locateDmcStation, dmcGeoMessages } = await import("../../lib/soluciones/dmc-uv");
+  const run = async (...results: Awaited<ReturnType<Parameters<typeof locateDmcStation>[1]>>[]) => {
+    let calls = 0, retries = 0;
+    const result = await locateDmcStation(sur, async () => results[calls++], () => retries++);
+    return { result, calls, retries };
+  };
+  const inside = await run(at(-41.4693, -72.9424));
+  assert.deepEqual([inside.result.kind, inside.calls, inside.retries], ["match", 1, 0]);
+  const fixed = await run(at(-33.44, -70.65), at(-41.4693, -72.9424));
+  assert.deepEqual([fixed.result.kind, fixed.calls, fixed.retries], ["match", 2, 1]);
+  const outside = await run(at(-42.48, -73.76), at(-42.48, -73.76));
+  assert.equal(outside.calls, 2);
+  assert.ok(outside.result.kind === "outside" && outside.result.code === "410005" && outside.result.km > 35);
+  assert.equal("latitude" in outside.result, false);
+  const secondFails = await run(at(-42.48, -73.76), { status: "timeout" });
+  assert.deepEqual([secondFails.result.kind, secondFails.calls], ["outside", 2]);
+  for (const status of ["blocked", "denied", "timeout", "inaccurate", "unsupported", "unavailable"] as const) {
+    const failed = await run({ status });
+    assert.deepEqual([failed.result, failed.calls], [{ kind: "failure", status }, 1]);
+  }
+  assert.equal(new Set(Object.values(dmcGeoMessages)).size, 6);
+});
+
+test("cron: un único reintento ante conexión cerrada y ninguno ante otros errores", async () => {
+  const { retryOnClosedConnection, isClosedConnectionError } = await import("../../lib/soluciones/dmc-uv-store");
+  const closed = Object.assign(new Error("Server has closed the connection."), { code: "P1017" });
+  assert.equal(isClosedConnectionError(closed), true);
+  assert.equal(isClosedConnectionError(new Error("Error in PostgreSQL connection: Error { kind: Closed, cause: None }")), true);
+  assert.equal(isClosedConnectionError(new Error("Respuesta DMC inválida")), false);
+  let calls = 0;
+  assert.equal(await retryOnClosedConnection(async () => { if (calls++ === 0) throw closed; return "ok"; }), "ok");
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(retryOnClosedConnection(async () => { calls++; throw closed; }));
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(retryOnClosedConnection(async () => { calls++; throw new Error("otro"); }));
+  assert.equal(calls, 1);
+});

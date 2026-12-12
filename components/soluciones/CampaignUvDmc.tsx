@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { CampaignBlock } from "../../lib/soluciones/campaign-content";
-import { dmcBand, dmcBands, dmcForecastPortal, dmcPortal, dmcQuality, dmcStationLabel, dmcStationOptions, selectDmcStation, type DmcStation } from "../../lib/soluciones/dmc-uv";
+import { dmcBand, dmcBands, dmcCoverageKm, dmcForecastPortal, dmcGeoMessages, dmcPortal, dmcQuality, dmcStationLabel, dmcStationOptions, locateDmcStation, type DmcStation } from "../../lib/soluciones/dmc-uv";
 import { locateOnce } from "../../lib/soluciones/smartnfc-geo";
 import styles from "./CampaignUvPremium.module.css";
 
@@ -12,6 +12,7 @@ const format = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 1 });
 export default function CampaignUvDmc({ block, stations }: { block: Block; stations: DmcStation[] }) {
   const [selected, setSelected] = useState("");
   const [suggestion, setSuggestion] = useState<{ code: string; km: number } | null>(null);
+  const [outside, setOutside] = useState<{ code: string; name: string; km: number } | null>(null);
   const [message, setMessage] = useState("");
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
@@ -34,20 +35,18 @@ export default function CampaignUvDmc({ block, stations }: { block: Block; stati
   async function locate() {
     setSelected("");
     setSuggestion(null);
+    setOutside(null);
     setMessage("Buscando una estación de referencia…");
-    const result = await locateOnce({ maxAccuracyMeters: 500, timeoutMs: 10000 });
-    if (result.status !== "located") {
-      setMessage(result.status === "denied" ? "No se concedió permiso de ubicación." : "No se obtuvo una ubicación suficientemente precisa.");
-      return;
-    }
-    const match = selectDmcStation(stations, result.latitude, result.longitude, null);
-    setSuggestion(match ? { code: match.station.code, km: match.km } : null);
-    setMessage(match ? "" : "No hay cobertura representativa cerca de tu ubicación.");
+    const result = await locateDmcStation(stations, () => locateOnce({ maxAccuracyMeters: 500, timeoutMs: 10000 }),
+      () => setMessage("Confirmando tu ubicación…"));
+    if (result.kind === "failure") setMessage(dmcGeoMessages[result.status]);
+    else if (result.kind === "match") { setSuggestion({ code: result.code, km: result.km }); setMessage(""); }
+    else { setOutside({ code: result.code, name: result.name, km: result.km }); setMessage(""); }
   }
   const point = (angle: number) => [120 - 96 * Math.cos(angle), 110 - 96 * Math.sin(angle)].map(n => n.toFixed(3));
   return <section className={styles.card} aria-label="Índice UV observado">
     <div className={styles.top}><div><h2>Índice UV observado</h2><small>{station ? dmcStationLabel(station.name) : "Red nacional DMC"}</small></div>
-      <span>{status === "recent" ? "RECIENTE" : status === "stale" ? "NO ACTUALIZADO" : "SIN DATOS"}</span></div>
+      <span>{!station && block.mode !== "fixed" ? "SELECCIONA TU ESTACIÓN" : status === "recent" ? "RECIENTE" : status === "stale" ? "NO ACTUALIZADO" : "SIN DATOS"}</span></div>
     <div className={styles.gauge}>
       <svg viewBox="0 0 240 116" aria-hidden="true">
         {dmcBands.map(({ color }, i) => <path key={color} d={`M ${point(Math.PI * (i * .2 + .025)).join(" ")} A 96 96 0 0 1 ${point(Math.PI * ((i + 1) * .2 - .025)).join(" ")}`} stroke={color} fill="none" strokeWidth="12" strokeLinecap="round" />)}
@@ -56,7 +55,8 @@ export default function CampaignUvDmc({ block, stations }: { block: Block; stati
       <div><strong>{status === "recent" && reading ? format.format(reading.value) : "—"}</strong><small>Medición de estación</small></div>
     </div>
     <p role="status" className="text-center font-semibold" style={{ color: band >= 0 && (band === 3 || band === 4) ? "white" : "#111827", backgroundColor: dmcBands[band]?.color ?? "#e2e8f0" }}>
-      {label ? `Riesgo ${label.toLowerCase()}` : status === "stale" ? "Medición no actualizada" : "Información no disponible"}
+      {label ? `Riesgo ${label.toLowerCase()}` : station ? status === "stale" ? "No actualizado" : "Sin datos"
+        : block.mode === "fixed" ? "Sin datos" : outside ? "Fuera de cobertura" : "Selecciona tu estación"}
     </p>
     {reading && <p>{status === "stale" ? "Última medición registrada" : "Hora de medición"}: {new Intl.DateTimeFormat("es-CL", {
       timeZone: block.timezone, dateStyle: "short", timeStyle: "short",
@@ -65,6 +65,10 @@ export default function CampaignUvDmc({ block, stations }: { block: Block; stati
       <button type="button" disabled={!stations.length} onClick={locate}>Usar mi ubicación</button>
       {message && <p role="status">{message}</p>}
       {suggestion && !selected && <p>Distancia de referencia: {format.format(suggestion.km)} km</p>}
+      {outside && !selected && <>
+        <p role="status">La estación más cercana es {dmcStationLabel(outside.name)}, a {format.format(Math.round(outside.km))} km, fuera del radio de referencia de {dmcCoverageKm} km.</p>
+        <button type="button" onClick={() => setSelected(outside.code)}>Usar {dmcStationLabel(outside.name)} como referencia regional</button>
+      </>}
     </>}
     {block.mode !== "fixed" && <label>{block.mode === "suggested" ? "O elige una estación de la red DMC" : "Estación"}<select aria-label="Estación" className="block w-full rounded border p-2" value={selected} onChange={e => { setSelected(e.target.value); if (e.target.value) setMessage(""); }}>
       <option value="">Seleccionar estación</option>{options.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}

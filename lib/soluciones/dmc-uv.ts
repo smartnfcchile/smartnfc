@@ -76,7 +76,8 @@ export function dmcBand(value: number) {
   return index <= 2 ? 0 : index <= 5 ? 1 : index <= 7 ? 2 : index <= 10 ? 3 : 4;
 }
 
-export function selectDmcStation(stations: DmcStation[], latitude: number, longitude: number, altitude: number | null) {
+/** Nearest station regardless of the representativeness radius (altitude filter kept when given). */
+export function nearestDmcStation(stations: DmcStation[], latitude: number, longitude: number, altitude: number | null) {
   const radians = Math.PI / 180;
   let best: { station: DmcStation; km: number } | null = null;
   for (const station of stations) {
@@ -84,9 +85,15 @@ export function selectDmcStation(stations: DmcStation[], latitude: number, longi
     const a = Math.sin((station.latitude - latitude) * radians / 2) ** 2 +
       Math.cos(latitude * radians) * Math.cos(station.latitude * radians) * Math.sin((station.longitude - longitude) * radians / 2) ** 2;
     const km = 12742 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, a))));
-    if (km <= dmcCoverageKm && (!best || km < best.km)) best = { station, km };
+    if (!best || km < best.km) best = { station, km };
   }
   return best;
+}
+
+/** Representative station: the nearest one, only within dmcCoverageKm. */
+export function selectDmcStation(stations: DmcStation[], latitude: number, longitude: number, altitude: number | null) {
+  const nearest = nearestDmcStation(stations, latitude, longitude, altitude);
+  return nearest && nearest.km <= dmcCoverageKm ? nearest : null;
 }
 
 /** Display-only label: expands DMC abbreviations without altering cached data. */
@@ -105,4 +112,38 @@ export function dmcStationOptions(stations: DmcStation[]) {
 export function dmcIntervalMs(value = process.env.SMARTNFC_DMC_UV_INTERVAL_MINUTES) {
   const minutes = value && /^\d{1,4}$/.test(value.trim()) ? Number(value) : 15;
   return Math.min(Math.max(minutes, 15), 1440) * 60_000;
+}
+
+type Located = { status: "located"; latitude: number; longitude: number };
+type LocateResult = Located | { status: "blocked" | "denied" | "timeout" | "inaccurate" | "unsupported" | "unavailable" };
+export type DmcLocation =
+  | { kind: "match"; code: string; km: number }
+  | { kind: "outside"; code: string; name: string; km: number }
+  | { kind: "failure"; status: Exclude<LocateResult["status"], "located"> };
+
+export const dmcGeoMessages: Record<Extract<DmcLocation, { kind: "failure" }>["status"], string> = {
+  blocked: "La política de esta página bloquea la ubicación.",
+  denied: "No se concedió permiso para usar la ubicación.",
+  timeout: "El teléfono tardó demasiado en entregar su ubicación.",
+  inaccurate: "La ubicación recibida no tiene suficiente precisión.",
+  unsupported: "Este navegador o conexión no admite la ubicación.",
+  unavailable: "El teléfono no pudo determinar su ubicación.",
+};
+
+/** At most two location requests per user action: a second fresh one only when the first is outside coverage.
+ * Coordinates stay in memory for this call; only the station code and distance are returned. */
+export async function locateDmcStation(stations: DmcStation[], locate: () => Promise<LocateResult>, onRetry?: () => void): Promise<DmcLocation> {
+  const first = await locate();
+  if (first.status !== "located") return { kind: "failure", status: first.status };
+  const evaluate = ({ latitude, longitude }: Located): DmcLocation | null => {
+    const nearest = nearestDmcStation(stations, latitude, longitude, null);
+    if (!nearest) return null;
+    return nearest.km <= dmcCoverageKm ? { kind: "match", code: nearest.station.code, km: nearest.km }
+      : { kind: "outside", code: nearest.station.code, name: nearest.station.name, km: nearest.km };
+  };
+  const initial = evaluate(first);
+  if (!initial || initial.kind === "match") return initial ?? { kind: "failure", status: "unavailable" };
+  onRetry?.();
+  const second = await locate();
+  return second.status === "located" ? evaluate(second) ?? initial : initial;
 }

@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { dmcTimezones } from "../../../../../lib/soluciones/campaign-content";
+import { dmcForecastLocalities } from "../../../../../lib/soluciones/dmc-uv-forecast-localities";
 import type { CampaignBlock, CampaignContent, CampaignDesign } from "../../../../../lib/soluciones/campaign-content";
 import { blockNames, campaignForSite, newCampaignBlock, removeBlockOverrides, updateSiteVariant } from "../../../../../lib/soluciones/campaign-editor";
 import type { LocationMode } from "../../../../../lib/soluciones/smartnfc-geo";
@@ -49,6 +50,14 @@ function BlockFields({ scope, block, change }: { scope: { companyId: string; pro
         <label className={labelClass}>Zona horaria<select className={inputClass} value={block.timezone} onChange={e => change({ ...block, timezone: e.target.value as typeof block.timezone })}>
           {dmcTimezones.map(zone => <option key={zone}>{zone}</option>)}
         </select></label>
+        <label className={labelClass}>Localidad de referencia del pronóstico DMC (opcional)<select className={inputClass} value={block.forecastCode ?? ""} onChange={e => {
+          const next: typeof block = { ...block, forecastCode: e.target.value };
+          if (!e.target.value) delete next.forecastCode;
+          change(next);
+        }}><option value="">Sin localidad fija: ubicación del trabajador o selección manual</option>
+          {[...dmcForecastLocalities].sort((a, b) => a.name.localeCompare(b.name, "es")).map(item => <option key={item.code} value={item.code}>{item.name}</option>)}
+        </select></label>
+        <p className="text-xs text-slate-500 dark:text-slate-400">Permanente: el pronóstico diario se actualiza solo y no requiere cargas diarias de la empresa.</p>
         <label className={labelClass}>Fecha del índice estimado<input type="date" className={inputClass} value={block.dailyDate ?? ""} onChange={e => {
           const next: typeof block = { ...block, dailyDate: e.target.value };
           if (!e.target.value) { delete next.dailyDate; delete next.dailyIndex; }

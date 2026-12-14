@@ -1,4 +1,5 @@
 import { dmcDate } from "./dmc-uv";
+import { dmcForecastLocality } from "./dmc-uv-forecast-localities";
 import { LOCATION_MODES, type LocationMode } from "./smartnfc-geo";
 import { safeDestination } from "../local/safe-url";
 
@@ -35,7 +36,7 @@ function card(value: Record<string, unknown>) {
 
 export const dmcTimezones = ["America/Santiago", "Pacific/Easter", "America/Coyhaique", "America/Punta_Arenas", "UTC"] as const;
 export type CampaignBlock =
-  | { id: string; hidden: boolean; type: "uv-dmc"; mode: "fixed" | "suggested" | "manual"; stationCode?: string; timezone: typeof dmcTimezones[number]; dailyDate?: string; dailyIndex?: number }
+  | { id: string; hidden: boolean; type: "uv-dmc"; mode: "fixed" | "suggested" | "manual"; stationCode?: string; timezone: typeof dmcTimezones[number]; dailyDate?: string; dailyIndex?: number; forecastCode?: string }
   | CampaignRichBlock
   | { id: string; hidden: boolean; type: "uv-forecast"; title: string; locationMode?: LocationMode; latitude?: number; longitude?: number; timezone: "America/Santiago" | "America/Coyhaique" | "America/Punta_Arenas" }
   | { id: string; hidden: boolean; type: "video"; title: string; href: string; thumbnail: string }
@@ -90,7 +91,9 @@ function validBlock(value: unknown): value is CampaignBlock {
     case "image":
       return exact(value, [...common, "src", "alt"]) && https(value.src) && hasText(value.alt, 240);
     case "uv-dmc":
-      return exact(value, [...common, "mode", "stationCode", "timezone", "dailyDate", "dailyIndex"]) &&
+      return exact(value, [...common, "mode", "stationCode", "timezone", "dailyDate", "dailyIndex", "forecastCode"]) &&
+        // Optional permanent reference locality for the official daily forecast (no daily company input).
+        (value.forecastCode === undefined || typeof value.forecastCode === "string" && !!dmcForecastLocality(value.forecastCode)) &&
         ["fixed", "suggested", "manual"].includes(String(value.mode)) &&
         (value.mode === "fixed" ? typeof value.stationCode === "string" && /^\d{1,12}$/.test(value.stationCode) : value.stationCode === undefined) &&
         dmcTimezones.some(zone => zone === value.timezone) &&

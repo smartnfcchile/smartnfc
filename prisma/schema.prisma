@@ -1195,6 +1195,13 @@ model DmcUvSnapshot {
   attemptedAt DateTime
 }
 
+// Official daily DMC UV forecast (national, single row id 1). Independent of DmcUvSnapshot (observed readings).
+model DmcUvForecast {
+  id          Int      @id
+  forecast    Json
+  attemptedAt DateTime
+}
+
 // ─── SmartNFC Pet (V1) ───────────────────────────────────────────────
 // Aislamiento por relaciones compuestas (id, companyId). Restricciones adicionales
 // (CHECK, índice parcial, FK triple y triggers) viven en la migración 20261129200000_pet_v1.

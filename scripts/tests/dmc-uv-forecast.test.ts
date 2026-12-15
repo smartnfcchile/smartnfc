@@ -10,7 +10,7 @@ import {
 import { dmcForecastLocalities, dmcForecastLocality } from "../../lib/soluciones/dmc-uv-forecast-localities";
 
 // Real DMC file downloaded on 2026-12-13 (generated 20261213: Monday 14 to Wednesday 16).
-const fixture = readFileSync(new URL("./fixtures/dmc-pronraduv-20261213.js", import.meta.url), "utf8");
+const fixture = readFileSync(new URL("./fixtures/dmc-pronraduv-20261213.txt", import.meta.url), "utf8");
 const today = "2026-12-14";
 const entry = (code: string, date: string, value: number, generatedOn = "2026-12-13") => ({ code, date, value, generatedOn });
 const forecastOf = (...entries: ReturnType<typeof entry>[]): DmcForecast => ({ generatedOn: "2026-12-13", fetchedAt: "2026-12-14T03:35:00.000Z", entries });

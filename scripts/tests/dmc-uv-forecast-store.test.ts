@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test, { mock } from "node:test";
 
 // No database and no network: Prisma calls are replaced in memory and the DMC file comes from a fixture.
-const fixture = readFileSync(new URL("./fixtures/dmc-pronraduv-20261213.js", import.meta.url), "utf8");
+const fixture = readFileSync(new URL("./fixtures/dmc-pronraduv-20261213.txt", import.meta.url), "utf8");
 Object.assign(process.env, { CRON_SECRET: "test-secret", SMARTNFC_DMC_UV_FORECAST: "1" });
 delete process.env.SMARTNFC_DMC_UV_AUTO;
 

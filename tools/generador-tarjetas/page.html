@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartNFC · Generador de tarjetas de activación</title>
+<style>
+  :root { --ink:#0f172a; --mute:#475569; --line:#cbd5e1; --blue:#1d4ed8; --red:#b91c1c; --green:#047857; --amber:#92400e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: #f1f5f9; }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 24px; margin: 0; } h2 { font-size: 17px; margin: 0 0 10px; }
+  .sub { color: var(--mute); margin: 4px 0 16px; font-size: 13px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-top: 14px; }
+  .net { border-radius: 10px; padding: 10px 12px; font-weight: 600; font-size: 14px; }
+  .net.ok { background: #ecfdf5; color: var(--green); border: 1px solid #a7f3d0; }
+  .net.warn { background: #fffbeb; color: var(--amber); border: 1px solid #fcd34d; }
+  fieldset { border: 0; padding: 0; margin: 0; }
+  label.opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; cursor: pointer; }
+  label.opt b.t { display: block; }
+  .file { display: block; margin-bottom: 14px; }
+  .file > b { display: block; } .file > span { display: block; color: var(--mute); font-size: 13px; margin-bottom: 4px; }
+  .file input { font-size: 14px; } .file input.sha { width: 100%; max-width: 640px; font-family: ui-monospace, Consolas, monospace; padding: 6px; }
+  .secret { color: var(--red); font-weight: 700; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; } .row label { flex: 1 1 200px; }
+  input[type=number] { width: 100%; padding: 8px; font-size: 15px; border: 1px solid var(--line); border-radius: 8px; }
+  button { font: inherit; font-weight: 700; border-radius: 10px; padding: 11px 18px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+  button.primary { background: var(--blue); color: #fff; border-color: var(--blue); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  ul#checks { list-style: none; padding: 0; margin: 12px 0 0; } #checks li { padding: 4px 0; }
+  #checks .ok { color: var(--green); } #checks .bad { color: var(--red); font-weight: 700; }
+  table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 14px; }
+  th { text-align: left; color: var(--mute); font-weight: 600; padding: 4px 10px 4px 0; vertical-align: top; width: 200px; }
+  td { padding: 4px 0; word-break: break-all; }
+  .mono { font-family: Consolas, "Cascadia Mono", monospace; } .small { font-size: 12px; }
+  .box { border-radius: 12px; padding: 14px; margin-top: 12px; }
+  .box.priv { background: #fef2f2; border: 2px solid #fca5a5; } .box.pub { background: #ecfdf5; border: 2px solid #6ee7b7; }
+  .box h3 { margin: 0 0 6px; font-size: 15px; } .box p { margin: 4px 0 10px; font-size: 14px; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  details pre { white-space: pre-wrap; font: 14px/1.55 "Segoe UI", system-ui, sans-serif; margin: 10px 0 0; }
+  .foot { color: var(--mute); font-size: 12px; margin-top: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Generador de tarjetas de activación</h1>
+  <p class="sub">SmartNFC Core · funciona sin internet, en este equipo. No envía ni guarda archivos, claves ni códigos. <span id="version"></span></p>
+  <div id="net" class="net"></div>
+
+  <details><summary><b>Instrucciones paso a paso</b> (léelas la primera vez)</summary><pre>/*__INSTRUCCIONES__*/</pre></details>
+
+  <section>
+    <h2>1. ¿Qué vas a generar?</h2>
+    <fieldset>
+      <label class="opt"><input type="radio" name="mode" id="m-initial" checked><span><b class="t">Tarjetas del lote completo (primera vez)</b>Una tarjeta N.º 1 para cada chapita del lote.</span></label>
+      <label class="opt"><input type="radio" name="mode" id="m-repl"><span><b class="t">Reposición de una tarjeta</b>Solo para una tarjeta dañada o extraviada, con autorización en SmartNFC.</span></label>
+      <div id="first-box"><label class="opt"><input type="checkbox" id="confirm-first"><span>Confirmo que es la <b>primera vez</b> que se generan las tarjetas de este lote. Si SmartNFC ya tiene tarjetas registradas, debo usar «Reposición».</span></label></div>
+      <div id="repl-box" hidden>
+        <div class="row">
+          <label>N.º de chapita<input type="number" id="serial" min="1" step="1" placeholder="Ej.: 5"></label>
+          <label>N.º de la tarjeta nueva (lo indica SmartNFC)<input type="number" id="cardseq" min="2" max="99" step="1" placeholder="Ej.: 2"></label>
+        </div>
+        <p><b>Motivo</b></p>
+        <label class="opt"><input type="radio" name="reason" id="r-damaged" checked><span><b class="t">Tarjeta dañada</b>La tarjeta anterior se destruyó físicamente.</span></label>
+        <label class="opt"><input type="radio" name="reason" id="r-lost"><span><b class="t">Tarjeta extraviada</b>Solo si la cuarentena ya fue liberada en SmartNFC.</span></label>
+        <div id="destroyed-box"><label class="opt"><input type="checkbox" id="confirm-destroyed"><span>Confirmo que la tarjeta dañada fue <b>destruida</b>.</span></label></div>
+        <div id="released-box" hidden><label class="opt"><input type="checkbox" id="confirm-released"><span>Confirmo que SmartNFC muestra la <b>cuarentena liberada</b> (tarjeta recuperada y destruida).</span></label></div>
+      </div>
+    </fieldset>
+  </section>
+
+  <section>
+    <h2>2. Selecciona los tres archivos y la huella</h2>
+    <fieldset>
+      <label class="file"><b>Archivo privado del lote</b><span>PET-COM-…-codigos-PRIVADOS.csv (se descargó al crear el lote). <span class="secret">Privado.</span></span><input type="file" id="f-private" accept=".csv,text/csv"></label>
+      <label class="file"><b>Huella del archivo privado</b><span>Cópiala desde SmartNFC → Producción → ficha del lote → «Huella del archivo privado» (64 caracteres). Sirve para detectar un archivo modificado.</span><input type="text" id="f-sha" autocomplete="off" spellcheck="false" maxlength="80" class="sha" placeholder="64 caracteres 0-9 a-f"></label>
+      <label class="file"><b>Manifiesto de fabricación del lote</b><span>Archivo .json público del lote (SmartNFC → Producción → ficha del lote → «Regenerar manifiesto desde la base» → «Descargar manifiesto»).</span><input type="file" id="f-manifest" accept=".json,application/json"></label>
+      <label class="file"><b>Clave de tarjetas</b><span>Uno de los dos respaldos cifrados de la clave (RESPALDO-1-DE-2-… o RESPALDO-2-DE-2-…). Para práctica también sirve un archivo de clave de laboratorio. <span class="secret">Secreto: nunca lo envíes ni lo copies a otro lugar.</span></span><input type="file" id="f-key" accept=".json,application/json"></label>
+      <label class="file"><b>Contraseña del respaldo</b><span>La anotada en papel para ese respaldo (6 grupos de 4). Se usa solo en esta página y se borra al terminar.</span><input type="password" id="f-keypass" class="sha" autocomplete="off" spellcheck="false" maxlength="60"></label>
+    </fieldset>
+    <div class="actions"><button type="button" id="check">Comprobar archivos</button></div>
+    <ul id="checks" aria-live="polite"></ul>
+    <div id="summary"></div>
+  </section>
+
+  <section>
+    <h2>3. Generar</h2>
+    <p class="sub">Solo se activa cuando todas las comprobaciones son correctas.</p>
+    <button type="button" class="primary" id="generate" disabled>Generar tarjetas</button>
+    <div id="outputs" hidden>
+      <p><b><span id="o-count"></span> tarjeta(s) generadas.</b> Descarga cada archivo y guárdalo según su destino:</p>
+      <div class="box priv">
+        <h3>PRIVADO · solo propietario e imprenta de tarjetas</h3>
+        <p>PDF con los códigos privados: <span class="mono small" id="o-pdf-name"></span>. <b>Nunca</b> lo envíes al fabricante de chapitas ni lo subas a SmartNFC.</p>
+        <button type="button" id="d-pdf">Descargar PDF de tarjetas (CONFIDENCIAL)</button>
+      </div>
+      <div class="box pub">
+        <h3>PÚBLICO · para SmartNFC</h3>
+        <p>Manifiesto de tarjetas (sin códigos): <span class="mono small" id="o-man-name"></span>. Impórtalo en SmartNFC → Producción → Estación del lote → Conciliación → «Importar manifiesto de tarjetas». Huella que se pide al importar:</p>
+        <p class="mono small" id="o-man-sha"></p>
+        <button type="button" id="d-man">Descargar manifiesto público</button>
+        <p>Evidencia de generación (sin códigos ni clave): <span class="mono small" id="o-ev-name"></span>. Archívala junto a los registros del lote.</p>
+        <button type="button" id="d-ev">Descargar evidencia</button>
+      </div>
+      <div class="actions"><button type="button" id="finish">Terminar y borrar de la memoria</button></div>
+    </div>
+  </section>
+  <p class="foot">Esta página no tiene conexión con SmartNFC ni con internet (bloqueado por su política de seguridad). Al cerrarla o pulsar «Terminar», todo se descarta.</p>
+</main>
+<script>/*__APP__*/</script>
+</body>
+</html>

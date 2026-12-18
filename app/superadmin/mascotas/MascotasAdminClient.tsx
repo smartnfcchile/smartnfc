@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, Copy, Download, KeyRound, Lock, PawPrint, Plus, QrCode, Search, Unlock, X } from "lucide-react";
 import type { getPetAdminStats, listBatches, listPetAudit, searchTags } from "../../../lib/pet/inventory";
+import RetirarLoteDialog from "./RetirarLoteDialog";
 import { createBatch, downloadTagQr, exportBatch, findTags, refreshOverview, reissueBatch, retireTag, unlockLockedTag } from "./actions";
 
 type Stats = Awaited<ReturnType<typeof getPetAdminStats>>;
@@ -54,6 +55,7 @@ export default function MascotasAdminClient({ initial, origin, labOrigin, commer
     saveFile(p.filename, p.privateCsv, "text/csv;charset=utf-8");
   };
   const [reason, setReason] = useState("");
+  const [retiring, setRetiring] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -133,12 +135,14 @@ export default function MascotasAdminClient({ initial, origin, labOrigin, commer
                 <td className="whitespace-nowrap py-2 pr-3 font-mono text-xs font-bold">{b.ref}</td><td className="max-w-[12rem] truncate pr-3">{b.label}</td>
                 <td className="pr-3">{b.quantity}</td><td className="pr-3">{b.active}</td><td className="pr-3">{b.unassigned}</td><td className="whitespace-nowrap pr-3 text-xs text-slate-500">{date(b.createdAt)}</td>
                 <td className="whitespace-nowrap py-2 text-right">
-                  <button type="button" disabled={busy} title="Exportar códigos públicos y URL para fabricación" onClick={() => void run(exportBatch(b.id), r => saveFile(r.filename, r.csv, "text/csv;charset=utf-8"))}
+                  <button type="button" disabled={busy} title="Consulta interna de códigos públicos. Los archivos de fabricación se descargan desde una orden" onClick={() => void run(exportBatch(b.id), r => saveFile(r.filename, r.csv, "text/csv;charset=utf-8"))}
                     className={`${btn} min-h-9 border border-slate-300 px-3 text-xs dark:border-slate-700`}><Download size={14} aria-hidden /> CSV público</button>
                   <button type="button" onClick={() => { const f = { ...filters, batchId: b.id }; setFilters(f); void run(findTags({ ...f, page: 1 }), r => setTags(r)); }}
                     className={`${btn} ml-1 min-h-9 px-2 text-xs text-blue-600`}>Ver chapitas</button>
                   {b.kind === "LAB" && b.unassigned > 0 && <button type="button" title="Generar nuevos códigos privados para las chapitas sin activar" onClick={() => { setAction({ kind: "reissue", tagId: b.id, code: b.ref, count: b.unassigned }); setReason(""); }}
                     className={`${btn} ml-1 min-h-9 px-2 text-xs text-amber-700 dark:text-amber-400`}><KeyRound size={14} aria-hidden /> Reemitir privados</button>}
+                  {b.unassigned > 0 && <button type="button" title="Retiro definitivo de todas las chapitas sin asignar del lote" onClick={() => setRetiring(b.id)}
+                    className={`${btn} ml-1 min-h-9 px-2 text-xs text-red-600 dark:text-red-400`}>Retirar lote</button>}
                 </td>
               </tr>)}
             </tbody>
@@ -219,6 +223,8 @@ export default function MascotasAdminClient({ initial, origin, labOrigin, commer
       </form>
     </div>}
 
+    {retiring && <RetirarLoteDialog batchId={retiring} onClose={() => setRetiring(null)}
+      onDone={text => { setRetiring(null); setMsg({ text }); void reload(); }} />}
     {pending && <div role="alertdialog" aria-modal="true" aria-labelledby="pending-title" className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4">
       <div className={`${card} w-full max-w-lg`}>
         <h2 id="pending-title" className="flex items-center gap-2 text-lg font-black text-slate-950 dark:text-white"><KeyRound size={18} className="text-amber-600" aria-hidden /> Archivo confidencial de códigos privados</h2>

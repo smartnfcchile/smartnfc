@@ -5,6 +5,7 @@ import { prisma } from "../../../lib/prisma";
 import { requireSuperAdmin } from "../../../lib/permissions";
 import { PetError, createTagBatchWithId } from "../../../lib/pet/repo";
 import * as inv from "../../../lib/pet/inventory";
+import { manufacturingBlock, manufacturingBlockedMessage } from "../../../lib/production/creation-guard";
 import { PET_UNAVAILABLE, isProductionDeployment, petAvailable } from "../../../lib/pet/flags";
 
 // Cada acción revalida SUPERADMIN contra la base antes de operar (getCurrentUserContext + rol).
@@ -63,11 +64,21 @@ export async function reissueBatch(batchId: string, reason: string) {
   });
 }
 
+// E1.2: los lotes creados con el asistente de Core no entregan archivos de fabricación (CSV público, QR) hasta verificar su
+// archivo privado. Los lotes históricos no tienen registro de creación del asistente y no cambian.
+async function assertReleased(petTagBatchId: string) {
+  const blocked = await manufacturingBlock({ petTagBatchId });
+  if (blocked) throw new PetError(manufacturingBlockedMessage(blocked.ref));
+}
 export async function exportBatch(batchId: string) {
-  return guarded(async () => inv.exportBatchPublic(id(batchId)));
+  return guarded(async actorId => { await assertReleased(id(batchId)); return inv.exportBatchForAdmin(batchId, actorId); });
 }
 export async function downloadTagQr(tagId: string) {
-  return guarded(async () => inv.tagQrPng(id(tagId)));
+  return guarded(async () => {
+    const tag = await prisma.petTag.findUnique({ where: { id: id(tagId) }, select: { batchId: true } });
+    if (tag?.batchId) await assertReleased(tag.batchId);
+    return inv.tagQrPng(tagId);
+  });
 }
 export async function findTags(filters: inv.TagFilters) {
   return guarded(async () => inv.searchTags({
@@ -77,6 +88,14 @@ export async function findTags(filters: inv.TagFilters) {
 }
 export async function retireTag(tagId: string, reason: string) {
   return guarded(async actorId => { await inv.retireUnassignedTag(id(tagId), actorId, String(reason ?? ""), prisma); return {}; });
+}
+// E1.1 · Retiro seguro de un lote completo: vista previa (sin cambios) y ejecución con confirmación exacta.
+export async function previewBatchRetireAction(batchId: string) {
+  return guarded(async () => ({ check: await inv.previewBatchRetirement(id(batchId), prisma) }));
+}
+export async function retireBatchAction(input: { batchId: string; confirmRef: string; confirmCount: number; reason: string; confirmPartial?: boolean }) {
+  return guarded(async actorId => ({ result: await inv.retireBatch({ batchId: id(input?.batchId), confirmRef: String(input?.confirmRef ?? ""),
+    confirmCount: Number(input?.confirmCount), reason: String(input?.reason ?? ""), confirmPartial: input?.confirmPartial === true, actorUserId: actorId }, prisma) }));
 }
 export async function unlockLockedTag(tagId: string, reason: string) {
   return guarded(async actorId => { await inv.unlockTag(id(tagId), actorId, String(reason ?? ""), prisma); return {}; });

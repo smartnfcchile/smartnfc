@@ -1,7 +1,7 @@
 // SmartNFC Core · E1.9 — textos y límites del retiro de un lote, compartidos por el servidor y la pantalla. Sin acceso a datos.
 export const RETIRE_CAUSES = {
-  PRIVATE_FILE_LOST: "Se perdió el archivo privado",
-  PRIVATE_FILE_EXPOSED: "El archivo privado quedó expuesto a terceros",
+  PRIVATE_FILE_LOST: "Se perdió el archivo privado y nadie ajeno pudo verlo",
+  PRIVATE_FILE_EXPOSED: "El archivo privado quedó expuesto o alguien ajeno pudo verlo",
   OTHER: "Otra causa",
 } as const;
 export type RetireCause = keyof typeof RETIRE_CAUSES;
@@ -20,6 +20,8 @@ export type CoreRetireInput = {
   batchId: string; confirmRef: string; confirmCount: number; cause: RetireCause; reason: string;
   /** Archivo perdido: se buscó en todas las copias y respaldos. */
   searched: boolean;
+  /** Archivo perdido: nadie ajeno pudo acceder a él. Ante la duda, la causa es PRIVATE_FILE_EXPOSED. */
+  notExposed: boolean;
   /** Qué se hizo con las piezas y tarjetas (obligatorio si needsPieces). */
   pieces: string;
   /** Unidades conciliadas: ninguna se vendió ni se entregó. */

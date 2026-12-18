@@ -58,7 +58,7 @@ async function inspect(tx: Db | Tx, batchId: string, tags?: Tag[]): Promise<{ pr
     if ((await cancelBlockers(tx, o)).length) warnings.push(`La orden ${o.orderRef} queda en el historial: sus piezas ya existen y no puede cancelarse. No se volverán a entregar sus archivos.`);
     else blockers.push(`La orden ${o.orderRef} está vigente: cancélala primero${o.handedOffAt ? " y avisa al proveedor que detenga la fabricación" : ""}.`);
   }
-  if (physical.activeCards) warnings.push(`El lote tiene ${physical.activeCards} tarjeta(s) de activación registradas. Si ya están impresas y en buen estado, perder el archivo privado NO obliga a retirar el lote: solo impide imprimir reposiciones.`);
+  if (physical.activeCards) warnings.push(`El lote tiene ${physical.activeCards} tarjeta(s) de activación registradas. Si el archivo privado solo se perdió y nadie ajeno pudo verlo, las tarjetas impresas siguen sirviendo y NO hace falta retirar el lote: solo no podrás imprimir reposiciones. Si alguien pudo verlo o copiarlo, esas tarjetas NO son seguras: detén el despacho y retira el lote.`);
   if (physical.reconciledUnits) warnings.push(`${physical.reconciledUnits} unidad(es) están conciliadas y pudieron venderse. Una chapita vendida y todavía sin activar dejaría de poder activarse.`);
   return { batch: b.petTagBatch, tags: list, check, preview: { batchId: b.id, ref: b.ref, label: b.label, total: list.length, toRetire: check.toRetire, previouslyRetired: check.byStatus.RETIRED,
     alreadyRetired: check.alreadyRetired, physical, needsPieces: physical.handedOffOrders.length + physical.receivedPieces + physical.advancedUnits + physical.activeCards > 0,
@@ -74,6 +74,8 @@ export async function retireCoreBatch(input: CoreRetireInput & { actorUserId: st
   const pieces = String(input.pieces ?? "").trim() ? text(input.pieces, "Indica qué se hizo con las piezas y tarjetas") : null;
   if (input.understood !== true) throw new ProductionError("Confirma que entiendes que el retiro es definitivo.");
   if (input.cause === "PRIVATE_FILE_LOST" && input.searched !== true) throw new ProductionError("Confirma que buscaste el archivo privado en todas sus copias y respaldos.");
+  // Pérdida ≠ exposición: un archivo en manos ajenas permite activar chapitas. Si no puede asegurarse, se registra como exposición.
+  if (input.cause === "PRIVATE_FILE_LOST" && input.notExposed !== true) throw new ProductionError("Confirma que nadie ajeno pudo acceder al archivo privado. Si no puedes asegurarlo, elige la causa de archivo expuesto.");
   await assertNoPrivateCode(db, { Motivo: reason, Piezas: pieces });
   return db.$transaction(async tx => {
     const [locked] = await lockBatch(tx, input.batchId);
@@ -93,7 +95,7 @@ export async function retireCoreBatch(input: CoreRetireInput & { actorUserId: st
     const retired = await applyBatchRetirement(tx, batch, tags, check, reason, input.actorUserId);
     await tx.adminAuditLog.create({ data: { actorUserId: input.actorUserId, action: "PRODUCTION_BATCH_RETIRE", entityType: "ProductionBatch", entityId: locked.id,
       metadata: JSON.stringify({ ref: p.ref, petTagBatchId: batch.id, total: p.total, retired, previouslyRetired: p.previouslyRetired, cause: input.cause, reason, pieces,
-        searched: input.searched === true, noneDelivered: p.physical.reconciledUnits ? input.noneDelivered === true : null, physical: p.physical }) } });
+        searched: input.searched === true, notExposed: input.cause === "PRIVATE_FILE_LOST" ? input.notExposed === true : null, noneDelivered: p.physical.reconciledUnits ? input.noneDelivered === true : null, physical: p.physical }) } });
     return { ref: p.ref, total: p.total, retired, alreadyRetired: false };
   }, LOCKS);
 }

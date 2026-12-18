@@ -63,7 +63,7 @@ test("E1.9: retiro de un lote Core", { skip: !allowed, timeout: 600_000 }, async
   };
   type L = Awaited<ReturnType<typeof lot>>;
   const input = (l: L, o: Partial<Input> = {}): Input => ({ batchId: l.batchId, confirmRef: l.ref, confirmCount: l.units.length, cause: "PRIVATE_FILE_LOST", reason: "Archivo privado perdido (ficticio)",
-    searched: true, pieces: "", noneDelivered: false, confirmPartial: false, understood: true, ...o });
+    searched: true, notExposed: true, pieces: "", noneDelivered: false, confirmPartial: false, understood: true, ...o });
   const retire = (l: L, o: Partial<Input> = {}) => rt.retireCoreBatch({ ...input(l, o), actorUserId }, db);
   const fails = async (p: Promise<unknown>, re: RegExp) => {
     const e = await p.then(() => null, x => x as Error & { issues?: { message: string }[] });
@@ -131,7 +131,7 @@ test("E1.9: retiro de un lote Core", { skip: !allowed, timeout: 600_000 }, async
     const cases: [Partial<Input>, RegExp][] = [
       [{ confirmRef: A.ref.slice(0, -1) }, /referencia escrita/], [{ confirmRef: "" }, /referencia escrita/], [{ confirmCount: 19 }, /20 unidades/], [{ confirmCount: NaN }, /20 unidades/],
       [{ cause: "toString" as never }, /causa/], [{ reason: "corto" }, /motivo/], [{ reason: "x".repeat(301) }, /motivo/], [{ understood: false }, /definitivo/],
-      [{ searched: false }, /todas sus copias/], [{ reason: `El código era ${A.units[0].secret}` }, /código privado/i], [{ pieces: `Tarjeta ${A.units[0].secret} destruida` }, /código privado/i],
+      [{ searched: false }, /todas sus copias/], [{ notExposed: false }, /archivo expuesto/], [{ reason: `El código era ${A.units[0].secret}` }, /código privado/i], [{ pieces: `Tarjeta ${A.units[0].secret} destruida` }, /código privado/i],
     ];
     for (const [o, re] of cases) await unchanged(A, () => retire(A, o), re);
   });
@@ -163,6 +163,17 @@ test("E1.9: retiro de un lote Core", { skip: !allowed, timeout: 600_000 }, async
     await fails(cards(A), /retirado definitivamente/);
     await assert.rejects(db.petTag.update({ where: { id: A.units[0].tagId }, data: { status: "UNASSIGNED" } }));
     assert.equal(await db.productActivationCard.count({ where: { unit: { batchId: A.batchId } } }), 0);
+  });
+
+  await t.test("pérdida y exposición se distinguen: la duda obliga a declarar exposición, que anula los códigos", async () => {
+    const l = await lot(3); as(SA);
+    const r = await act.retireCoreBatchAction({ ...input(l), notExposed: undefined } as never); assert.equal(r.ok, false); assert.match(JSON.stringify(r), /archivo expuesto/);
+    assert.deepEqual(await statuses(l), { UNASSIGNED: 3 });
+    assert.equal((await retire(l, { cause: "PRIVATE_FILE_EXPOSED", searched: false, notExposed: false })).retired, 3);
+    const a = await db.adminAuditLog.findFirstOrThrow({ where: { action: "PRODUCTION_BATCH_RETIRE", entityId: l.batchId } }); const m = JSON.parse(a.metadata!);
+    assert.deepEqual([m.cause, m.notExposed, m.searched], ["PRIVATE_FILE_EXPOSED", null, false]);
+    for (const i of [0, 1, 2]) await fails(claim(l, i), /Código de chapita inválido/);
+    assert.equal(await db.petTag.count({ where: { id: { in: l.units.map(u => u.tagId) }, activationCodeHash: { not: null } } }), 0);
   });
 
   await t.test("chapitas en uso o registros de clientes en curso: no se retira ninguna", async () => {
@@ -221,7 +232,7 @@ test("E1.9: retiro de un lote Core", { skip: !allowed, timeout: 600_000 }, async
     assert.deepEqual([x.result, x.reasons], ["BLOCKED", ["SOURCE_NOT_ELIGIBLE"]]);
     assert.equal((await db.productUnit.findUniqueOrThrow({ where: { id: l.units[2].id } })).productionStatus, "QC_APPROVED");
     await st.closeSession(sid, actorUserId, db);
-    const p = await rt.previewCoreBatchRetirement(l.batchId, db); assert.match(p.warnings.join(" "), /NO obliga a retirar/); assert.match(p.warnings.join(" "), /pudieron venderse/);
+    const p = await rt.previewCoreBatchRetirement(l.batchId, db); assert.match(p.warnings.join(" "), /NO hace falta retirar/); assert.match(p.warnings.join(" "), /NO son seguras/); assert.match(p.warnings.join(" "), /pudieron venderse/);
     await unchanged(l, () => retire(l, { pieces: "Cuatro piezas destruidas", confirmPartial: true }), /ninguna se vendió/);
     await unchanged(l, () => retire(l, { pieces: "Cuatro piezas destruidas", noneDelivered: true }), /ya tiene 2 unidad/);
     assert.equal((await retire(l, { pieces: "Cuatro piezas y tarjetas destruidas", noneDelivered: true, confirmPartial: true })).retired, 2);

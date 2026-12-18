@@ -71,7 +71,7 @@ export async function retireCoreBatchAction(input: CoreRetireInput): Promise<{ o
   const r = await guarded(async actorUserId => {
     try {
       return { result: await retireCoreBatch({ batchId: id(input?.batchId), confirmRef: String(input?.confirmRef ?? ""), confirmCount: Number(input?.confirmCount), cause: input?.cause,
-        reason: String(input?.reason ?? ""), pieces: String(input?.pieces ?? ""), searched: input?.searched === true, noneDelivered: input?.noneDelivered === true,
+        reason: String(input?.reason ?? ""), pieces: String(input?.pieces ?? ""), searched: input?.searched === true, notExposed: input?.notExposed === true, noneDelivered: input?.noneDelivered === true,
         confirmPartial: input?.confirmPartial === true, understood: input?.understood === true, actorUserId }) };
     } catch (e) { if (e instanceof ProductionError) issues = e.issues.map(i => i.message); throw e; }
   }, "No se pudo confirmar el resultado. Recarga la página y revisa si el lote aparece como retirado antes de repetir.");

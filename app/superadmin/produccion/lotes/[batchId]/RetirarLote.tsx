@@ -18,10 +18,10 @@ export default function RetirarLote({ batchId }: { batchId: string }) {
   const [error, setError] = useState<{ text: string; issues: string[] } | null>(null);
   const [ref, setRef] = useState(""); const [count, setCount] = useState(""); const [cause, setCause] = useState<RetireCause | "">("");
   const [reason, setReason] = useState(""); const [pieces, setPieces] = useState("");
-  const [ok, setOk] = useState({ searched: false, noneDelivered: false, confirmPartial: false, understood: false });
+  const [ok, setOk] = useState({ searched: false, notExposed: false, noneDelivered: false, confirmPartial: false, understood: false });
   const long = (s: string) => s.trim().length >= RETIRE_TEXT_MIN;
   const ready = !!p && !p.blockers.length && !p.alreadyRetired && ref.trim().toUpperCase() === p.ref && Number(count) === p.total && !!cause && long(reason) && ok.understood
-    && (cause !== "PRIVATE_FILE_LOST" || ok.searched) && (!p.needsPieces || long(pieces)) && (!p.physical.reconciledUnits || ok.noneDelivered) && (!p.previouslyRetired || ok.confirmPartial);
+    && (cause !== "PRIVATE_FILE_LOST" || (ok.searched && ok.notExposed)) && (!p.needsPieces || long(pieces)) && (!p.physical.reconciledUnits || ok.noneDelivered) && (!p.previouslyRetired || ok.confirmPartial);
   const tick = (k: keyof typeof ok, text: string) => <label className={check}><input type="checkbox" className="mt-1" checked={ok[k]} onChange={e => setOk({ ...ok, [k]: e.target.checked })} /><span>{text}</span></label>;
 
   async function open() {
@@ -63,6 +63,8 @@ export default function RetirarLote({ batchId }: { batchId: string }) {
           <label className={label}>Escribe la cantidad total de unidades<input className={field} inputMode="numeric" value={count} onChange={e => setCount(e.target.value.replace(/\D/g, ""))} /></label>
         </div>
         {cause === "PRIVATE_FILE_LOST" && tick("searched", "Busqué el archivo privado en todos los equipos, copias y respaldos, y no apareció.")}
+        {cause === "PRIVATE_FILE_LOST" && tick("notExposed", "Nadie ajeno pudo ver ni copiar el archivo. Si se perdió un equipo o pendrive, se envió por error o tengo dudas, debo elegir «expuesto».")}
+        {cause === "PRIVATE_FILE_EXPOSED" && <p role="note" className={`${listBox} border-red-300 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-200`}><b>Detén el despacho de este lote ahora.</b> Quien tenga el archivo puede activar chapitas ajenas, también las que ya tienen tarjeta impresa. Destruye esas tarjetas.</p>}
         {p.physical.reconciledUnits > 0 && tick("noneDelivered", "Ninguna unidad de este lote se vendió ni se entregó a un cliente.")}
         {p.previouslyRetired > 0 && tick("confirmPartial", `Autorizo retirar también las ${p.toRetire} unidades restantes.`)}
         {tick("understood", "Entiendo que es definitivo: estas chapitas no podrán activarse nunca, aunque el archivo aparezca después.")}

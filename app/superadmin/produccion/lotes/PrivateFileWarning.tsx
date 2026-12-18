@@ -12,7 +12,7 @@ export default async function PrivateFileWarning({ batchId }: { batchId: string 
     <p className="mt-1">El archivo <b className="break-all font-mono">{c.privateFilename}</b> se entregó una sola vez al crear el lote y su recepción no está confirmada.
       Sin él no se pueden generar las tarjetas de activación. Verifícalo en{" "}
       <Link href="/superadmin/produccion/lotes/nuevo" className="font-bold underline">Nuevo lote → Lotes creados recientemente</Link>.
-      Si no aparece en ningún equipo ni respaldo, no envíes este lote al fabricante: retíralo en «Retirar el lote», al final de esta página, y crea otro. Los códigos no se pueden volver a generar.</p>
+      Si no aparece en ningún equipo ni respaldo, no envíes este lote al fabricante: retíralo en «Retirar el lote», al final de esta página, y crea otro. Los códigos no se pueden volver a generar. Si alguien ajeno pudo verlo, retira el lote aunque el archivo aparezca.</p>
   </div>;
 }
 

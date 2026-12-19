@@ -1,0 +1,189 @@
+name: Neon Production SmartNFC Core
+# Aplica exactamente 12 migraciones aditivas sobre 39, fijadas a bb97b66 (release/core). El repositorio es público: los registros NO muestran lotes, conteos ni hosts.
+#
+# Antes: 1) producción con las 39 migraciones de main (incluida 20261214090000_dmc_uv_forecast);
+#        2) rama de recuperación Neon recién creada y SIN borrado automático; su URL directa en RECOVERY_DIRECT_URL y su host en
+#           RECOVERY_HOST del entorno `neon-production-core` (revisor obligatorio, solo rama main).
+# diagnose: solo lectura.  migrate: desde 39 exactas.  resume: continúa tras una migración interrumpida.
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Read-only diagnosis, application of the pinned migrations, or resume after an interrupted one
+        required: true
+        type: choice
+        options: [diagnose, migrate, resume]
+permissions:
+  contents: read
+concurrency:
+  group: neon-production-migrations
+  cancel-in-progress: false
+jobs:
+  production:
+    if: github.ref == 'refs/heads/main' && github.repository == 'smartnfcchile/smartnfc'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: neon-production-core
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: bb97b667ded876a20ed8898f9568f2477c00468e
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Prepare pinned Prisma CLI without production credentials
+        run: |
+          test "$(git rev-parse HEAD)" = bb97b667ded876a20ed8898f9568f2477c00468e
+          npm ci --no-audit --no-fund
+          ./node_modules/.bin/prisma generate
+      - name: Verify recovery and migrate only on explicit request
+        env:
+          OPERATION: ${{ inputs.operation }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+          RECOVERY_DIRECT_URL: ${{ secrets.RECOVERY_DIRECT_URL }}
+          RECOVERY_HOST: ${{ vars.RECOVERY_HOST }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const { createHash } = require('node:crypto');
+          const { spawnSync } = require('node:child_process');
+          const { PrismaClient } = require('@prisma/client');
+          const source = 'bb97b667ded876a20ed8898f9568f2477c00468e';
+          const BASE = 39;
+          // LF checksums of the pinned source, in order of application.
+          const pinned = {
+            '20261215120000_core_product_identity': '9829c1f72bc7031e805a095d91a64fd1ca323102068232bad4a3b9f025577299',
+            '20261216090000_core_qc_station_states': '698d5fa01326385112912f0bce9ddc362d562a41c5da23535d6a6cf3d9c759c9',
+            '20261216090100_core_qc_station': '8d9dda90790f2a736a5ffd939f6d25c01fae40b36a7c1c810286ff8959a3ecd8',
+            '20261217090000_core_reconciliation_states': 'af238505793e8baff9c304442b2776d253ea3ce4e621a043fc369f616f1801c2',
+            '20261217090100_core_reconciliation': '414d6ef9b4e26f49955c489c0e9964bc0076a52df8f548192e597e5310b67aa4',
+            '20261217090200_core_card_v2_loss': '24d58091357ebce14175a32533ae8ffabdde435da5866bc3ff46e53ea7ac9421',
+            '20261217090300_core_reconcile_read_evidence': 'd8b61611cefbfe8fcba5ab11afcbff8e6539374cec732466b84bb5ccc96065ed',
+            '20261218090000_core_batch_creation': '63b7b788060f2d4551d9c53e5396e4a58bcc5b1207471081af814da9d6cbb9ae',
+            '20261219090000_core_card_key_registry': '47aa1347e06a7009ddac39b59a747bf92e68e0a9bc509a3dcd15fd669f4a563a',
+            '20261219100000_core_pet_reference_materials': '7b89c27b1e79ee8decfcad27d7733d9f3f5c5ade44c56fa6270d2ea3a1ee9856',
+            '20261220090000_core_production_orders': '1cc21a7ef5b87fe8b266fc0a72d100e0ffe818f9cb21998d9df012652f0adb20',
+            '20261220100000_core_production_order_handoff': 'ba3d3b51b0c6acb562dfe955ec44d9587ad9d227360a8749cd8d888ce9320551',
+          };
+          const names = Object.keys(pinned);
+          const productionHost = 'ep-long-cloud-aqt2my7m.c-8.us-east-1.aws.neon.tech';
+          const sha256 = value => createHash('sha256').update(value).digest('hex');
+          const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+          let stage = 'inputs';
+
+          function direct(value, host) {
+            const url = new URL(value ?? '');
+            if (url.protocol !== 'postgresql:' || url.hostname !== host || url.pathname !== '/neondb' || (url.port && url.port !== '5432') ||
+                !url.username || !url.password || url.hash || url.searchParams.getAll('sslmode').length !== 1 || url.searchParams.get('sslmode') !== 'require' ||
+                [...url.searchParams.keys()].some(key => !['sslmode', 'channel_binding'].includes(key))) throw new Error('unexpected direct destination');
+            url.searchParams.set('connect_timeout', '8');
+            url.searchParams.set('options', '-c lock_timeout=5s -c statement_timeout=30s -c search_path=public');
+            return url.href;
+          }
+
+          function manifest() {
+            if (spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim() !== source) throw new Error('source mismatch');
+            const files = new Map(), tables = new Map();
+            for (const entry of fs.readdirSync('prisma/migrations', { withFileTypes: true })) {
+              if (!entry.isDirectory()) continue;
+              const lf = fs.readFileSync('prisma/migrations/' + entry.name + '/migration.sql', 'utf8').replace(/\r\n/g, '\n');
+              files.set(entry.name, new Set([sha256(lf), sha256(lf.replace(/\n/g, '\r\n'))]));
+              if (pinned[entry.name]) {
+                if (sha256(lf) !== pinned[entry.name]) throw new Error('migration manifest mismatch');
+                tables.set(entry.name, [...lf.matchAll(/CREATE TABLE "(\w+)"/g)].map(m => m[1]));
+              }
+            }
+            if (files.size !== BASE + names.length || names.some(n => !files.has(n)) || !same([...names].sort(), names) ||
+                [...files.keys()].some(n => !pinned[n] && n > names[0])) throw new Error('migration manifest mismatch');
+            return { files, tables };
+          }
+
+          // Returns { done, failed, history }: pinned migrations applied (always a prefix), the interrupted one if any, and the base history.
+          async function inspect(url, { files, tables }, write) {
+            const client = new PrismaClient({ datasourceUrl: url, log: [] });
+            try {
+              return await client.$transaction(async tx => {
+                await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+                const [id] = await tx.$queryRaw`
+                  SELECT current_database() = 'neondb' AND current_setting('transaction_read_only') = 'on'
+                    AND current_setting('lock_timeout') = '5s' AND current_setting('statement_timeout') = '30s'
+                    AND to_regclass('public."PetTag"') IS NOT NULL AND to_regclass('public."DmcUvForecast"') IS NOT NULL AS valid,
+                    has_schema_privilege('public','CREATE') AND has_table_privilege('public._prisma_migrations','INSERT')
+                    AND has_table_privilege('public._prisma_migrations','UPDATE') AS can_write,
+                    split_part(current_setting('server_version'), '.', 1) AS major`;
+                if (!id?.valid || (write && !id.can_write)) throw new Error('unexpected database identity');
+                const rows = await tx.$queryRaw`
+                  SELECT migration_name, checksum, finished_at IS NOT NULL AS finished, rolled_back_at IS NOT NULL AS rolled_back
+                  FROM public."_prisma_migrations" ORDER BY migration_name, started_at`;
+                const seen = new Set(); let failed = null;
+                for (const row of rows) {
+                  if (!files.get(row.migration_name)?.has(row.checksum)) throw new Error('unexpected migration history');
+                  if (row.rolled_back && pinned[row.migration_name]) continue;
+                  if (row.rolled_back || seen.has(row.migration_name) || failed === row.migration_name) throw new Error('unexpected migration history');
+                  if (row.finished) seen.add(row.migration_name);
+                  else if (pinned[row.migration_name] && !failed) failed = row.migration_name;
+                  else throw new Error('unexpected migration history');
+                }
+                const done = names.filter(n => seen.has(n));
+                if (seen.size - done.length !== BASE || !same(done, names.slice(0, done.length)) || (failed && failed !== names[done.length])) throw new Error('unexpected pending migrations');
+                const present = (await tx.$queryRaw`
+                  SELECT c.relname::text AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname::text = ANY(${[...tables.values()].flat()}::text[])`).map(r => r.name).sort();
+                if (!same(present, done.flatMap(n => tables.get(n)).sort())) throw new Error('unexpected Core schema');
+                return { done: done.length, failed, major: id.major, history: rows.filter(r => !pinned[r.migration_name]) };
+              }, { maxWait: 8000, timeout: 20000 });
+            } finally { await client.$disconnect(); }
+          }
+
+          // One hash of every commercial tag. Never printed: only whether it changed.
+          async function commercialTags(url) {
+            const client = new PrismaClient({ datasourceUrl: url, log: [] });
+            try {
+              return await client.$transaction(async tx => {
+                await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+                const [r] = await tx.$queryRaw`
+                  SELECT md5(coalesce(string_agg(md5(concat_ws('|', t.id, t."batchId", t."publicCode", t.status, t."activationCodeHash", t."activatedAt", t."updatedAt")), '' ORDER BY t.id), '')) AS h
+                  FROM "PetTag" t JOIN "PetTagBatch" b ON b.id = t."batchId" WHERE b.kind = 'COMMERCIAL'`;
+                return r.h;
+              }, { maxWait: 8000, timeout: 20000 });
+            } finally { await client.$disconnect(); }
+          }
+
+          async function main() {
+            const op = process.env.OPERATION;
+            if (!['diagnose', 'migrate', 'resume'].includes(op)) throw new Error('unsupported operation');
+            const host = process.env.RECOVERY_HOST ?? '';
+            // The environment reviewer must verify that this host belongs to the recovery branch created immediately before this run.
+            if (!/^ep-[a-z0-9-]+(?:\.[a-z0-9-]+)+\.neon\.tech$/.test(host) || host.includes('-pooler') || host === productionHost) throw new Error('invalid recovery host');
+            const production = direct(process.env.DIRECT_URL, productionHost), recovery = direct(process.env.RECOVERY_DIRECT_URL, host);
+            stage = 'pinned manifest'; const m = manifest();
+            stage = 'recovery read-only validation'; const snapshot = await inspect(recovery, m, false);
+            if (snapshot.done || snapshot.failed) throw new Error('recovery branch already contains Core');
+            stage = 'production read-only validation'; const before = await inspect(production, m, true);
+            if (!same(snapshot.history, before.history)) throw new Error('recovery history differs');
+            console.log('PostgreSQL ' + before.major + '. Same ' + BASE + ' base migrations in recovery and production. Core applied: ' + before.done + ' of ' + names.length + (before.failed ? '; next one interrupted' : ''));
+            stage = 'commercial tags comparison'; const tags = await commercialTags(production);
+            console.log('Commercial tags identical to the recovery branch: ' + (tags === await commercialTags(recovery) ? 'yes' : 'NO (review before continuing)'));
+            if (op === 'diagnose') return;
+            stage = 'operation check';
+            if (op === 'migrate' && (before.done || before.failed)) throw new Error('partially applied: use resume');
+            if (op === 'resume' && !before.done && !before.failed) throw new Error('nothing to resume: use migrate');
+
+            const env = { ...process.env, DATABASE_URL: production, DIRECT_URL: production };
+            delete env.RECOVERY_DIRECT_URL;
+            const prisma = (...args) => spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', ...args], { env, encoding: 'utf8', timeout: 240000 }).status === 0;
+            if (before.failed) { stage = 'clearing the interrupted migration record'; if (!prisma('resolve', '--rolled-back', before.failed)) throw new Error('resolve failed'); }
+            stage = 'pinned Prisma migration'; if (!prisma('deploy')) throw new Error('Prisma deploy failed');
+            stage = 'post-migration read-only validation'; const after = await inspect(production, m, true);
+            if (after.done !== names.length || after.failed || !same(after.history, before.history)) throw new Error('unexpected result');
+            console.log(names.length + ' migrations recorded; new tables verified; zero pending');
+            stage = 'commercial tags comparison AFTER a successful migration';
+            if (tags !== await commercialTags(production)) throw new Error('commercial tags changed during the run');
+            console.log('Commercial tags unchanged by the migration');
+          }
+          main().catch(() => {
+            console.error('SmartNFC Core stopped at: ' + stage + '. Run diagnose before retrying.');
+            process.exitCode = 1;
+          });
+          NODE

@@ -66,6 +66,11 @@ const nextConfig: NextConfig = {
         { key: "Referrer-Policy", value: "no-referrer" },
       ] },
       { source: "/s/:token", headers: [{ key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(self), payment=(), usb=()" }] },
+      // Estación de programación NFC (solo Superadmin): única página del panel que necesita la cámara para leer el QR
+      // físico de la unidad. El resto del sitio mantiene camera=(). Se llega a ella con carga completa del documento.
+      { source: "/superadmin/produccion/estacion/:batchId", headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(), payment=(), usb=()" }] },
+      // Conciliación P3c (solo Superadmin): lee con la cámara el QR de la chapita y el de la tarjeta de activación.
+      { source: "/superadmin/produccion/estacion/:batchId/conciliacion", headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(), payment=(), usb=()" }] },
       { source: "/api/:path*", headers: [{ key: "Cache-Control", value: "private, no-store, max-age=0" }] },
       ...["/dashboard/:path*", "/superadmin/:path*"].map(source => ({
         source,

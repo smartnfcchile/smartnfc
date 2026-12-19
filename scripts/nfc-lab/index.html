@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>SmartNFC · Laboratorio NFC P3a</title>
+<style>
+  :root { --ink:#0f172a; --mut:#475569; --line:#cbd5e1; --ok:#047857; --bad:#b91c1c; --warn:#b45309; --blue:#1d4ed8; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; color:var(--ink); background:#f8fafc; }
+  main { max-width:760px; margin:0 auto; padding:14px; }
+  h1 { font-size:19px; margin:4px 0; } h2 { font-size:16px; margin:0 0 8px; }
+  .banner { border-radius:10px; padding:10px 12px; font-weight:700; margin:8px 0; }
+  .real { background:#dbeafe; color:#1e3a8a; } .sim { background:#fef3c7; color:#78350f; border:2px dashed #b45309; }
+  .lab { background:#fee2e2; color:#7f1d1d; }
+  section { background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px; margin:10px 0; }
+  button { font:inherit; font-weight:600; border:0; border-radius:9px; padding:11px 14px; margin:4px 4px 4px 0; background:var(--blue); color:#fff; min-height:44px; }
+  button.sec { background:#e2e8f0; color:var(--ink); } button.danger { background:var(--bad); }
+  button:disabled { opacity:.4; }
+  input[type=text], select { font:inherit; padding:10px; border:1px solid var(--line); border-radius:8px; width:100%; max-width:100%; }
+  code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:12.5px; word-break:break-all; }
+  .kv { display:grid; grid-template-columns: 150px 1fr; gap:3px 10px; font-size:13.5px; }
+  .kv div:nth-child(odd) { color:var(--mut); }
+  .status { margin-top:6px; padding:8px 10px; border-radius:8px; background:#f1f5f9; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .status.ok { background:#d1fae5; } .status.bad { background:#fee2e2; } .status.warn { background:#fef3c7; }
+  .result { font-size:26px; font-weight:800; text-align:center; padding:14px; border-radius:12px; }
+  .result.APROBADO { background:#d1fae5; color:var(--ok); } .result.RECHAZADO, .result.INTERRUMPIDO, .result.CANCELADO { background:#fee2e2; color:var(--bad); }
+  .result.DIAG { background:#fef3c7; color:var(--warn); }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; table-layout:fixed; } td, th { overflow-wrap:anywhere; border-bottom:1px solid var(--line); padding:4px; text-align:left; vertical-align:top; }
+  video { width:100%; max-height:260px; background:#000; border-radius:8px; }
+  .hidden { display:none !important; }
+  .simpanel { background:#fffbeb; border:2px dashed #b45309; }
+  label { display:block; margin:4px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SmartNFC · Laboratorio NFC (P3a)</h1>
+  <div class="banner lab">LABORATORIO P3a — NO COMERCIALIZAR. Solo 5 identidades ficticias LAB-P3A-0001…0005. Nunca usar chips o códigos comerciales. Sin bloqueo de chips (no se usa makeReadOnly).</div>
+  <div id="modeBanner" class="banner"></div>
+  <div id="interrupted" class="status bad hidden"></div>
+
+  <section id="diag">
+    <h2>Diagnóstico del dispositivo</h2>
+    <div class="kv" id="diagKv"></div>
+    <button class="sec" id="btnPerm">Consultar permiso NFC</button>
+  </section>
+
+  <section>
+    <h2>1 · Identidad esperada</h2>
+    <button id="btnCam">Escanear QR con la cámara</button>
+    <button class="sec hidden" id="btnCamStop">Detener cámara</button>
+    <video id="video" class="hidden" playsinline muted></video>
+    <div style="margin-top:8px">
+      <label for="manual"><b>ENTRADA MANUAL — solo diagnóstico</b> (no prueba la lectura del QR físico; el resultado nunca será APROBADO)</label>
+      <input type="text" id="manual" placeholder="0001, LAB-P3A-0001 o el código">
+      <button class="sec" id="btnManual">Usar entrada manual</button>
+    </div>
+    <div class="kv" id="identityKv" style="margin-top:8px"></div>
+    <div class="status" id="idStatus">Escanea el QR de la unidad (una sola unidad física a la vez).</div>
+  </section>
+
+  <section>
+    <h2>2 · Leer el contenido previo del chip</h2>
+    <button id="btnPre" disabled>Leer chip (acercar al teléfono)</button>
+    <div class="kv" id="preKv" style="margin-top:6px"></div>
+    <label class="hidden" id="authWrap"><input type="checkbox" id="authOverwrite"> Autorizo expresamente sobrescribir ESTE chip de laboratorio, que contiene información distinta.</label>
+    <div class="status" id="preStatus">—</div>
+  </section>
+
+  <section>
+    <h2>3 · Escribir la URL NFC</h2>
+    <button id="btnWrite" disabled>Escribir (acercar el chip)</button>
+    <button class="sec" id="btnVerifyOnly" disabled>El chip ya tiene esta URL: solo verificar</button>
+    <div class="status" id="writeStatus">Una escritura exitosa NO aprueba la unidad: falta la verificación independiente.</div>
+  </section>
+
+  <section>
+    <h2>4 · Retirar el chip</h2>
+    <p>Aleja el chip del teléfono por completo (al menos 20 cm) y luego confírmalo.</p>
+    <button id="btnRemoved" disabled>Ya retiré el chip</button>
+  </section>
+
+  <section>
+    <h2>5 · Lectura de verificación</h2>
+    <button id="btnPost" disabled>Leer de nuevo (volver a acercar el chip)</button>
+    <div class="kv" id="postKv" style="margin-top:6px"></div>
+    <div id="result" class="result hidden"></div>
+    <div class="status" id="postStatus">—</div>
+    <button class="danger" id="btnCancel" disabled>Cancelar operación</button>
+    <button class="sec" id="btnNext">Siguiente unidad</button>
+  </section>
+
+  <section>
+    <h2>Registro de laboratorio (<span id="logEnv"></span>)</h2>
+    <button class="sec" id="btnCsv">Exportar CSV</button> <button class="sec" id="btnJson">Exportar JSON</button>
+    <button class="sec" id="btnClear">Vaciar registro de este modo</button>
+    <table><thead><tr><th>Fecha UTC</th><th>Unidad</th><th>Origen</th><th>Resultado</th><th>Motivos / notas</th></tr></thead><tbody id="logBody"></tbody></table>
+  </section>
+
+  <section id="simPanel" class="simpanel hidden">
+    <h2>Panel de SIMULACIÓN (no es hardware)</h2>
+    <label>Chip simulado en el lector:
+      <select id="simChip">
+        <option value="blankA">Chip A virgen (UID 04:A1:00:00:00:00:01)</option>
+        <option value="blankB">Chip B virgen (UID 04:B2:00:00:00:00:02)</option>
+        <option value="foreign">Chip C con otra URL (UID 04:C3:…:03)</option>
+        <option value="lab2">Chip D con LAB-P3A-0002 (UID 04:D4:…:04)</option>
+        <option value="sameExpected">Chip E con la URL esperada de la unidad actual (UID 04:E5:…:05)</option>
+        <option value="unreadable">Chip ilegible</option>
+      </select></label>
+    <label><input type="checkbox" id="simNoUid"> El chip no expone UID</label>
+    <label><input type="checkbox" id="simFailWrite"> La escritura falla (NetworkError)</label>
+    <label><input type="checkbox" id="simCorrupt"> Tras escribir, el chip queda con una URL diferente</label>
+    <label><input type="checkbox" id="simDeny"> Permiso NFC denegado</label>
+    <label><input type="checkbox" id="simUnsupported"> Sin adaptador NFC (NotSupportedError)</label>
+    <label><input type="checkbox" id="simDisabled"> NFC desactivado (NotReadableError)</label>
+    <input type="text" id="simQr" placeholder="Contenido de QR simulado">
+    <button class="sec" id="btnSimQr">Simular lectura de QR</button>
+    <button id="btnSimTap">Acercar chip simulado</button>
+  </section>
+</main>
+
+<script type="module" src="./lab-ui.mjs"></script>
+</body>
+</html>

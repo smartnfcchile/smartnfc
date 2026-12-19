@@ -5,6 +5,7 @@ import { LAB_PET_PHOTOS } from "./panel-types";
 import { keyFromPhotoUrl } from "./photo-store";
 import { normalizeE164 } from "./contact-links";
 import { ACTIVATION_CODE_LENGTH, PUBLIC_CODE_LENGTH, hashActivationCode, normalizeCode, randomCode } from "./codes";
+import { PRIVATE_CODE_TEXT, findPrivateCode } from "./private-text";
 import { isProductionDeployment } from "./flags";
 
 // Capa de datos interna de SmartNFC Pet. El actor debe provenir de getCurrentUserContext()
@@ -178,11 +179,23 @@ type ClaimableRow = { id: string; claimLockedUntil: Date | null; kind: "LAB" | "
 const claimable = (r: ClaimableRow | undefined): r is ClaimableRow =>
   !!r && (!isProductionDeployment() || r.kind === "COMMERCIAL");
 // Bloquea una chapita reclamable: exige a la vez código público y código privado vigente.
+// SmartNFC Core (P3c): si la unidad física de la chapita está en CUARENTENA porque su tarjeta de activación se
+// extravió, el código privado impreso en esa tarjeta pudo quedar expuesto: la activación se rechaza con el mismo
+// mensaje neutral de código inválido (no revela la cuarentena). Para que una activación simultánea no la eluda, se
+// toma un bloqueo compartido sobre la unidad Core ANTES de consultar la cuarentena: el reporte de extravío
+// (lib/production/reconcile.ts) bloquea esa misma fila en exclusiva, de modo que una de las dos operaciones espera a
+// la otra y la consulta posterior ve la cuarentena ya confirmada. Chapitas sin unidad Core: sin cambios.
 async function lockClaimableTag(tx: Tx, publicCode: string, activationHash: string) {
   const [row] = await tx.$queryRaw<ClaimableRow[]>`
     SELECT t.id, t."claimLockedUntil", b.kind::text AS kind FROM "PetTag" t LEFT JOIN "PetTagBatch" b ON b.id = t."batchId"
     WHERE t."publicCode" = ${publicCode} AND t."activationCodeHash" = ${activationHash} AND t.status = 'UNASSIGNED' FOR UPDATE OF t`;
   if (!claimable(row)) throw new PetError("Código de chapita inválido.");
+  const [unit] = await tx.$queryRaw<{ id: string }[]>`SELECT u.id FROM "ProductUnit" u WHERE u."petTagId" = ${row.id} FOR SHARE`;
+  if (unit) {
+    const [q] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT q.id FROM "ProductCardQuarantine" q WHERE q."unitId" = ${unit.id} AND q."releasedAt" IS NULL LIMIT 1`;
+    if (q) throw new PetError("Código de chapita inválido.");
+  }
   return row.id;
 }
 export const PET_SYSTEM_ACTOR = "system:smartnfc-pet";
@@ -255,7 +268,9 @@ export async function checkClaimableCodes(input: { publicCode: string; activatio
   const publicCode = normalizeCode(input.publicCode);
   const [row] = await db.$queryRaw<ClaimableRow[]>`
     SELECT t.id, t."claimLockedUntil", b.kind::text AS kind FROM "PetTag" t LEFT JOIN "PetTagBatch" b ON b.id = t."batchId"
-    WHERE t."publicCode" = ${publicCode} AND t."activationCodeHash" = ${hashActivationCode(input.activationCode)} AND t.status = 'UNASSIGNED'`;
+    WHERE t."publicCode" = ${publicCode} AND t."activationCodeHash" = ${hashActivationCode(input.activationCode)} AND t.status = 'UNASSIGNED'
+      AND NOT EXISTS (SELECT 1 FROM "ProductUnit" u JOIN "ProductCardQuarantine" q ON q."unitId" = u.id
+                      WHERE u."petTagId" = t.id AND q."releasedAt" IS NULL)`;
   if (claimable(row)) return true;
   await countFailedClaim(db, publicCode);
   return false;
@@ -453,20 +468,33 @@ export async function createTagBatch(input: { label: string; quantity: number; c
 export async function createTagBatchWithId(input: { label: string; quantity: number; createdByUserId?: string; kind?: "LAB" | "COMMERCIAL" }, db: Db = prisma) {
   if (!Number.isSafeInteger(input.quantity) || input.quantity < 1 || input.quantity > 5000) throw new PetError("Cantidad de lote inválida.");
   const label = text(input.label, 80, "La identificación del lote", true)!;
+  if (await findPrivateCode(db, { label })) throw new PetError(`La identificación del lote ${PRIVATE_CODE_TEXT}`);
   // Lotes comerciales solo en producción; cualquier otro entorno genera exclusivamente lotes LAB.
   const kind = input.kind ?? "LAB";
   if (kind === "COMMERCIAL" && !isProductionDeployment()) throw new PetError("Los lotes comerciales solo pueden generarse en producción.");
   for (let attempt = 1; ; attempt++) {
-    const codes = Array.from({ length: input.quantity }, () => ({ publicCode: randomCode(PUBLIC_CODE_LENGTH), activationCode: randomCode(ACTIVATION_CODE_LENGTH) }));
     try {
-      const batchId = await db.$transaction(async tx => {
-        const batch = await tx.petTagBatch.create({ data: { label, kind, quantity: input.quantity, createdByUserId: input.createdByUserId } });
-        await tx.petTag.createMany({ data: codes.map(c => ({ publicCode: c.publicCode, activationCodeHash: hashActivationCode(c.activationCode), batchId: batch.id })) });
-        return batch.id;
-      });
-      return { batchId, codes };
+      const { batch, codes } = await db.$transaction(tx => insertTagBatchTx(tx, { label, kind, quantity: input.quantity, createdByUserId: input.createdByUserId }));
+      return { batchId: batch.id, codes };
     } catch (e) {
       if (!isUnique(e) || attempt >= 3) throw e;
     }
   }
 }
+
+/**
+ * Núcleo de la creación de un lote dentro de una transacción EXISTENTE (lo reutiliza el asistente de lotes de Core,
+ * E1.2, para crear lote + registro en Core de forma atómica). Valida igual que createTagBatchWithId. Ante una colisión
+ * de código lanza P2002: quien llama revierte su transacción completa y reintenta. Los códigos privados en claro solo se
+ * devuelven; en la base queda únicamente su HMAC.
+ */
+export async function insertTagBatchTx(tx: Tx, input: { label: string; quantity: number; createdByUserId?: string; kind: "LAB" | "COMMERCIAL" }) {
+  if (!Number.isSafeInteger(input.quantity) || input.quantity < 1 || input.quantity > 5000) throw new PetError("Cantidad de lote inválida.");
+  const label = text(input.label, 80, "La identificación del lote", true)!;
+  if (input.kind === "COMMERCIAL" && !isProductionDeployment()) throw new PetError("Los lotes comerciales solo pueden generarse en producción.");
+  const codes = Array.from({ length: input.quantity }, () => ({ publicCode: randomCode(PUBLIC_CODE_LENGTH), activationCode: randomCode(ACTIVATION_CODE_LENGTH) }));
+  const batch = await tx.petTagBatch.create({ data: { label, kind: input.kind, quantity: input.quantity, createdByUserId: input.createdByUserId } });
+  await tx.petTag.createMany({ data: codes.map(c => ({ publicCode: c.publicCode, activationCodeHash: hashActivationCode(c.activationCode), batchId: batch.id })) });
+  return { batch, codes };
+}
+export const isUniqueViolation = (e: unknown) => isUnique(e);

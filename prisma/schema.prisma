@@ -1300,6 +1300,7 @@ model PetTagBatch {
   createdByUserId String?
   createdAt       DateTime @default(now())
   tags            PetTag[]
+  productionBatch ProductionBatch?
 }
 
 model PetTag {
@@ -1332,6 +1333,7 @@ model PetTag {
 
   scans PetScan[]
   right PetProfileRight?
+  productUnit ProductUnit?
 
   @@unique([id, companyId])
   @@unique([id, petId, companyId])
@@ -1523,4 +1525,616 @@ model CommercialRequestEvent {
   createdAt   DateTime                 @default(now())
 
   @@index([requestId, createdAt])
+}
+
+// ─── SmartNFC Core · P1: identidad universal de productos físicos ──────────────────────────────────────────
+// Capa ADITIVA. Las identidades de cada solución (PetTag, …) conservan sus códigos, enlaces, estados y reglas:
+// estas tablas solo las numeran y las clasifican. Restricciones, triggers e inmutabilidad: migración
+// 20261215120000_core_product_identity (no representables en Prisma). Documentación: docs/CORE_P1_PRODUCT_IDENTITY.md.
+
+/// Familia de producto físico. Cada valor nuevo llega con su etapa (UV, Personas, Locales, Soluciones, …).
+enum ProductLine {
+  PET
+}
+
+/// REFERENCE: especificación referencial, pendiente de validación física. CONFIRMED: validada.
+enum ProductSpecStatus {
+  REFERENCE
+  CONFIRMED
+}
+
+/// Estado de fabricación del lote (solo avanza). La importación del manifiesto deja el lote en APPROVED.
+enum ProductionBatchStatus {
+  APPROVED
+  IN_PRODUCTION
+  RECEIVED
+  CLOSED
+}
+
+/// Estado de producción de la unidad. REGISTERED = identidad digital registrada (NO fabricada, aprobada ni disponible).
+/// P3b: PROGRAMMING = escritura autorizada (resultado físico desconocido); PROGRAMMED = escritura informada, sin verificar;
+/// QC_APPROVED / QC_REVIEW / QC_REJECTED = resultado del control de calidad. Ninguno implica venta ni activación comercial.
+/// Transiciones y evidencias: triggers de la migración 20261216090100_core_qc_station.
+enum ProductUnitProductionStatus {
+  REGISTERED
+  PROGRAMMING
+  PROGRAMMED
+  QC_APPROVED
+  QC_REVIEW
+  QC_REJECTED
+  /// P3c: chapita, chip aprobado y tarjeta de activación vigente verificados juntos.
+  RECONCILED
+}
+
+/// Catálogo maestro de modelos físicos fabricados (sin precios: estos viven en lib/commercial/catalog.ts).
+model ProductSku {
+  id                String            @id @default(cuid())
+  /// Código permanente (inmutable por trigger).
+  sku               String            @unique @db.VarChar(40)
+  line              ProductLine
+  name              String            @db.VarChar(120)
+  /// Variante (p. ej. {"tier":"STD","species":"DOG","sex":"M"}), validada en lib/production/catalog.ts.
+  attributes        Json              @default("{}")
+  widthMm           Decimal?          @db.Decimal(6, 2)
+  heightMm          Decimal?          @db.Decimal(6, 2)
+  material          String?           @db.VarChar(120)
+  chipModel         String?           @db.VarChar(80)
+  specStatus        ProductSpecStatus @default(REFERENCE)
+  /// Sin vínculo con ofertas comerciales por decisión del propietario (2026-12-15): permanece nulo.
+  commercialOfferId String?           @db.VarChar(60)
+  active            Boolean           @default(true)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  units             ProductUnit[]
+  orderUnits        ProductionOrderUnit[]
+}
+
+/// Lote de fabricación registrado desde un manifiesto aprobado. Congela todo lo necesario para regenerarlo.
+model ProductionBatch {
+  id                String                     @id @default(cuid())
+  ref               String                     @unique @db.VarChar(40)
+  line              ProductLine
+  petTagBatchId     String?                    @unique
+  petTagBatch       PetTagBatch?               @relation(fields: [petTagBatchId], references: [id], onDelete: Restrict)
+  label             String                     @db.VarChar(80)
+  generatedAt       DateTime
+  plannedQuantity   Int
+  unitCount         Int
+  manifestSha256    String                     @unique @db.Char(64)
+  manifestVersion   Int
+  manifestNumbering String                     @db.VarChar(40)
+  manifestOrigin    String                     @db.VarChar(100)
+  status            ProductionBatchStatus      @default(APPROVED)
+  createdByUserId   String?
+  importedAt        DateTime                   @default(now())
+  updatedAt         DateTime                   @updatedAt
+  units             ProductUnit[]
+  receptions        ProductionBatchReception[]
+  stationSessions   ProductionStationSession[]
+  qcAttempts        ProductQcAttempt[]
+  cardImports       ProductActivationCardImport[]
+  reconcileAttempts ProductReconcileAttempt[]
+  creation          ProductionBatchCreation?
+  orders            ProductionOrder[]
+
+  @@unique([id, line])
+}
+
+/// E1.2 — Solicitud de creación de un lote comercial desde el asistente de Superadmin. Una fila por clave de solicitud:
+/// un doble clic, una interrupción o un reintento con la misma clave NUNCA crean un segundo lote. Inmutable (trigger).
+/// Guarda la identificación, las observaciones y el plan de cantidades por SKU; nunca códigos privados.
+model ProductionBatchCreation {
+  id                String          @id @default(cuid())
+  requestKey        String          @unique @db.Uuid
+  requestSha256     String          @db.Char(64)
+  /// SHA-256 del archivo privado entregado (bytes exactos). Permite verificar un archivo recuperado sin guardar códigos.
+  privateFileSha256 String          @db.Char(64)
+  productionBatchId String          @unique
+  productionBatch   ProductionBatch @relation(fields: [productionBatchId], references: [id], onDelete: Restrict)
+  line              ProductLine
+  label             String          @db.VarChar(80)
+  notes             String?         @db.VarChar(500)
+  plan              Json
+  actorUserId       String
+  createdAt         DateTime        @default(now())
+}
+
+enum ProductionOrderStatus {
+  ISSUED
+  CANCELLED
+}
+
+/// E1.7 — Orden de fabricación emitida. `orderText` es la orden congelada (JSON P2b, bytes exactos): especificaciones, tamaños
+/// de QR, revisión, configuración de plancha y unidades. Solo datos públicos. Inmutable salvo la cancelación (trigger).
+/// Invariantes: migración 20261220090000_core_production_orders. Documentación: docs/CORE_E1_7_PRODUCTION_ORDERS.md.
+model ProductionOrder {
+  id                String                @id @default(cuid())
+  orderRef          String                @unique @db.VarChar(100)
+  /// Clave de solicitud (UUID): un doble clic o un reintento devuelven la misma orden.
+  requestKey        String                @unique @db.Uuid
+  requestSha256     String                @db.Char(64)
+  productionBatchId String
+  productionBatch   ProductionBatch       @relation(fields: [productionBatchId], references: [id], onDelete: Restrict)
+  revision          Int
+  /// Orden CANCELADA a la que esta reemplaza (revisión siguiente).
+  replacesOrderId   String?
+  replacesOrder     ProductionOrder?      @relation("OrderReplacement", fields: [replacesOrderId], references: [id], onDelete: Restrict)
+  replacedBy        ProductionOrder[]     @relation("OrderReplacement")
+  status            ProductionOrderStatus @default(ISSUED)
+  demo              Boolean
+  /// Proveedor como dato libre: no existe un catálogo de proveedores ni dependencia de ninguno.
+  supplier          String                @db.VarChar(80)
+  issuedAt          DateTime
+  issuedByUserId    String
+  totalUnits        Int
+  sha256            String                @unique @db.Char(64)
+  orderText         String
+  cancelledAt       DateTime?
+  cancelledByUserId String?
+  cancelReason      String?               @db.VarChar(500)
+  /// Primera descarga de archivos para el proveedor. Desde entonces, cancelar RETIENE las unidades hasta verificarlas.
+  handedOffAt       DateTime?
+  handedOffByUserId String?
+  units             ProductionOrderUnit[]
+  physicalChecks    ProductionOrderPhysicalCheck[]
+
+  @@index([productionBatchId, issuedAt])
+  @@index([replacesOrderId])
+}
+
+/// Verificación física posterior a cancelar una orden ya entregada: acredita que las piezas de esos números no existen.
+/// Es lo único que libera sus unidades. Inmutable.
+model ProductionOrderPhysicalCheck {
+  id          String                @id @default(cuid())
+  orderId     String
+  order       ProductionOrder       @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  serials     String
+  detail      String                @db.VarChar(500)
+  actorUserId String
+  createdAt   DateTime              @default(now())
+  units       ProductionOrderUnit[]
+
+  @@index([orderId])
+}
+
+/// Unidad concreta de una orden. `committedUnitId` = `unitId` mientras la unidad está comprometida (orden vigente) o retenida
+/// (orden cancelada después de entregarse) y NULL al liberarla: su restricción única impide asignarla a dos órdenes.
+model ProductionOrderUnit {
+  orderId         String
+  order           ProductionOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  unitId          String
+  unit            ProductUnit     @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  serial          Int
+  skuId           String
+  sku             ProductSku      @relation(fields: [skuId], references: [id], onDelete: Restrict)
+  committedUnitId String?         @unique
+  physicalCheckId String?
+  physicalCheck   ProductionOrderPhysicalCheck? @relation(fields: [physicalCheckId], references: [id], onDelete: Restrict)
+
+  @@id([orderId, unitId])
+  @@index([unitId])
+  @@index([skuId])
+  @@index([physicalCheckId])
+}
+
+/// Identidad individual permanente de un producto físico: lote + número de fabricación + identidad de origen.
+model ProductUnit {
+  id               String                      @id @default(cuid())
+  batchId          String
+  line             ProductLine
+  batch            ProductionBatch             @relation(fields: [batchId, line], references: [id, line], onDelete: Restrict)
+  serial           Int
+  /// Identidad de origen Pet (única). Exactamente una identidad de origen por unidad (CHECK).
+  petTagId         String?                     @unique
+  petTag           PetTag?                     @relation(fields: [petTagId], references: [id], onDelete: Restrict)
+  skuId            String?
+  sku              ProductSku?                 @relation(fields: [skuId], references: [id], onDelete: Restrict)
+  productionStatus ProductUnitProductionStatus @default(REGISTERED)
+  /// UID del chip (evidencia complementaria, no autenticación). Se reserva al autorizar la escritura; no se reasigna.
+  chipUid          String?                     @unique @db.VarChar(40)
+  /// Intento de control de calidad asociado a la última transición de estado de producción.
+  qcAttemptId      String?                     @unique
+  qcAttempt        ProductQcAttempt?           @relation("UnitCurrentQcAttempt", fields: [qcAttemptId], references: [id], onDelete: Restrict)
+  qcUpdatedAt      DateTime?
+  createdAt        DateTime                    @default(now())
+  updatedAt        DateTime                    @updatedAt
+  qcAttempts       ProductQcAttempt[]          @relation("UnitQcAttempts")
+  reprocessGrants  ProductQcReprocessGrant[]
+  /// P3c: intento de conciliación que llevó la unidad a RECONCILED (nulo si no está conciliada).
+  reconcileAttemptId String?                   @unique
+  reconcileAttempt   ProductReconcileAttempt?  @relation("UnitCurrentReconcileAttempt", fields: [reconcileAttemptId], references: [id], onDelete: Restrict)
+  activationCards    ProductActivationCard[]
+  cardQuarantines    ProductCardQuarantine[]
+  reconcileAttempts  ProductReconcileAttempt[] @relation("UnitReconcileAttempts")
+  reconcileGrants    ProductReconcileGrant[]
+  orderUnits         ProductionOrderUnit[]
+
+  @@unique([batchId, serial])
+  @@index([skuId])
+}
+
+// ─── SmartNFC Core · P3b: estación de programación y control de calidad NFC ───────────────────────────────
+// Invariantes (append-only, grafo de estados, evidencia de aprobación, UID único): migración 20261216090100_core_qc_station.
+// Documentación: docs/CORE_P3B_PROGRAMMING_STATION.md.
+
+enum QcStationMethod {
+  WEB_NFC
+  /// Ensayo sin hardware: nunca cambia el estado de una unidad ni reserva UID.
+  SIMULATED
+}
+
+enum QcAttemptKind {
+  STANDARD
+  REPROCESS_VERIFY
+  REPROCESS_REWRITE
+}
+
+enum QcAttemptStep {
+  IDENTIFIED
+  PRE_READ
+  WRITE_AUTHORIZED
+  WRITTEN
+  REMOVED
+  CLOSED
+}
+
+enum QcResult {
+  APPROVED
+  REJECTED
+  BLOCKED_PRE_WRITE
+  REVIEW
+  CANCELLED
+  INTERRUPTED
+}
+
+enum QcEventType {
+  QR
+  PRE_READ
+  WRITE_AUTHORIZED
+  WRITE_RESULT
+  REMOVAL
+  POST_READ
+  CLOSE
+}
+
+enum QcPreReadClass {
+  BLANK
+  EXPECTED
+  OTHER_IDENTITY
+  FOREIGN
+}
+
+/// Recepción física de un lote. Inmutable. RECEIVED exige una recepción completa y conciliada.
+model ProductionBatchReception {
+  id               String          @id @default(cuid())
+  batchId          String
+  batch            ProductionBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  expectedQuantity Int
+  receivedQuantity Int
+  operatorUserId   String
+  notes            String?         @db.VarChar(500)
+  receivedAt       DateTime        @default(now())
+
+  @@index([batchId])
+}
+
+/// Sesión de trabajo de un operador y un dispositivo sobre un lote recibido.
+model ProductionStationSession {
+  id             String             @id @default(cuid())
+  batchId        String
+  batch          ProductionBatch    @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  operatorUserId String
+  method         QcStationMethod
+  deviceLabel    String             @db.VarChar(60)
+  userAgent      String?            @db.VarChar(200)
+  startedAt      DateTime           @default(now())
+  expiresAt      DateTime
+  closedAt       DateTime?
+  attempts       ProductQcAttempt[]
+  reconcileAttempts ProductReconcileAttempt[]
+
+  @@index([batchId])
+}
+
+/// Autorización de reproceso: Superadmin, motivo obligatorio, vencimiento, un solo uso (ProductQcAttempt.grantId único).
+model ProductQcReprocessGrant {
+  id              String            @id @default(cuid())
+  unitId          String
+  unit            ProductUnit       @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  kind            QcAttemptKind
+  reason          String            @db.VarChar(300)
+  grantedByUserId String
+  createdAt       DateTime          @default(now())
+  expiresAt       DateTime
+  attempt         ProductQcAttempt?
+
+  @@index([unitId])
+}
+
+/// Intento de programación y control de calidad. Inmutable una vez cerrado.
+model ProductQcAttempt {
+  id                 String                   @id @default(cuid())
+  sessionId          String
+  session            ProductionStationSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  batchId            String
+  batch              ProductionBatch          @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  unitId             String?
+  unit               ProductUnit?             @relation("UnitQcAttempts", fields: [unitId], references: [id], onDelete: Restrict)
+  operatorUserId     String
+  simulated          Boolean
+  kind               QcAttemptKind            @default(STANDARD)
+  grantId            String?                  @unique
+  grant              ProductQcReprocessGrant? @relation(fields: [grantId], references: [id], onDelete: Restrict)
+  attemptNo          Int?
+  qrClass            String                   @db.VarChar(24)
+  qrCode             String?                  @db.VarChar(40)
+  qrSha256           String                   @db.Char(64)
+  skuId              String?
+  skuCode            String?                  @db.VarChar(40)
+  serial             Int?
+  expectedUrl        String?                  @db.VarChar(200)
+  preReadClass       QcPreReadClass?
+  preUid             String?                  @db.VarChar(40)
+  step               QcAttemptStep            @default(IDENTIFIED)
+  seq                Int                      @default(0)
+  preReadTries       Int                      @default(0)
+  writeAuthorizedAt  DateTime?
+  writeAuthExpiresAt DateTime?
+  lastRequestId      String?                  @db.VarChar(64)
+  lastResponse       Json?
+  /// SHA-256 de la operación y sus parámetros: una clave reutilizada con otros parámetros se rechaza.
+  lastRequestSha256  String?                  @db.Char(64)
+  startedAt          DateTime                 @default(now())
+  expiresAt          DateTime
+  closedAt           DateTime?
+  result             QcResult?
+  reasons            String[]                 @default([])
+  events             ProductQcEvent[]
+  currentFor         ProductUnit?             @relation("UnitCurrentQcAttempt")
+
+  @@unique([unitId, attemptNo])
+  @@index([batchId, startedAt])
+}
+
+/// Paso de un intento. Solo se agrega. Sin contenido completo de chips ajenos (clasificación, código reconocido, SHA-256).
+model ProductQcEvent {
+  id             String           @id @default(cuid())
+  attemptId      String
+  attempt        ProductQcAttempt @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+  seq            Int
+  type           QcEventType
+  at             DateTime         @default(now())
+  ok             Boolean
+  uid            String?          @db.VarChar(40)
+  recordCount    Int?
+  recordType     String?          @db.VarChar(32)
+  contentSha256  String?          @db.Char(64)
+  readCode       String?          @db.VarChar(40)
+  classification String?          @db.VarChar(32)
+  detail         String?          @db.VarChar(160)
+
+  @@unique([attemptId, seq])
+}
+
+// ─── SmartNFC Core · P3c: conciliación de chapita (QR), chip NFC aprobado y tarjeta de activación ─────────
+// La tarjeta lleva el código privado (para el cliente) y un QR de CONCILIACIÓN distinto, derivado fuera de línea del
+// código privado. SmartNFC solo guarda el SHA-256 del código de conciliación: nunca el código privado ni el de conciliación.
+// Invariantes: migración 20261217090100_core_reconciliation. Documentación: docs/CORE_P3C_RECONCILIATION.md.
+
+/// Motivo de anulación de una tarjeta. DAMAGED: dañada y destruida con constancia (se repone). LOST: extraviada; su
+/// código privado podría seguir circulando, por lo que la unidad queda en cuarentena.
+enum ActivationCardRevokeKind {
+  DAMAGED
+  LOST
+}
+
+/// Propósito de la clave de tarjetas que derivó los códigos de conciliación de un manifiesto.
+enum ActivationCardKeyPurpose {
+  LAB
+  PRODUCTION
+}
+
+enum ActivationCardStatus {
+  ACTIVE
+  /// Reemplazada (dañada) o anulada: deja de servir para conciliar. No se elimina.
+  REVOKED
+}
+
+enum ActivationCardImportKind {
+  INITIAL
+  REPLACEMENT
+}
+
+enum ReconcileStep {
+  IDENTIFIED
+  NFC_VERIFIED
+  CLOSED
+}
+
+enum ReconcileResult {
+  RECONCILED
+  MISMATCH
+  BLOCKED
+  CANCELLED
+  INTERRUPTED
+}
+
+enum ReconcileEventType {
+  QR
+  NFC_READ
+  CARD
+  CLOSE
+}
+
+/// Importación de un manifiesto público de tarjetas (sin secretos). Inmutable.
+enum ActivationCardKeyStatus {
+  AUTHORIZED
+  REVOKED
+}
+
+/// E1.4 — Registro de las claves de tarjetas de PRODUCCIÓN autorizadas. Solo guarda la huella pública (keyId) y datos de
+/// la ceremonia (huellas de los dos respaldos verificados); nunca la clave, los respaldos ni sus contraseñas. Un manifiesto
+/// de tarjetas de PRODUCCIÓN solo se importa si su keyId está AUTORIZADO. La autorización no se edita ni se elimina; solo
+/// puede revocarse (una vez, con motivo). Con una clave de producción autorizada, la base rechaza manifiestos LAB.
+model ActivationCardKeyAuthorization {
+  id                  String                   @id @default(cuid())
+  keyId               String                   @unique @db.Char(16)
+  purpose             ActivationCardKeyPurpose
+  label               String                   @db.VarChar(80)
+  keyCreatedAt        DateTime
+  /// SHA-256 del archivo de registro público de la ceremonia y de los dos archivos de respaldo verificados.
+  registrationSha256  String                   @unique @db.Char(64)
+  backup1Sha256       String                   @db.Char(64)
+  backup2Sha256       String                   @db.Char(64)
+  ceremonyResponsible String                   @db.VarChar(80)
+  ceremonyWitness     String?                  @db.VarChar(80)
+  toolBuildSha256     String                   @db.Char(64)
+  status              ActivationCardKeyStatus  @default(AUTHORIZED)
+  authorizedByUserId  String
+  authorizedAt        DateTime                 @default(now())
+  revokedByUserId     String?
+  revokedAt           DateTime?
+  revokeReason        String?                  @db.VarChar(300)
+
+  @@index([status])
+}
+
+model ProductActivationCardImport {
+  id                String                   @id @default(cuid())
+  batchId           String
+  batch             ProductionBatch          @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  kind              ActivationCardImportKind
+  manifestSha256    String                   @unique @db.Char(64)
+  cardCount         Int
+  reason            String?                  @db.VarChar(300)
+  importedByUserId  String
+  importedAt        DateTime                 @default(now())
+  /// Derivación declarada por el manifiesto (v2): versión, huella pública y propósito de la clave de tarjetas.
+  derivationVersion Int?
+  keyId             String?                  @db.Char(16)
+  keyPurpose        ActivationCardKeyPurpose?
+  cards             ProductActivationCard[]
+
+  @@index([batchId])
+}
+
+/// Tarjeta de activación impresa. Una sola VIGENTE por unidad (índice parcial). Solo puede pasar de ACTIVE a REVOKED.
+model ProductActivationCard {
+  id               String                      @id @default(cuid())
+  unitId           String
+  unit             ProductUnit                 @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  importId         String
+  import           ProductActivationCardImport @relation(fields: [importId], references: [id], onDelete: Restrict)
+  /// 1 = tarjeta original; 2, 3… = reposiciones. Correlativo por unidad.
+  cardSeq          Int
+  /// SHA-256 del código de conciliación (el código no se guarda). Único en todo el sistema.
+  reconcileSha256  String                      @unique @db.Char(64)
+  status           ActivationCardStatus        @default(ACTIVE)
+  createdAt        DateTime                    @default(now())
+  revokedAt        DateTime?
+  revokedByUserId  String?
+  revokeReason     String?                     @db.VarChar(300)
+  revokeKind       ActivationCardRevokeKind?
+  /// Solo DAMAGED: constancia de destrucción física de la tarjeta anulada.
+  destructionConfirmedAt       DateTime?
+  destructionConfirmedByUserId String?
+  destructionWitness           String?      @db.VarChar(120)
+  reconcileAttempts ProductReconcileAttempt[]
+  quarantine        ProductCardQuarantine?
+
+  @@unique([unitId, cardSeq])
+}
+
+/// Cuarentena por tarjeta EXTRAVIADA: la unidad no se concilia, no se repone su tarjeta ni se embala mientras esté
+/// abierta. Solo se libera con constancia de recuperación y destrucción de la tarjeta extraviada. Nunca se elimina.
+model ProductCardQuarantine {
+  id                String                @id @default(cuid())
+  unitId            String
+  unit              ProductUnit           @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  cardId            String                @unique
+  card              ProductActivationCard @relation(fields: [cardId], references: [id], onDelete: Restrict)
+  reason            String                @db.VarChar(300)
+  createdByUserId   String
+  createdAt         DateTime              @default(now())
+  releasedAt        DateTime?
+  releasedByUserId  String?
+  releaseReason     String?               @db.VarChar(300)
+
+  @@index([unitId])
+}
+
+/// Autorización para volver a conciliar una unidad retenida por una discrepancia. Un solo uso, con vencimiento.
+model ProductReconcileGrant {
+  id              String                   @id @default(cuid())
+  unitId          String
+  unit            ProductUnit              @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  reason          String                   @db.VarChar(300)
+  grantedByUserId String
+  createdAt       DateTime                 @default(now())
+  expiresAt       DateTime
+  attempt         ProductReconcileAttempt?
+
+  @@index([unitId])
+}
+
+/// Intento de conciliación (QR de la chapita → NFC → QR de la tarjeta). Inmutable una vez cerrado.
+model ProductReconcileAttempt {
+  id                String                   @id @default(cuid())
+  sessionId         String
+  session           ProductionStationSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  batchId           String
+  batch             ProductionBatch          @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  unitId            String?
+  unit              ProductUnit?             @relation("UnitReconcileAttempts", fields: [unitId], references: [id], onDelete: Restrict)
+  operatorUserId    String
+  simulated         Boolean
+  attemptNo         Int?
+  grantId           String?                  @unique
+  grant             ProductReconcileGrant?   @relation(fields: [grantId], references: [id], onDelete: Restrict)
+  qrClass           String                   @db.VarChar(24)
+  qrCode            String?                  @db.VarChar(40)
+  serial            Int?
+  expectedUrl       String?                  @db.VarChar(200)
+  expectedUid       String?                  @db.VarChar(40)
+  nfcUid            String?                  @db.VarChar(40)
+  cardId            String?
+  card              ProductActivationCard?   @relation(fields: [cardId], references: [id], onDelete: Restrict)
+  step              ReconcileStep            @default(IDENTIFIED)
+  seq               Int                      @default(0)
+  lastRequestId     String?                  @db.VarChar(64)
+  lastResponse      Json?
+  lastRequestSha256 String?                  @db.Char(64)
+  startedAt         DateTime                 @default(now())
+  expiresAt         DateTime
+  closedAt          DateTime?
+  result            ReconcileResult?
+  reasons           String[]                 @default([])
+  events            ProductReconcileEvent[]
+  currentFor        ProductUnit?             @relation("UnitCurrentReconcileAttempt")
+
+  @@unique([unitId, attemptNo])
+  @@index([batchId, startedAt])
+}
+
+/// Paso de un intento de conciliación. Solo se agrega. Nunca contiene códigos privados ni de conciliación.
+model ProductReconcileEvent {
+  id             String                  @id @default(cuid())
+  attemptId      String
+  attempt        ProductReconcileAttempt @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+  seq            Int
+  type           ReconcileEventType
+  at             DateTime                @default(now())
+  ok             Boolean
+  uid            String?                 @db.VarChar(40)
+  readCode       String?                 @db.VarChar(40)
+  /// P3c.1 — evidencia de cada lectura NFC: cantidad y tipo del primer registro NDEF y SHA-256 de su contenido.
+  recordCount    Int?
+  recordType     String?                 @db.VarChar(32)
+  contentSha256  String?                 @db.Char(64)
+  /// Tarjeta reconocida (si el código de conciliación existe), aunque sea de otra unidad.
+  cardId         String?
+  classification String?                 @db.VarChar(32)
+  detail         String?                 @db.VarChar(160)
+
+  @@unique([attemptId, seq])
 }

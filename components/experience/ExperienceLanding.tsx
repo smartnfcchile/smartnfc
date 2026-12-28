@@ -25,8 +25,8 @@ export default function ExperienceLanding({ k }: { k: string | null }) {
         <div className={styles.heroGrid}>
         <div className={styles.heroCopy}>
         <p className={styles.kicker}><Nfc size={16} aria-hidden /> SmartNFC Experience</p>
-        <h1 className={styles.title}>Esto es solo un llavero.<span className={styles.titleHi}>Hasta que lo acercas a tu celular</span></h1>
-        <p className={styles.lead}>Una sola tecnología. Cuatro experiencias reales. Infinitas posibilidades.</p>
+        <h1 className={styles.title}>Lo que acabas de hacer{" "}<span className={styles.titleHi}>es solo el comienzo.</span></h1>
+        <p className={styles.lead}>Con SmartNFC, cualquier objeto puede convertirse en una puerta de acceso al mundo digital. Descubre todo lo que puedes hacer con esta tecnología.</p>
         <div className={styles.heroCtas}>
           <a href="#experiencias" className={styles.btnPrimary}>Ver experiencias <ArrowRight size={18} aria-hidden /></a>
           <a href={EXPERIENCE_WHATSAPP} target="_blank" rel="noopener noreferrer" className={styles.btnGhost}>
